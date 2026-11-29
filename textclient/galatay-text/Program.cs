@@ -408,6 +408,7 @@ public static partial class Program
         }
         try { File.WriteAllText(LockPath, Environment.ProcessId.ToString()); } catch { }
         GhostSessionReplaced();
+        RlvRestoreAtLogin();   // RlvPlace.cs: restrictions + hold from before the relog; only after a real login (2026-11-29: never on a failed one)
         await Set360(); _ = Ensure360ForCurrentRegion("login");
         var msg = $"OK in {sw.Elapsed.TotalSeconds:F1}s: region {client.Network.CurrentSim?.Name} pos {Fmt(client.Self.SimPosition)} agent {client.Self.AgentID}";
         Log("login", msg);

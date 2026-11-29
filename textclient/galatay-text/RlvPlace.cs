@@ -58,57 +58,94 @@ public static partial class Program
     });
 
     // ---- persistence across a relog (prim ids change; items do not) ----
-    static readonly string RlvStateFile = "/workspace/secondlife/rlv/rlv-state.json";
+    // GT_RLV_STATE: the xUnit run points this at a temp file (HermeticTestEnv) so no test can touch the live state
+    internal static readonly string RlvStateFile = Env("GT_RLV_STATE", "/workspace/secondlife/rlv/rlv-state.json");
     internal static readonly System.Collections.Concurrent.ConcurrentDictionary<UUID, UUID> rlvSrcItem = new();
     internal sealed record RlvSaved(string item, string name, List<string> keys);
     internal sealed record RlvStateDoc(List<RlvSaved> sources, string holdSeat, string holdName, string holdRegion, LeashSaved leash = null, bool leashWalk = false, bool leashWanderOff = true);
     static readonly object rlvSaveLock = new();
+    static RlvStateDoc RlvReadState()
+    {
+        try { if (File.Exists(RlvStateFile)) return System.Text.Json.JsonSerializer.Deserialize<RlvStateDoc>(File.ReadAllText(RlvStateFile)); } catch { }
+        return null;
+    }
+    // 2026-11-29: not in a region (logged out, mid-login) keeps the saved region instead of writing null over it
+    internal static string RlvHoldRegionForSave(string currentSim, string saved) => currentSim ?? saved;
     static void RlvSaveState()
     {
         try
         {
-            var doc = new RlvStateDoc(rlv.Export().Where(e => rlvSrcItem.ContainsKey(e.src))
-                                         .Select(e => new RlvSaved(rlvSrcItem[e.src].ToString(), e.name, e.keys)).ToList(),
-                                      rlvHoldSeat, rlvHoldName, client?.Network?.CurrentSim?.Name, LeashExport(), leashWalk, leashWanderOff);
-            lock (rlvSaveLock) File.WriteAllText(RlvStateFile, System.Text.Json.JsonSerializer.Serialize(doc));
+            lock (rlvSaveLock)
+            {
+                var sim = client?.Network?.CurrentSim?.Name;
+                var doc = new RlvStateDoc(rlv.Export().Where(e => rlvSrcItem.ContainsKey(e.src))
+                                             .Select(e => new RlvSaved(rlvSrcItem[e.src].ToString(), e.name, e.keys)).ToList(),
+                                          rlvHoldSeat, rlvHoldName, RlvHoldRegionForSave(sim, sim == null ? RlvReadState()?.holdRegion : null),
+                                          LeashExport(), leashWalk, leashWanderOff);
+                File.WriteAllText(RlvStateFile, System.Text.Json.JsonSerializer.Serialize(doc));
+            }
         }
         catch { }
     }
-    static void RlvRestoreAtLogin() => _ = Task.Run(async () =>
+
+    // 2026-11-29 (Nov 25 09:22 rent-check): the restore used to start from Hook(), before the password read. That login
+    // failed 3 s later, the restore waited 2 min for an Authorizer that could never be worn, "dropped" its restrictions and
+    // saved an empty rlv-state.json over the real one. Now LoginCoreAsync starts it only after the grid login succeeded,
+    // and the run below gives up WITHOUT saving (and without "not worn" lines) the moment the session is gone.
+    // Returns true when it finished and saved.
+    internal static async Task<bool> RlvRestoreRunAsync(RlvStateDoc doc, Func<bool> sessionUp, Func<RlvSaved, bool> tryRestore,
+        Func<Task> wait, Action<string> log, Action<RlvStateDoc> placement, Action save, int tries = 60)
     {
-        RlvStateDoc doc = null;
-        try { if (File.Exists(RlvStateFile)) doc = System.Text.Json.JsonSerializer.Deserialize<RlvStateDoc>(File.ReadAllText(RlvStateFile)); } catch { }
-        if (doc != null) { leashWalk = doc.leashWalk; leashWanderOff = doc.leashWanderOff; }   // Leash.cs option
-        if (doc == null || (doc.sources.Count == 0 && doc.holdSeat == null && doc.leash == null)) return;
-        RlvLog($"relog: restoring {doc.sources.Sum(x => x.keys.Count)} saved restriction(s) from {doc.sources.Count} item(s){(doc.holdSeat != null ? $", hold on '{doc.holdName}'" : "")}");
+        if (doc == null || (doc.sources.Count == 0 && doc.holdSeat == null && doc.leash == null)) return false;
+        if (!sessionUp()) { log("relog: not logged in: saved restrictions not restored, rlv-state.json left as it is"); return false; }
+        log($"relog: restoring {doc.sources.Sum(x => x.keys.Count)} saved restriction(s) from {doc.sources.Count} item(s){(doc.holdSeat != null ? $", hold on '{doc.holdName}'" : "")}");
         var left = doc.sources.ToList();
-        for (int i = 0; i < 60 && left.Count > 0; i++)   // up to 2 min for the attachments to show up
+        for (int i = 0; i < tries && left.Count > 0; i++)   // up to 2 min for the attachments to show up
         {
-            await Task.Delay(2000);
-            foreach (var sv in left.ToList())
+            await wait();
+            if (!sessionUp()) break;
+            foreach (var sv in left.ToList()) if (tryRestore(sv)) left.Remove(sv);
+        }
+        if (!sessionUp()) { log("relog: session ended before the restore finished: nothing dropped, rlv-state.json left as it is"); return false; }
+        foreach (var sv in left) log($"relog: '{sv.name}' ({sv.item}) not worn after login: its saved restrictions dropped");
+        placement(doc);
+        save();
+        return true;
+    }
+
+    // called by LoginCoreAsync right after a successful grid login, once per new GridClient
+    static void RlvRestoreAtLogin()
+    {
+        var c = client;
+        var doc = RlvReadState();   // read now, before any collar command can save over it
+        if (doc != null) { leashWalk = doc.leashWalk; leashWanderOff = doc.leashWanderOff; }   // Leash.cs option
+        bool SessionUp() => ReferenceEquals(client, c) && c?.Network?.Connected == true;
+        bool TryRestore(RlvSaved sv)
+        {
+            var p = WornPrims().FirstOrDefault(x => AttachItemId(x).ToString() == sv.item); if (p == null) return false;
+            rlvSrcItem[p.ID] = AttachItemId(p);
+            foreach (var k in sv.keys) { var i = k.IndexOf(':'); rlv.Add(p.ID, sv.name, i < 0 ? k : k[..i], i < 0 ? "" : k[(i + 1)..]); }
+            RlvLog($"relog: restored {string.Join(",", sv.keys)} for '{sv.name}' (now {p.ID})");
+            return true;
+        }
+        void Placement(RlvStateDoc d)
+        {
+            bool quick = RestorePlacementAfterRelog(loginGap);
+            if (!quick && (d.holdSeat != null || d.leash != null))
             {
-                var p = WornPrims().FirstOrDefault(x => AttachItemId(x).ToString() == sv.item); if (p == null) continue;
-                rlvSrcItem[p.ID] = AttachItemId(p);
-                foreach (var k in sv.keys) { var c = k.IndexOf(':'); rlv.Add(p.ID, sv.name, c < 0 ? k : k[..c], c < 0 ? "" : k[(c + 1)..]); }
-                left.Remove(sv); RlvLog($"relog: restored {string.Join(",", sv.keys)} for '{sv.name}' (now {p.ID})");
+                RlvLog($"relog after {(loginGap == null ? "an unknown gap" : $"{loginGap.Value.TotalMinutes:F0} min")} (>= {ShortAbsence.TotalMinutes:F0} min): saved placement/hold{(d.leash != null ? " and leash" : "")} dropped; normal entry point; collar restrictions kept");
+                d = d with { holdSeat = null, holdName = null, leash = null };
             }
+            if (d.holdSeat != null && d.holdRegion == c.Network.CurrentSim?.Name)
+            {   // the collar normally re-sits her itself (@sit:..=force); the hold loop sits her back if it doesn't
+                rlvHoldName = d.holdName; rlvHoldSeat = d.holdSeat; afSnoozeUntil = DateTime.MaxValue;
+                try { SetPauseNow("rlv", $"relog: held on '{d.holdName}'"); } catch { }
+                RlvLog($"relog: hold on '{d.holdName}' restored; re-sit there if not seated");
+            }
+            if (d.leash != null && (d.leash.region == c.Network.CurrentSim?.Name || d.leash.mode == "leash")) LeashRestore(d.leash);   // Leash.cs
         }
-        foreach (var sv in left) RlvLog($"relog: '{sv.name}' ({sv.item}) not worn after login: its saved restrictions dropped");
-        bool quick = RestorePlacementAfterRelog(loginGap);
-        if (!quick && (doc.holdSeat != null || doc.leash != null))
-        {
-            RlvLog($"relog after {(loginGap == null ? "an unknown gap" : $"{loginGap.Value.TotalMinutes:F0} min")} (>= {ShortAbsence.TotalMinutes:F0} min): saved placement/hold{(doc.leash != null ? " and leash" : "")} dropped; normal entry point; collar restrictions kept");
-            doc = doc with { holdSeat = null, holdName = null, leash = null };
-        }
-        if (doc.holdSeat != null && doc.holdRegion == client.Network.CurrentSim?.Name)
-        {   // the collar normally re-sits her itself (@sit:..=force); the hold loop sits her back if it doesn't
-            rlvHoldName = doc.holdName; rlvHoldSeat = doc.holdSeat; afSnoozeUntil = DateTime.MaxValue;
-            try { SetPauseNow("rlv", $"relog: held on '{doc.holdName}'"); } catch { }
-            RlvLog($"relog: hold on '{doc.holdName}' restored; re-sit there if not seated");
-        }
-        if (doc.leash != null && (doc.leash.region == client.Network.CurrentSim?.Name || doc.leash.mode == "leash")) LeashRestore(doc.leash);   // Leash.cs
-        RlvSaveState();
-    });
+        _ = Task.Run(() => RlvRestoreRunAsync(doc, SessionUp, TryRestore, () => Task.Delay(2000), RlvLog, Placement, RlvSaveState));
+    }
 
     // @tpto:<global x>/<global y>/<z>=force
     static string RlvTpTo(string o)

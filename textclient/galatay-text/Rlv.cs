@@ -202,7 +202,7 @@ public static partial class Program
         };
         LeashHook();           // Leash.cs: the collar's leash/follow text
         LeashDiagHook();       // Leash.cs: log every particle system that involves me
-        RlvRestoreAtLogin();   // RlvPlace.cs: every login (new client), restrictions + hold from before the relog
+        // RlvRestoreAtLogin (RlvPlace.cs) is started by LoginCoreAsync only after the grid login succeeded (2026-11-29)
         if (Interlocked.Exchange(ref rlvLoopsStarted, 1) == 0)
         {
             _ = Task.Run(async () => { while (true) { await Task.Delay(15000); try { RlvSweep(); } catch { } } });

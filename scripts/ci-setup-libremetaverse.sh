@@ -4,6 +4,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TC="$ROOT/textclient"
 DEST="$TC/src-libremetaverse"
+# 2026-11-29: v3.5.0 6296280e (release tag = master; 7 commits past cf64363a). GridClient.Dispose()
+# now disposes AssetManager (new IDisposable: unregisters transfer callbacks, disposes HttpDownloads
+# and a disposable Cache) plus Avatars, Directory, Environment, Estate, Friends, Grid, Groups,
+# InterestList and Self (AgentManager now declares IDisposable); MIGRATION.md 3.4.0 -> 3.5.0.
+# None of the 7 commits touch a file our patches change. All 7 local patches kept (#218 still open).
 # 2026-11-24: master cf64363a (3 commits past 56af5f6d). PrimMesher: restore missing bottom cap,
 # degrees-to-radians twist, HasProfileCut/HasHollow, numPrimFaces (issue #222 parts 1-3);
 # hollow-box inner wall is face 5 not 6 (part 4). Also seeds group/conference chat rosters
@@ -22,7 +27,7 @@ DEST="$TC/src-libremetaverse"
 # compressed-particles (#205), udp-rcvbuf (#211), crossing-early-complete + mesh-texdomain backports, hosting/maintenance/zlogger
 # package bumps. multisim rebased onto upstream AgentManager.IsSelfIn (d1d0a781, replaces our self-local-id checks).
 # 2026-11-09: v3.3.0 (was v3.1.6 1844571e); seed-retry, messagepack-security and corej2k dropped then.
-PIN="${LIBREMETAVERSE_SHA:-cf64363a8a6c3775f9eacfc7c5502a2e2e099dd0}"
+PIN="${LIBREMETAVERSE_SHA:-6296280eebd9aa50a512d73835d149bd0af8b4ac}"
 REPO="${LIBREMETAVERSE_REPO:-https://github.com/cinderblocks/libremetaverse.git}"
 
 if [[ -d "$DEST/.git" ]]; then

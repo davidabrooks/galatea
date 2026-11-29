@@ -42,3 +42,6 @@ TPE has nothing to do with standing. The soft hold never blocks a deliberate sta
 when that item is worn again after login (up to 2 min); the hold seat is restored too, so if the collar does not re-sit her itself
 (`@sit:<uuid>=force`, logged here) the hold loop sits her back on the same seat in the same region. Leash pulls (llMoveToTarget) are not
 detected.
+The restore starts only after the grid login has succeeded. A login that fails (secrets read, empty password, refused, never
+connected) or a session that ends during the 2-min wait leaves `rlv-state.json` untouched: nothing is dropped or saved (2026-11-29,
+after the Nov 25 rent-check login wiped it). A save made outside a region keeps the saved `holdRegion`. Tests use `GT_RLV_STATE`.

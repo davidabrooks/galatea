@@ -24,6 +24,7 @@ static class HermeticTestEnv
         Set("GT_WEBHOOK_URL_FILE", Path.Combine(Dir, "missing-webhook-url.txt"));
         Set("GT_WEBHOOK_SECRETS", Path.Combine(Dir, "missing-webhook-secrets.json"));
         Set("GT_SECRETS", Path.Combine(Dir, "missing-secrets.json"));
+        Set("GT_RLV_STATE", Path.Combine(Dir, "rlv-state.json"));   // 2026-11-29: never the live /workspace/secondlife/rlv/rlv-state.json
         Environment.SetEnvironmentVariable("GALATAY_WEBHOOK_KEY", null);
         Environment.SetEnvironmentVariable("XAI_API_KEY", null);
     }

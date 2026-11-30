@@ -8,5 +8,6 @@ __pycache__/
 textclient/src-libremetaverse/
 textclient/app-staging/
 textclient/mcp-app-staging/
+textclient/mcp-app-next/
 linden/
 textclient/sl-texture-vision/

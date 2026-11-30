@@ -43,9 +43,11 @@ public static partial class Program
 
     // pure (tested, 2026-11-30 Ahern -> Morris): no PROGRESS toward the goal for a few seconds is stuck even while she moves.
     // Grinding against a hill or sliding sideways moves her more than WalkStillMoveM, so WalkHorizStuck alone never fired.
-    internal const float WalkNoProgressS = 4f, WalkNoProgressGainM = 0.3f;
+    // #7 (15:52 Morris hill, "walking in place"): a crawl counts too: under WalkCrawlMps toward the goal over the look-back
+    // (her walk is 2-3 m/s; 3.0 m took 4 s and 6.4 m took 7 s on the hill while the walk animation ran).
+    internal const float WalkNoProgressS = 4f, WalkNoProgressGainM = 0.3f, WalkCrawlMps = 0.6f;
     internal static bool WalkNoProgress(float distAgo, float distNow, float lookbackS, float needS = WalkNoProgressS, float minGain = WalkNoProgressGainM) =>
-        lookbackS >= needS && distAgo - distNow < minGain;
+        lookbackS >= needS && distAgo - distNow < MathF.Max(minGain, WalkCrawlMps * lookbackS);
 
     // pure (tested, 2026-11-30): the next sub-leg point of a long leg split into <= 8 m pieces. What is left is re-split evenly
     // from where she actually stands before every piece (a sub-leg counts as arrived up to ~1 m short). The old `from + (to - from) * (k / n)` used the ORIGINAL k/n fraction of the REMAINING
@@ -54,6 +56,49 @@ public static partial class Program
     internal const float WalkSubLegMaxM = 8f;
     internal static int SubLegPiecesLeft(float remainingM) => Math.Max(1, (int)Math.Ceiling(remainingM / WalkSubLegMaxM));
     internal static Vector3 NextSubLegPoint(Vector3 from, Vector3 to, int piecesLeft) => from + (to - from) * (1f / Math.Max(1, piecesLeft));
+
+    // 2026-11-30 roam issue #5: LibreMetaverse's AutoPilotCancel() presses and releases the forward key (AtPos), which is a
+    // real step forward on a slope. WalkPath now chains its pieces (the next autopilot target simply replaces the current one)
+    // and ends the last piece by re-aiming the autopilot at where she stands; the forward-key cancel stays only as a fallback.
+    internal enum WalkStop { Cancel, Chain, Soft }
+    // pure (tested): how a WalkPath piece ends: inner pieces chain, the last one stops softly
+    internal static WalkStop WalkPieceStop(bool lastPiece) => lastPiece ? WalkStop.Soft : WalkStop.Chain;
+    // pure (tested): only the old Cancel mode sends the forward key
+    internal static bool WalkStopPressesForward(WalkStop mode) => mode == WalkStop.Cancel;
+
+    static async Task WalkArriveStop(WalkStop mode, string label, CancellationToken ct)
+    {
+        if (mode == WalkStop.Chain) return;
+        if (mode == WalkStop.Cancel) { client.Self.AutoPilotCancel(); return; }
+        // #7: no walking in place after the stop: every movement key released in a RELIABLE update (LibreMetaverse's cancel
+        // sends press + release unreliably, and nothing at all while the region is still taking her after a crossing), the
+        // autopilot re-aimed at where she stands, then checked: still drifting -> once more, then the forward-key cancel
+        WalkReleaseControls();
+        var here = client.Self.SimPosition;
+        AutoPilotTo(here);   // re-aim at her own position: the autopilot ends with no control input
+        for (int attempt = 1; attempt <= 2; attempt++)
+        {
+            await Task.Delay(700, ct);
+            var now = client.Self.SimPosition; var vel = client.Self.Velocity;
+            if (WalkSettled(HDist(here, now), new Vector2(vel.X, vel.Y).Length())) return;
+            Log("walk", $"leg {label}: still moving after the stop ({HDist(here, now):F1} m, {new Vector2(vel.X, vel.Y).Length():F1} m/s), stop {attempt + 1}");
+            WalkReleaseControls();
+            here = now;
+            if (attempt == 1) AutoPilotTo(here); else { client.Self.AutoPilotCancel(); WalkReleaseControls(); }
+        }
+    }
+
+    internal const float WalkSettledMoveM = 0.3f, WalkSettledSpeedMps = 0.25f;
+    // pure (tested): stopped = barely moved since the stop and (almost) no horizontal velocity
+    internal static bool WalkSettled(float movedM, float horizSpeedMps) => movedM <= WalkSettledMoveM && horizSpeedMps <= WalkSettledSpeedMps;
+
+    static void WalkReleaseControls()
+    {
+        var m = client.Self.Movement;
+        m.AtPos = m.AtNeg = m.LeftPos = m.LeftNeg = false;
+        m.NudgeAtPos = m.NudgeAtNeg = m.NudgeLeftPos = m.NudgeLeftNeg = false;
+        m.SendUpdate(true);
+    }
 
     // pure (tested): a precise leg that stalled short of its tolerance must finish the last metre instead of calling it arrived
     internal static bool ShortLegNeedsFinish(bool precise, float dist, float tol) => precise && dist > tol;
@@ -140,7 +185,7 @@ public static partial class Program
     // navMode (NavPlan.cs): give up after 2 recoveries so the planner re-plans instead of side-stepping into walls
     // precise (2026-11-09): the caller needs her ON the spot (change spot, stand-out clear spot, corridor centre line). A stall
     // inside the autopilot's ~1 m stop distance is then not "arrived": FinishShortLeg aims through the spot and nudges.
-    static async Task<bool> WalkLeg(Vector3 target, float tol, string label, CancellationToken ct, bool navMode = false, bool precise = false)
+    static async Task<bool> WalkLeg(Vector3 target, float tol, string label, CancellationToken ct, bool navMode = false, bool precise = false, WalkStop stop = WalkStop.Cancel)
     {
         var start = client.Self.SimPosition;
         Log("walk", $"leg {label}: {V(start)} -> {V(target)} ({HDist(start, target):F1} m)");
@@ -185,7 +230,7 @@ public static partial class Program
             if (!AoStateNow().active) { await Task.Delay(1000, ct); if (!AoStateNow().active) { client.Self.AutoPilotCancel(); AoLog($"walk leg {label}: AO DROPPED mid-walk at {V(p)} ({AoStateNow().why}): stopped"); if (!await AoRestore("dropped mid-walk (walk_path)", ct)) { Log("walk", $"leg {label}: stopped, AO not active; staying put"); return false; } AutoPilotTo(goal); hist.Clear(); legStart = legStart.AddSeconds(30); continue; } }
             if (WalkCloseEnough(HDist(p, target), MathF.Abs(p.Z - target.Z), tol))
             {
-                client.Self.AutoPilotCancel();
+                await WalkArriveStop(flew ? WalkStop.Cancel : stop, label, ct);
                 if (flew) { client.Self.Movement.Fly = false; client.Self.Movement.SendUpdate(true); Log("walk", "fly off (landed)"); }
                 Log("walk", $"leg {label}: arrived at {V(p)} in {(DateTime.Now - legT0).TotalSeconds:F0} s{(recoveries > 0 ? $" after {recoveries} recoveries" : "")}");
                 return true;
@@ -212,7 +257,7 @@ public static partial class Program
                     Log("walk", $"leg {label}: still at {V(p)} {HDist(p, target):F1} m short for {stillS:F1} s; finishing the last metre");
                     return await FinishShortLeg(target, tol, label, ct);
                 }
-                client.Self.AutoPilotCancel();
+                await WalkArriveStop(flew ? WalkStop.Cancel : stop, label, ct);
                 if (flew) { client.Self.Movement.Fly = false; client.Self.Movement.SendUpdate(true); Log("walk", "fly off (landed)"); }
                 Log("walk", $"leg {label}: arrived at {V(p)} ({HDist(p, target):F1} m horizontally, still {stillS:F1} s; z is not required) in {(DateTime.Now - legT0).TotalSeconds:F0} s");
                 return true;
@@ -230,8 +275,9 @@ public static partial class Program
             // 1.0 m from a leg end just past a border, read as STUCK -> 3-6 s of recovery): that is arrived
             if (goal == target && HDist(p, target) <= AutopilotStopSlack(tol))
             {
-                client.Self.AutoPilotCancel();
-                if (ShortLegNeedsFinish(precise, HDist(p, target), tol))
+                bool finish = ShortLegNeedsFinish(precise, HDist(p, target), tol);
+                if (finish || flew) client.Self.AutoPilotCancel(); else await WalkArriveStop(stop, label, ct);
+                if (finish)
                 {   // 2026-11-09 14:46 tub: 3 legs each "arrived" 1.0 m short, the change spot check (0.8 m) failed, seat skipped 30 min
                     Log("walk", $"leg {label}: stalled at {V(p)} {HDist(p, target):F1} m short (the autopilot's stop distance); finishing the last metre");
                     return await FinishShortLeg(target, tol, label, ct);
@@ -296,7 +342,7 @@ public static partial class Program
         }
     }
 
-    static async Task<bool> WalkPath(List<Vector3> pts, CancellationToken ct, float lastTol = 1.0f)
+    static async Task<bool> WalkPath(List<Vector3> pts, CancellationToken ct, float lastTol = 1.0f, bool giveUpOnStall = false)
     {
         await EnsureStandingForWalk(ct);
         var aoRefuse = await AoGuardBeforeWalk("walk_path", ct);
@@ -332,7 +378,7 @@ public static partial class Program
                         await EnsureDoorsOpen(doors, ct, near <= DoorPreOpenM ? DoorPreOpenWaitFor(near) : 0);
                     }
                 }
-                if (!await WalkLeg(sub, last ? lastTol : 1.0f, $"{i + 1}/{pts.Count}{(n > 1 ? $".{k}" : "")}", ct)) return false;
+                if (!await WalkLeg(sub, last ? lastTol : 1.0f, $"{i + 1}/{pts.Count}{(n > 1 ? $".{k}" : "")}", ct, navMode: giveUpOnStall, stop: WalkPieceStop(last))) return false;
                 from = client.Self.SimPosition;
                 if (lastPiece) break;
             }

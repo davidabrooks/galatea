@@ -66,6 +66,16 @@ public static partial class Program
         return new Vector3((float)(gx - o.x), (float)(gy - o.y), z);
     }
 
+    // pure (tested, 2026-11-30): how far she ended from the picked spot, in GLOBAL metres. The spot is picked in global
+    // coordinates; after a border crossing her position is local to the new region (live 15:38:12: "256.2 m from the spot"
+    // compared Ahern-frame <33.5,-6.4> with Morris-frame <33.1,249.8>, really 0.4 m apart).
+    internal static float RoamArrivalDistM(ulong arrivedHandle, Vector3 arrivedLocal, double spotGx, double spotGy)
+    {
+        var g = RoamToGlobal(arrivedHandle, arrivedLocal.X, arrivedLocal.Y);
+        double dx = g.x - spotGx, dy = g.y - spotGy;
+        return (float)Math.Sqrt(dx * dx + dy * dy);
+    }
+
     // ---- region / edge / parcel / owner -------------------------------------------------------
     internal static bool RoamIsLindenOwner(UUID owner) => owner != UUID.Zero && owner == RoamGovernorLinden;
 
@@ -846,7 +856,7 @@ public static partial class Program
                 int pause = roamRnd.Next(RoamPauseMinS, RoamPauseMaxS + 1);
                 var arrived = client.Self.SimPosition;
                 lastStop = arrived; lastStopHandle = client.Network.CurrentSim?.Handle ?? lastStopHandle;
-                RoamLog($"arrived at {V(arrived)} ({HDist(arrived, destLocal):F1} m from the spot); pausing {pause} s");
+                RoamLog($"arrived at {V(arrived)} ({RoamArrivalDistM(lastStopHandle, arrived, pick.X, pick.Y):F1} m from the spot); pausing {pause} s");
                 await RoamPauseWithLooks(pause, ct);
             }
         }

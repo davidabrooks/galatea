@@ -269,7 +269,7 @@ public static partial class Program
     static async Task VoiceName(VSess s, UUID id)
     {
         if (!s.Named.TryAdd(id, true)) return;
-        if (NameOf(id) == id.ToString()) { try { client?.Avatars.RequestAvatarName(id); } catch { } await Task.Delay(Jitter.Of(3000)); }
+        if (NameOf(id) == id.ToString()) { try { client?.Avatars.RequestAvatarName(id); } catch { } await SimPace.Until(() => NameOf(id) != id.ToString(), 3000); }   // ends on the name reply
         var n = NameOf(id);
         if (n != id.ToString()) VSend(s, new { t = "name", id = id.ToString(), name = n });
         else s.Named.TryRemove(id, out _); // unknown for now; the next 'peer' sighting retries

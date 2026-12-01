@@ -132,7 +132,7 @@ public static partial class Program
         {
             try
             {
-                await Task.Delay(Jitter.Of(12000));
+                await SimPace.Settle(12000);
                 if (client.Self.SittingOn != seat || seat == 0) return;
                 var (v, d) = await CheckHands(client.Self.AgentID, seat);
                 Log("hands", $"check after pose ({why}): {v} [{d}]");

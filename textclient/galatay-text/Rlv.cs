@@ -283,7 +283,7 @@ public static partial class Program
                 rlvForcing.Value = true; rlvReleasing = true;
                 try { RlvRelease("rlv unsit"); var ur = await Exec("stand"); RlvPlaced("stand", "", UUID.Zero); return ur; } finally { rlvReleasing = false; }
             case "tpto":
-                { var tr = RlvTpTo(o); if (tr.StartsWith("teleport")) _ = Task.Run(async () => { await Task.Delay(Jitter.Of(8000)); RlvPlaced("teleport", "", UUID.Zero); }); return tr; }
+                { var tr = RlvTpTo(o); if (tr.StartsWith("teleport")) { var h0 = client.Network.CurrentSim?.Handle ?? 0; var p0 = client.Self.SimPosition; _ = Task.Run(async () => { await SimPace.Until(() => (client.Network.CurrentSim?.Handle ?? 0) != h0 || Vector3.Distance(client.Self.SimPosition, p0) > 2f, 8000); await SimPace.Settle(500); RlvPlaced("teleport", "", UUID.Zero); }); } return tr; }
             case "remoutfit":
             {
                 bool isLayer = o.Length == 0 || RlvLayers.Any(x => x.name == o.ToLowerInvariant());

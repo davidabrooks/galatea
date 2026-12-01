@@ -51,7 +51,7 @@ public static partial class Program
         var before = FormatColor(pr.Textures, n);
         client.Objects.SetTextures(Sim, pr.LocalID, ApplyColor(pr.Textures, n, g.Faces, rgb!));
         Log("color", $"set local {pr.LocalID} obj {pr.ID} faces {(g.Faces == null ? "all" : string.Join(',', g.Faces))} -> {rgb![0]},{rgb[1]},{rgb[2]}; BEFORE {before}");
-        await Task.Delay(Jitter.Of(1200));
+        await SimPace.Until(() => FormatColor(pr.Textures, n) != before, 1200);   // ends on the object update that shows it
         return $"color {rgb[0]},{rgb[1]},{rgb[2]} sent for local {pr.LocalID}\n  before: {before}\n  now:    {FormatColor(pr.Textures, n)}";
     }
 }

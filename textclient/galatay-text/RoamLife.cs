@@ -138,6 +138,16 @@ public static partial class Program
         "poster", "art", "painting", "tree", "plant", "flower", "lamp", "gate", "arch", "tower", "portal", "teleport", "welcome",
         "notice", "display", "screen", "pond", "boat", "column", "pillar", "monument", "bell", "clock", "garden", "bench", "shop",
         "store", "gallery", "landmark", "guide", "help", "tutorial", "light", "waterfall", "bridge", "house", "building" };
+    // 2026-12-01 Xaara: meadow / flower prims were scored as features and pulled stops off the path onto the hillside.
+    // These stay look-at-able (RoamPoiInterest) but are never a reason to walk over (RoamStopPoiOf).
+    static readonly string[] RoamLandscapingWords = { "meadow", "flower", "plant", "tree", "bush", "shrub", "foliage", "hedge",
+        "fern", "ivy", "vine", "leaf", "leaves", "petal", "blossom", "weed", "undergrowth", "groundcover" };
+    /// <summary>Pure (tested): a landscaping / ground-cover name (meadow, flowers, trees, bushes...), never a stop reason.</summary>
+    internal static bool RoamIsLandscapingName(string name)
+    {
+        var n = (name ?? "").Trim();
+        return n.Length > 0 && RoamLandscapingWords.Any(k => RoamHasWord(n, k));
+    }
 
     /// <summary>Pure (tested): how interesting an object is to look at (0 = not). Named features score by keyword,
     /// unnamed / default-named objects only when they are big structures.</summary>
@@ -296,7 +306,17 @@ public static partial class Program
                     var lookSim = client.Network.CurrentSim;
                     looking = (t, DateTime.Now.AddSeconds(hold), lookSim?.Handle ?? 0, lookSim == null ? (0, 0) : RoamToGlobal(lookSim.Handle, t.Pos.X, t.Pos.Y));
                     if (!t.IsAvatar) lock (roamLookRecent) { roamLookRecent.Add(t.Id); while (roamLookRecent.Count > RoamLookRecentN) roamLookRecent.RemoveAt(0); }
-                    if (!t.IsAvatar) { try { client.Self.Movement.TurnToward(new Vector3(t.Pos.X, t.Pos.Y, me.Z)); } catch { } }
+                    if (!t.IsAvatar)
+                    {
+                        try
+                        {
+                            // turn in place only: drop any leftover walk / nudge so the body turn cannot step into a follower
+                            var mv = client.Self.Movement;
+                            WalkApplyFlags(WalkStopFlags(mv.AgentControls, hold: false));
+                            mv.TurnToward(new Vector3(t.Pos.X, t.Pos.Y, me.Z));
+                        }
+                        catch { }
+                    }
                     RoamLog($"look: {(t.IsAvatar ? "glance at avatar" : "object")} '{t.Name}' {HDist(t.Pos, me):F0} m away for {hold} s{(forStop ? " (what this stop was for)" : "")} " +
                             $"({(t.IsAvatar ? "brief head turn, no body turn, not tracked" : $"interest {t.Interest:F1}, body turn + head look")}; look {step}/{plan.Count} of a {pause} s pause)");
                     if (t.IsAvatar) HeadTurnTo(t.Id, "roam glance");
@@ -327,7 +347,7 @@ public static partial class Program
 
     // ---- sit detours ---------------------------------------------------------------------------
     internal readonly record struct RoamSeatSeen(UUID Id, string Name, Vector3 Pos, bool Occupied, bool Adult,
-        float NearestOtherAvM, float DistToLegM, bool PathOk, bool InArea);
+        float NearestOtherAvM, float DistToLegM, bool PathOk, bool InArea, bool Visible = true);
 
     internal static float RoamDistToSegment(Vector3 p, Vector3 a, Vector3 b)
     {
@@ -341,6 +361,7 @@ public static partial class Program
     internal static string RoamSeatSkipReason(RoamSeatSeen s, bool knownBad = false)
     {
         if (!IsRealSeatName(s.Name)) return "not a seat";
+        if (!s.Visible) return "not visible";
         if (knownBad) return "refused me before";
         if (s.Adult) return "adult seat";
         if (s.Occupied) return "occupied";
@@ -398,8 +419,11 @@ public static partial class Program
             var g = RoamToGlobal(sim.Handle, p.Position.X, p.Position.Y);
             var reg = RoamRegionAt(views, g.x, g.y, out var loc);
             bool pathOk = reg != null && RoamSeatPathOk(views, me, p.Position, sim.Handle);
+            float supportZ = p.Position.Z;
+            if (reg != null) supportZ = RoamSupportAt(reg, loc, me.Z);
+            bool visible = !RoamPrimUnseen(p.Scale, p.Position, supportZ, p.Textures, p.ClickAction == ClickAction.Sit);
             var s = new RoamSeatSeen(p.ID, name, p.Position, sitters.ContainsKey(p.LocalID), PoseSeatIsAdult(p.ID.ToString(), name) || PoseAdultSeatName(name),
-                nearest, RoamDistToSegment(p.Position, me, legTo), pathOk, reg != null && Math.Abs(p.Position.Z - me.Z) < 2.5f);
+                nearest, RoamDistToSegment(p.Position, me, legTo), pathOk, reg != null && Math.Abs(p.Position.Z - me.Z) < 2.5f, visible);
             bool bad; lock (roamSeatBad) bad = roamSeatBad.Contains(p.ID);
             seen.Add((s, RoamSeatSkipReason(s, bad), p));
         }

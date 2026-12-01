@@ -228,8 +228,8 @@ public class RoamCornerAndLifeTests
         }
     }
 
-    static Program.RoamSeatSeen Seat(string name = "Park bench", bool occ = false, bool adult = false, float others = 20, float leg = 2, bool path = true, bool area = true) =>
-        new(UUID.Random(), name, new Vector3(10, 10, 40), occ, adult, others, leg, path, area);
+    static Program.RoamSeatSeen Seat(string name = "Park bench", bool occ = false, bool adult = false, float others = 20, float leg = 2, bool path = true, bool area = true, bool visible = true) =>
+        new(UUID.Random(), name, new Vector3(10, 10, 40), occ, adult, others, leg, path, area, visible);
 
     [Fact]
     public void Seat_choice_rules()
@@ -242,6 +242,7 @@ public class RoamCornerAndLifeTests
         Assert.Contains("off the leg", Program.RoamSeatSkipReason(Seat(leg: 9)));
         Assert.Contains("someone", Program.RoamSeatSkipReason(Seat(others: 2)));
         Assert.Equal("no safe path", Program.RoamSeatSkipReason(Seat(path: false)));
+        Assert.Equal("not visible", Program.RoamSeatSkipReason(Seat(visible: false)));
         Assert.Equal("refused me before", Program.RoamSeatSkipReason(Seat(), knownBad: true));
 
         Assert.True(Program.RoamSitRoll(0.1, 1000));

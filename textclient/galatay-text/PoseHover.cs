@@ -112,7 +112,9 @@ internal sealed partial class Hover
         return m.Success ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : null;
     }
     // pure (tested): the one-line verdict of a seated check; it never changes the hover
-    internal static string SeatCheckVerdict(double? gap) => gap is not double g ? "seat surface not found in the render: framed the hips only, gap unknown"
+    internal static string SeatCheckVerdict(double? gap, bool seatVisible = true) =>
+        !seatVisible ? "the seat is invisible (a sit-target or fully transparent prim, not a surface people can see); hover left alone"
+        : gap is not double g ? "seat surface not found in the render: framed the hips only, gap unknown"
         : g >= -SeatSinkTol && g <= SeatFloatTol ? $"hips on the seat (gap {g:+0.000;-0.000} m; a few cm of sink into slats or cushions is normal, down to {-SeatSinkTol:0.00} m)"
         : g > 0 ? $"hips {g * 100:0.#} cm ABOVE the seat (gap {g:+0.000} m): lower her with the furniture's own adjust (AVsitter Z-, then SAVE)"
         : $"hips {-g * 100:0.#} cm sunk INTO the seat (gap {g:+0.000;-0.000} m): lift her with the furniture's own adjust (AVsitter Z+, then SAVE)";
@@ -535,6 +537,8 @@ internal sealed partial class Hover
     async Task<string> SeatContactCheck()
     {
         if (!h.LoggedIn || h.Client.Self.SittingOn == 0) return "seat check: not sitting on an object";
+        if (Program.SeatObjectVisible(h.Client) == false)
+            return "seat check: " + SeatCheckVerdict(null, seatVisible: false);
         if (!await poseGate.WaitAsync(0)) return "seat check: a check is already running";
         try
         {

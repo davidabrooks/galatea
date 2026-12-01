@@ -124,6 +124,17 @@ public static partial class Program
         return MathF.Atan2(f.Y, f.X);
     }
 
+    /// <summary>Pure (tested): when someone is close behind, do not slam the stop. Release forward and coast until
+    /// speed has settled; turning in place is unchanged. No new timer: the caller waits on measured speed.</summary>
+    internal static PilotCmd PilotEaseForFollower(PilotCmd cmd, bool someoneBehind, float speedMps, float stopDist)
+    {
+        if (!someoneBehind) return cmd;
+        bool close = cmd.Phase == PilotPhase.Arrived || cmd.DistXY <= PilotCore.SlowDistance(stopDist);
+        if (!close) return cmd;
+        if (cmd.Phase == PilotPhase.Arrived && speedMps <= WalkSettledSpeedMps) return cmd;
+        return new PilotCmd(PilotPhase.Walk, cmd.Yaw, false, false, cmd.Dist3, cmd.DistXY);
+    }
+
     /// <summary>Walk to a global (x, y) at height z with the ported viewer autopilot. Ends with AGENT_CONTROL_STOP on every
     /// exit (arrived, stalled, timeout, cancelled).</summary>
     internal static async Task<PilotResult> PilotWalkTo((double x, double y) target, float targetZ, float tol, string label, CancellationToken ct,
@@ -226,10 +237,24 @@ public static partial class Program
                     continue;
                 }
                 var cmd = core.Step(Now(), me, p.Z, target, targetZ, sentYaw);
+                var raw = cmd;
+                float spd = new Vector2(client.Self.Velocity.X, client.Self.Velocity.Y).Length();
+                (double x, double y)? came = D2(startG, me) > 0.5f ? startG : null;
+                bool behind = RoamSomeoneBehind(me, came, RoamAvatarsForPath());
+                cmd = PilotEaseForFollower(cmd, behind, spd, core.Stop);
                 if (cmd.Phase == PilotPhase.Arrived)
                 {
                     Log("walk", $"pilot {label}: arrived at {V(p)} in {sim.Name}, {cmd.DistXY:F1} m from the spot (dz {targetZ - p.Z:+0.0;-0.0}) in {Now():F0} s, {sends} updates; {Speed(sim, me)}");
                     return PilotResult.Arrived;
+                }
+                if (raw.Phase == PilotPhase.Arrived && cmd.Phase == PilotPhase.Walk)
+                {
+                    // someone close behind: let go of forward and coast until speed settles, then Arrived (no slam-stop)
+                    Release();
+                    if (behind && ticks % 15 == 1)
+                        Log("walk", $"pilot {label}: easing to a stop, someone close behind ({spd:F1} m/s) at {V(p)}");
+                    await Task.Delay(Jitter.Of(PilotTickMs), ct);
+                    continue;
                 }
                 if (cmd.Phase == PilotPhase.NoProgress)
                 {

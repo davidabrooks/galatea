@@ -145,6 +145,19 @@ HIDE_BATCH = set(os.environ.get("GT_DEBUG_HIDE_BATCH", "").split(","))
 SELF_REFLECT = os.environ.get("GT_SELF_REFLECT") == "1"
 NOGLOSSY = [k for k in os.environ.get("GT_DEBUG_NOGLOSSY", "").split(",") if k]
 ALPHA_CACHE = {}  # name -> (has_cutout, amax)
+# SL's fully transparent texture (the viewer hides it); face colour / texel alpha at or below this is invisible too
+TRANSPARENT_TEX = "8dcd4a48-2d37-4909-9f78-f7a9eb4ef903"
+INVISIBLE_A = 0.05
+def face_invisible(rgba, amax=None, tex_id=""):
+    """A face people cannot see: face colour alpha ~0, the SL fully-transparent texture, or a texture whose
+    maximum texel alpha is ~0. Missing texture stats (amax is None) are not assumed invisible.
+    2026-12-01: the Xaara Sky Classroom Cushion was fully transparent; the official viewer hid it, but a missing
+    or alpha-0 texture here was drawn as a thin white disc."""
+    if rgba is not None and len(rgba) > 3 and float(rgba[3]) <= INVISIBLE_A: return True
+    tid = (tex_id or "").replace("bake:", "").split(".")[0].lower()
+    if tid == TRANSPARENT_TEX or (tid and TRANSPARENT_TEX.startswith(tid) and len(tid) >= 8): return True
+    if amax is not None and float(amax) <= INVISIBLE_A: return True
+    return False
 def _alpha_stats(image):
     if image.name not in ALPHA_CACHE:
         side = ALPHA_SIDECAR.get(os.path.basename(image.filepath))
@@ -448,9 +461,11 @@ def build(group, bones=None, lining=True):
         hold = LAYER == "batch" and group not in LAYER_AVS   # a batch pass's holdout world: seen as a silhouette only
         imgs = mat_images(b, small=hold)
         tn = imgs.get("diffuse") or next(iter(imgs.values()), None)
-        # blank SL textures (32x32 all-alpha-0, e.g. Scentual f54a0c32 "clothing" layer): skip so they don't
-        # sit as hashed ghosts over BOM skin (decided before any mesh is made: removing objects is slow in a big scene)
-        if tn and _alpha_stats(tn)[1] < 1e-3: continue
+        # blank / fully transparent SL faces (face colour alpha 0, the transparent texture, or a texture whose
+        # max texel alpha is ~0): skip so they don't draw as a thin white disc that official viewers hide
+        # (2026-12-01 Xaara Sky Classroom Cushion). Decided before any mesh is made.
+        amax = _alpha_stats(tn)[1] if tn else None
+        if face_invisible(b.get("rgba"), amax, b.get("tex")): continue
         see_through = group.startswith("avatar") and (b.get("mat") or {}).get("alpha", "auto") in ("auto", "blend") and not b["tex"].startswith("bake:") and tn and has_alpha(tn)
         if see_through and DECAL_LIFT > 0: P = lift_along_normals(P, N, DECAL_LIFT)
         t3 = I.reshape(-1, 3); ok = (t3[:, 0] != t3[:, 1]) & (t3[:, 1] != t3[:, 2]) & (t3[:, 0] != t3[:, 2])

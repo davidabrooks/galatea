@@ -6,6 +6,8 @@
 // one is reachable the search widens (1.5x, then 2x the radius) before roam reports it and stops. Never a blank spot.
 // 2026-11-30 evening (David: "is 8m close enough?" -> "sure" to 1.5-4 m): the stop is 1.5-4 m from the object's outside
 // (RadiusM from its bounding size when known) so a 1.5 m stop is never inside a big object, and never within 1 m of an avatar.
+// 2026-12-01 Xaara: landscaping names are not stop reasons; fully transparent, tiny, buried, or pure sit-target prims
+// (the unseen 'Xaara Sky Classroom Cushion' seats) are skipped too.
 using LibreMetaverse;
 
 namespace GalatayText;
@@ -42,6 +44,7 @@ public static partial class Program
         var n = (name ?? "").Trim();
         float it = RoamPoiInterest(n, scale);
         if (IsRealSeatName(n) && !adultSeat && !RoamHasWord(n, "ceiling")) return (RoamPoiSeat, MathF.Max(it, RoamSeatPoiInterest));
+        if (RoamIsLandscapingName(n)) return null;
         if (it < RoamStopPoiMinInterest) return null;
         if (RoamSignWords.Any(w => n.Contains(w, StringComparison.OrdinalIgnoreCase))) return (RoamPoiSign, it);
         return (RoamPoiFeature, it);
@@ -131,6 +134,106 @@ public static partial class Program
         $"{pois.Count} point(s) of interest" + (pois.Count == 0 ? "" :
         " (" + string.Join(", ", pois.GroupBy(q => q.Kind).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).Select(g => $"{g.Key} {g.Count()}")) + ")");
 
+    internal const float RoamPoiMinSizeM = 0.3f, RoamPrimBuriedFrac = 0.5f, RoamTextureInvisibleA = 0.05f, RoamSitTargetThinM = 0.08f;
+
+    /// <summary>Pure (tested): every known TextureEntry face is fully transparent (alpha ~0). Unknown (no entry yet) is not.</summary>
+    internal static bool RoamTexturesFullyTransparent(Primitive.TextureEntry te)
+    {
+        if (te == null) return false;
+        bool any = false;
+        if (te.DefaultTexture != null)
+        {
+            any = true;
+            if (te.DefaultTexture.RGBA.A > RoamTextureInvisibleA) return false;
+        }
+        var faces = te.FaceTextures;
+        if (faces != null)
+        {
+            for (int i = 0; i < faces.Length; i++)
+            {
+                if (faces[i] == null) continue;
+                any = true;
+                if (faces[i].RGBA.A > RoamTextureInvisibleA) return false;
+            }
+        }
+        return any;
+    }
+
+    /// <summary>Pure (tested): too small to be a thing a person would walk over to (largest axis under 0.3 m).</summary>
+    internal static bool RoamPrimTooSmall(Vector3 scale)
+    {
+        float mx = MathF.Max(MathF.Abs(scale.X), MathF.Max(MathF.Abs(scale.Y), MathF.Abs(scale.Z)));
+        return mx < RoamPoiMinSizeM;
+    }
+
+    /// <summary>Pure (tested): most of the prim sits at or below the support surface (terrain or floor), so it is buried.</summary>
+    internal static bool RoamPrimMostlyBuried(Vector3 pos, Vector3 scale, float supportZ)
+    {
+        float hz = MathF.Abs(scale.Z) * 0.5f;
+        float bottom = pos.Z - hz, top = pos.Z + hz;
+        if (top <= supportZ + 0.02f) return true;
+        float height = MathF.Max(1e-4f, top - bottom);
+        return supportZ - bottom >= RoamPrimBuriedFrac * height;
+    }
+
+    /// <summary>Pure (tested): a prim a person cannot see, or a pure sit-target sliver: fully transparent, tiny, mostly
+    /// buried, or a ClickAction.Sit pad thinner than RoamSitTargetThinM. Not a stop reason and not a sit detour.</summary>
+    internal static bool RoamPrimUnseen(Vector3 scale, Vector3 pos, float supportZ, Primitive.TextureEntry te, bool clickSit = false)
+    {
+        if (RoamPrimTooSmall(scale) || RoamPrimMostlyBuried(pos, scale, supportZ) || RoamTexturesFullyTransparent(te)) return true;
+        if (clickSit)
+        {
+            float thin = MathF.Min(MathF.Abs(scale.X), MathF.Min(MathF.Abs(scale.Y), MathF.Abs(scale.Z)));
+            if (thin < RoamSitTargetThinM) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Pure (tested): a seat (or its linkset) is visible if any prim is not unseen. Empty / null is not visible.</summary>
+    internal static bool RoamSeatPrimsVisible(IEnumerable<(Vector3 scale, Vector3 pos, float supportZ, Primitive.TextureEntry te, bool clickSit)> prims) =>
+        prims != null && prims.Any(p => !RoamPrimUnseen(p.scale, p.pos, p.supportZ, p.te, p.clickSit));
+
+    /// <summary>Live: is the object she is sitting on visible? null = cannot tell (no region / no prim yet).</summary>
+    internal static bool? SeatObjectVisible(GridClient c)
+    {
+        try
+        {
+            var sim = c?.Network?.CurrentSim; if (sim == null || c.Self.SittingOn == 0) return null;
+            if (!sim.ObjectsPrimitives.TryGetValue(c.Self.SittingOn, out var seat) || seat == null) return null;
+            return RoamSeatPrimsVisible(SeatLinksetVisibility(sim, seat));
+        }
+        catch { return null; }
+    }
+
+    internal static List<(Vector3 scale, Vector3 pos, float supportZ, Primitive.TextureEntry te, bool clickSit)> SeatLinksetVisibility(Simulator sim, Primitive seat)
+    {
+        var res = new List<(Vector3, Vector3, float, Primitive.TextureEntry, bool)>();
+        if (sim == null || seat == null) return res;
+        Primitive root = seat.ParentID == 0 ? seat : (sim.ObjectsPrimitives.TryGetValue(seat.ParentID, out var r) ? r : seat);
+        void Add(Primitive p, Vector3 worldPos)
+        {
+            float supportZ = worldPos.Z;
+            try
+            {
+                if (sim.TerrainHeightAtPoint((int)MathF.Floor(worldPos.X), (int)MathF.Floor(worldPos.Y), out var th))
+                    supportZ = th;
+            }
+            catch { }
+            res.Add((p.Scale, worldPos, supportZ, p.Textures, p.ClickAction == ClickAction.Sit));
+        }
+        Add(root, root.Position);
+        try
+        {
+            foreach (var c in sim.ObjectsPrimitives.Values)
+            {
+                if (c == null || c.ParentID != root.LocalID) continue;
+                Add(c, root.Position + c.Position * root.Rotation);
+            }
+        }
+        catch { }
+        return res;
+    }
+
     // live: every stop reason in the roam area within `radius` of the centre (all region views, neighbors too), minus the
     // objects looked at most recently (no repeat of the last RoamLookRecentN look targets), plus the small gatherings
     static async Task<List<RoamStopPoi>> RoamCollectStopPois(IEnumerable<Simulator> sims, (double x, double y) centre, float radius,
@@ -162,6 +265,14 @@ public static partial class Program
                     if (name == null) continue;
                     bool adult = IsRealSeatName(name) && (PoseSeatIsAdult(p.ID.ToString(), name) || PoseAdultSeatName(name));
                     if (RoamStopPoiOf(name, p.Scale, adult) is not { } k) continue;
+                    float supportZ = p.Position.Z;
+                    try
+                    {
+                        if (sim.TerrainHeightAtPoint((int)MathF.Floor(p.Position.X), (int)MathF.Floor(p.Position.Y), out var th))
+                            supportZ = th;
+                    }
+                    catch { }
+                    if (RoamPrimUnseen(p.Scale, p.Position, supportZ, p.Textures, p.ClickAction == ClickAction.Sit)) continue;
                     var g = RoamToGlobal(sim.Handle, p.Position.X, p.Position.Y);
                     res.Add(new RoamStopPoi(g.x, g.y, p.Position.Z, name, k.kind, k.interest, p.ID, RoamPoiRadiusM(p.Scale)));
                 }

@@ -175,6 +175,7 @@
     <Compile Include="../galatay-text/TpOffer.cs" Link="Core/TpOffer.cs" />
     <Compile Include="../galatay-text/Roam.cs" Link="Core/Roam.cs" />
     <Compile Include="../galatay-text/RoamLife.cs" Link="Core/RoamLife.cs" />
+    <Compile Include="../galatay-text/ClientPilot.cs" Link="Core/ClientPilot.cs" />
     <Compile Include="../galatay-text/FreezeRecovery.cs" Link="Core/FreezeRecovery.cs" />
     <ProjectReference Include="../src-libremetaverse/LibreMetaverse/LibreMetaverse.csproj" />
     <ProjectReference Include="../src-libremetaverse/LibreMetaverse.Caching/LibreMetaverse.Caching.csproj" />

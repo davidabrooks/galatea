@@ -196,7 +196,7 @@ public static partial class Program
                 if (FinalApproachReached(from, target, now, tol)) break;
             }
             WalkStopNow($"leg {label} final approach");
-            await Task.Delay(Jitter.Of(300), ct); now = client.Self.SimPosition;
+            await SimPace.Settle(300, ct); now = client.Self.SimPosition;
             Log("walk", $"leg {label}: final approach {attempt} aimed {V(aim)}: {V(from)} -> {V(now)}, {HDist(now, target):F2} m from the spot");
             if (HDist(now, target) <= tol + 0.15f) return true;
         }
@@ -235,7 +235,7 @@ public static partial class Program
             Interlocked.Increment(ref sitGen);
             StandFaceFirst();
             Log("walk", "standing up to walk (AO is re-worn by the seat-off rule)");
-            for (int i = 0; i < 12 && client.Self.SittingOn != 0; i++) await Task.Delay(Jitter.Of(250), ct);
+            await UntilStood(3000, ct);
             await SimPace.Settle(1500, ct);
         }
         if (client.Self.Movement.AlwaysRun) client.Self.Movement.AlwaysRun = false;
@@ -261,7 +261,7 @@ public static partial class Program
         {
             // Crossing.cs (fast): wake on a region change, and don't wait at all when it already happened (a border push
             // returns right after the new region took her: live 10:04:43, the autopilot came 0.5 s late)
-            if (!FastCrossing) await Task.Delay(Jitter.Of(500), ct);
+            if (!FastCrossing) await SimPace.Settle(500, ct);
             else if ((client.Network.CurrentSim?.Handle ?? 0) == frame) await Task.WhenAny(Task.Delay(Jitter.Of(500), ct), RegionChangedSignal);
             ct.ThrowIfCancellationRequested();
             // border crossing (Neighbors.cs): wait while the region hands her over, then re-express target/goal in the new
@@ -378,7 +378,7 @@ public static partial class Program
                 var back = p - dir * 1.5f;
                 Log("walk", $"leg {label}: STUCK at {V(p)} (no progress 3 s) -> back off to {V(back)}, then side offset {off:+0;-0} m");
                 await WalkStopHard($"leg {label} back off"); AutoPilotTo(back);
-                for (int i = 0; i < 6 && Vector3.Distance(client.Self.SimPosition, back) > 0.6f; i++) await Task.Delay(Jitter.Of(500), ct);
+                await SimPace.Until(() => Vector3.Distance(client.Self.SimPosition, back) <= 0.6f, 3000, ct);   // ends when she is back
                 var gp = client.Self.SimPosition + side * off + dir * 2f; goal = new Vector3(gp.X, gp.Y, target.Z);
                 AutoPilotTo(goal);
                 continue;

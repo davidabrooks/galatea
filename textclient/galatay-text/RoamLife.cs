@@ -440,7 +440,7 @@ public static partial class Program
             }
             await RoamWaitWhile(() => SeatAdjustBusy, () => Task.Delay(Jitter.Of(1000), ct), RoamSeatAdjustWaitMaxTicks);   // never stand in the middle of a seat adjust
             var sr = await Exec("stand");
-            for (int i = 0; i < 10 && client.Self.SittingOn != 0; i++) await Task.Delay(Jitter.Of(500), ct);
+            await UntilStood(5000, ct);
             RoamLog($"sit: stood up after {(DateTime.Now - t0).TotalSeconds:F0} s ({sr}); roaming on");
             var dv = Avatars().FirstOrDefault(t => t.av?.ID == DavidId && t.dist >= 0 && t.dist <= 20f);
             if (dv.av != null) try { client.Self.Movement.TurnToward(new Vector3(dv.pos.X, dv.pos.Y, client.Self.SimPosition.Z)); } catch { }

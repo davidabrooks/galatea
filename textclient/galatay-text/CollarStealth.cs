@@ -61,7 +61,7 @@ public static partial class Program
     // "Extras" on the Pose menu (read back [Crawl|cutie|...|STOP]) and gave up; the pose switch got the About page and could not find 'nadu'.
     static readonly SemaphoreSlim stealthLock = new(1, 1);
     internal const int CollarMenuWaitMs = 90000;
-    static async Task<bool> CollarMenuEnter() => await stealthLock.WaitAsync(CollarMenuWaitMs);
+    static async Task<bool> CollarMenuEnter() => await stealthLock.WaitAsync(Jitter.Of(CollarMenuWaitMs));
     // pure (tested): is this the collar's Pose list? (it has STOP)
     internal static bool CollarLooksLikePoseMenu(IEnumerable<string> b) => (b ?? Array.Empty<string>()).Any(x => x != null && x.Equals("STOP", StringComparison.OrdinalIgnoreCase));
     // wait for a NEW collar dialog the predicate accepts (others, e.g. a stray page from another flow, are skipped)
@@ -109,7 +109,7 @@ public static partial class Program
             if (!StealthNeedsPress(label, on, want)) return $"already '{label}'";
             collarPrepared = new CollarPrepared(about, label, on, want, DateTime.Now); keep = true;
             var mine = collarPrepared;
-            _ = Task.Run(async () => { await Task.Delay(TimeSpan.FromSeconds(CollarPrepMaxAgeSec)); if (Interlocked.CompareExchange(ref collarPrepared, null, mine) == mine) stealthLock.Release(); });
+            _ = Task.Run(async () => { await Task.Delay(Jitter.Of(TimeSpan.FromSeconds(CollarPrepMaxAgeSec))); if (Interlocked.CompareExchange(ref collarPrepared, null, mine) == mine) stealthLock.Release(); });
             return $"About page open, '{label}' ready to press at the reveal";
         }
         finally { if (!keep) stealthLock.Release(); }

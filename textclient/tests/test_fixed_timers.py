@@ -29,12 +29,12 @@ def test_scanner_flags_literals_and_ignores_measured_waits(tmp_path):
         'await SimPace.Until(() => done, 4000, ct);',          # event wait: fine
         'using var c2 = new CancellationTokenSource(SimPace.Ms(45000));',   # stretched deadline: fine
         'await Task.Delay(SimPace.Ms(i == 1 ? a : 300));',     # stretched: fine
-        'await Task.Delay(ms, ct);',                           # no literal: fine
+        'await Task.Delay(ms, ct);',                           # variable: its own kind (jitter check below)
         'if (!await gate.WaitAsync(0)) return;',               # try-lock: fine
         '// await Task.Delay(9999);',                          # comment: fine
         'Log("x", "Task.Delay(5)");',                          # inside a string: fine
     ]), sh='sleep 3\nfor i in 1 2; do sleep 0.5; done\n# sleep 9\n')
-    calls = sorted(h['call'] for h in ft.scan(str(root)))
+    calls = sorted(h['call'] for h in ft.scan(str(root)) if h['kind'] == 'literal')
     assert calls == sorted(['Task.Delay(1500,ct)', 'Thread.Sleep(200)', 'newCancellationTokenSource(30000)', 'sleep3', 'sleep0.5'])
 
 
@@ -48,7 +48,7 @@ def test_check_reports_new_and_stale_entries(tmp_path):
     p = ft.check(str(root), str(allow))
     assert len(p) == 1 and p[0].startswith('STALE')
     allow.write_text('textclient/galatay-text/X.cs\tTask.Delay(1500,ct)\t1\tkeep-human\tpause\n'
-                     'textclient/galatay-text/X.cs\tTask.Delay(1500,ct)\t1\ttodo-b\tsettle\n')
+                     'textclient/galatay-text/X.cs\tTask.Delay(1500,ct)\t1\tkeep-poll\tsettle\n')
     assert ft.check(str(root), str(allow)) == []
 
 
@@ -75,3 +75,39 @@ def test_jitter_wrappers_keep_the_allow_list_key():
     assert ft._key('Task.Delay(Jitter.Of(Math.Min(15000, 2000 + 20 * n)), ct)') == 'Task.Delay(Math.Min(15000,2000+20*n),ct)'
     assert ft._key('sleep "$(jitter 0.5)"') == 'sleep0.5'
     assert ft._key('time.sleep(jitter(0.2))') == 'time.sleep(0.2)'
+
+
+def test_variable_waits_need_jitter_or_a_listed_reason(tmp_path):
+    """2026-11-30: variable waits (Task.Delay(ms), PilotTickMs, a computed backoff) get jitter too; token-only, infinite and measured
+    calls are not timers; a value already jittered at its source is listed as var-prejittered / var-remaining."""
+    root = _tree(tmp_path, '\n'.join([
+        'await Task.Delay(ms, ct);',                                   # flagged
+        'await Task.Delay(Jitter.Of(PilotTickMs), ct);',              # jittered: fine
+        'await Task.Delay(Jitter.Of(FeetPollMs(a, (Now() - t).TotalSeconds)));',   # deep nesting: fine
+        'await Task.Delay(RetryBackoffMs[attempt]);',                 # listed below
+        'await gate.WaitAsync(ct);',                                   # token only: not a timer
+        'await Task.Delay(Timeout.Infinite, ct);',                    # infinite: not a timer
+        'await Task.Delay(SimPace.Ms(wait));',                        # measured: fine
+    ]))
+    var = [h for h in ft.scan(str(root)) if h['kind'] == 'var']
+    assert sorted(h['call'] for h in var) == sorted(['Task.Delay(ms,ct)', 'Task.Delay(PilotTickMs,ct)',
+                                                     'Task.Delay(FeetPollMs(a,(Now()-t).TotalSeconds))', 'Task.Delay(RetryBackoffMs[attempt])'])
+    allow = tmp_path / 'allow.tsv'
+    allow.write_text('textclient/galatay-text/X.cs\tTask.Delay(RetryBackoffMs[attempt])\t1\tvar-prejittered\tbackoff table is jittered\n')
+    p = ft.check(str(root), str(allow))
+    assert len(p) == 1 and p[0].startswith('UNJITTERED variable timer Task.Delay(ms,ct)'), p
+
+
+def test_retired_todo_classes_are_refused(tmp_path):
+    allow = tmp_path / 'allow.tsv'
+    allow.write_text('textclient/galatay-text/X.cs\tTask.Delay(1500)\t1\ttodo-a\tlater\n')
+    try:
+        ft.load_allow(str(allow)); assert False, 'todo-a must be refused'
+    except SystemExit as e:
+        assert 'retired' in str(e)
+
+
+def test_script_variable_sleeps_need_jitter(tmp_path):
+    root = _tree(tmp_path, '', sh='sleep "$back"\nsleep "$(jitter "$back")"\nsleep "$(jitter 5)"\n')
+    var = [h for h in ft.scan(str(root)) if h['kind'] == 'var']
+    assert [h['call'] for h in var] == ['sleep"$back"']

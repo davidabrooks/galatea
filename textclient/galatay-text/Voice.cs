@@ -199,7 +199,7 @@ public static partial class Program
         {
             try
             {
-                using var t = new CancellationTokenSource(logoutTimeoutMs);
+                using var t = new CancellationTokenSource(Jitter.Of(logoutTimeoutMs));
                 var (resp, _) = await VHttp.PostAsync(s.Prov, OSDFormat.Xml,
                     new OSDMap { ["logout"] = OSD.FromBoolean(true), ["viewer_session"] = OSD.FromUUID(s.ViewerSession), ["voice_server_type"] = "webrtc" }, t.Token);
                 VLog($"left voice ({why}): logout HTTP {(int)resp.StatusCode}");
@@ -550,7 +550,7 @@ public static partial class Program
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(VoiceDebounceS));
+            await Task.Delay(Jitter.Of(TimeSpan.FromSeconds(VoiceDebounceS)));
             if (gen != Volatile.Read(ref vWakeFlushGen)) return;
             while (true)
             {
@@ -561,7 +561,7 @@ public static partial class Program
                     wait = since.TotalSeconds >= VoiceMinWakeS ? TimeSpan.Zero : TimeSpan.FromSeconds(VoiceMinWakeS - since.TotalSeconds);
                 }
                 if (wait <= TimeSpan.Zero) break;
-                await Task.Delay(wait);
+                await Task.Delay(Jitter.Of(wait));
                 if (gen != Volatile.Read(ref vWakeFlushGen)) return;
             }
             VoiceWakeFlush(parcel, channel);
@@ -634,7 +634,7 @@ public static partial class Program
     {
         var sb = new StringBuilder(); int fail = 0;
         void C(bool ok, string what) { sb.AppendLine((ok ? "ok   " : "FAIL ") + what); if (!ok) fail++; }
-        void Sleep(double s) => Task.Delay(TimeSpan.FromSeconds(s)).GetAwaiter().GetResult();
+        void Sleep(double s) => Task.Delay(Jitter.Of(TimeSpan.FromSeconds(s))).GetAwaiter().GetResult();
         // 2026-11-23: negative checks ("no POST") wait until every debounced flush has finished, then a short grace for the
         // webhook's own Task.Run post, instead of a fixed 0.5-0.6 s sleep each (the whole selftest took ~5.5 s)
         void Settle() { var end = DateTime.UtcNow.AddSeconds(5); while (Volatile.Read(ref vWakeFlushInFlight) > 0 && DateTime.UtcNow < end) Sleep(0.01); Sleep(0.05); }

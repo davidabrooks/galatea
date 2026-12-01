@@ -63,7 +63,7 @@ public static partial class Program
         try
         {
             client.Self.RequestMuteList();
-            var got = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)) == tcs.Task;
+            var got = await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(timeoutMs))) == tcs.Task;
             if (got)
             {
                 await SimPace.Settle(300);   // the mute list fills from the cached file after MuteListUpdated; settle stretches with server speed

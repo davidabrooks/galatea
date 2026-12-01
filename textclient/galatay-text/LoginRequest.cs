@@ -57,7 +57,7 @@ public static partial class Program
         EventHandler<LoginProgressEventArgs> onProgress = (s, e) => { if (LoginReplied(e.Status)) loginAttemptReplied = true; };
         var net = client.Network;
         net.LoginProgress += onProgress;
-        _ = Task.Delay(TimeSpan.FromSeconds(LoginPostTimeoutS), timerCts.Token).ContinueWith(t =>
+        _ = Task.Delay(Jitter.Of(TimeSpan.FromSeconds(LoginPostTimeoutS)), timerCts.Token).ContinueWith(t =>
         {
             if (!t.IsCanceled && CancelLoginRequest($"timeout: no reply from the login server in {LoginPostTimeoutS} s"))
                 Log("login", $"no reply from the login server in {LoginPostTimeoutS} s: cancelling the request");

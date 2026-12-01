@@ -115,8 +115,7 @@ internal static class SimPace
             bool ok; try { ok = done(v); } catch { ok = false; }
             var left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
             if (ok || left <= 0) return v;
-            int wait = Jitter.Of(Math.Min(gap, left));
-            await Task.Delay(wait, ct);
+            await Task.Delay(Jitter.Of(Math.Min(gap, left)), ct);
             gap = Math.Min(gap * 2, ReadGapMaxMs);
         }
     }

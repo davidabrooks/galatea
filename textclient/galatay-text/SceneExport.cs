@@ -94,7 +94,7 @@ public static partial class Program
             if (hd && spins % 4 == 3)
                 foreach (var a in near.Where(a => State(a, rc) != "complete"))
                 { client.Objects.RequestObject(sim, a.LocalID); client.Objects.SelectObject(sim, a.LocalID, true); }
-            await Task.Delay(tick); spins++;
+            await Task.Delay(Jitter.Of(tick)); spins++;
         }
         mv.Camera.LookAt(home, home + homeAt); mv.SendUpdate(true);
         var by = near.GroupBy(a => State(a, rc)).ToDictionary(g => g.Key, g => g.Count());

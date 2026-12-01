@@ -33,7 +33,7 @@ public static partial class Program
             Interlocked.Increment(ref seatAdjustBusyCount);   // from the settle: wander must not stand her up or change pose mid-adjust
             try
             {
-                await Task.Delay(SeatAdjustSettleMs);
+                await Task.Delay(Jitter.Of(SeatAdjustSettleMs));
                 for (int w = 0; w < 60 && Volatile.Read(ref seatPosePicking) > 0; w++) await Task.Delay(Jitter.Of(1000));   // a pose pick in progress: its own choice re-starts the check
                 if (gen != Volatile.Read(ref seatAdjustGen) || Volatile.Read(ref seatPosePicking) > 0) return;
                 await SeatAdjustRun(seat, seatName, pose, gen);

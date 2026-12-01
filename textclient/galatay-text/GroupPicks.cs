@@ -40,7 +40,7 @@ public static partial class Program
         try
         {
             client.Groups.RequestGroupProfile(id);
-            return await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)) == tcs.Task ? tcs.Task.Result : null;
+            return await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(timeoutMs))) == tcs.Task ? tcs.Task.Result : null;
         }
         finally { client.Groups.GroupProfile -= H; }
     }
@@ -321,7 +321,7 @@ public static partial class Program
         try
         {
             client.Groups.RequestCurrentGroups();
-            if (await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)) == tcs.Task) return (tcs.Task.Result, true);
+            if (await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(timeoutMs))) == tcs.Task) return (tcs.Task.Result, true);
             return (currentGroups, false);
         }
         finally { client.Groups.CurrentGroups -= H; }
@@ -522,7 +522,7 @@ public static partial class Program
         try
         {
             client.Avatars.RequestAvatarPicks(avatar);
-            return await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)) == tcs.Task ? tcs.Task.Result : null;
+            return await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(timeoutMs))) == tcs.Task ? tcs.Task.Result : null;
         }
         finally { client.Avatars.AvatarPicksReply -= H; }
     }
@@ -535,7 +535,7 @@ public static partial class Program
         try
         {
             client.Avatars.RequestPickInfo(client.Self.AgentID, pick);
-            return await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)) == tcs.Task ? tcs.Task.Result : null;
+            return await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(timeoutMs))) == tcs.Task ? tcs.Task.Result : null;
         }
         finally { client.Avatars.PickInfoReply -= H; }
     }

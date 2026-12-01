@@ -34,7 +34,7 @@ public static partial class Program
         if (!await wardrobeLock.WaitAsync(0, ct))
         {
             Log("wardrobe", $"{who}: waiting for '{wardrobeHolder}' to finish");
-            if (!await wardrobeLock.WaitAsync(TimeSpan.FromSeconds(waitS), ct)) Log("wardrobe", $"{who}: '{wardrobeHolder}' still running after {waitS} s; going ahead");
+            if (!await wardrobeLock.WaitAsync(Jitter.Of(TimeSpan.FromSeconds(waitS)), ct)) Log("wardrobe", $"{who}: '{wardrobeHolder}' still running after {waitS} s; going ahead");
             else { wardrobeHolder = who; try { return await body(); } finally { wardrobeHolder = ""; wardrobeLock.Release(); } }
             return await body();
         }

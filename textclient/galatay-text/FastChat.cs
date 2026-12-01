@@ -469,7 +469,7 @@ public static partial class Program
     internal static async Task<(FastResult r, long ms)> FastCall(FastCfg cfg, string body, string key)
     {
         var sw = Stopwatch.StartNew();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(cfg.TimeoutS));
+        using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromSeconds(cfg.TimeoutS)));
         try
         {
             string resp;
@@ -593,7 +593,7 @@ public static partial class Program
                         {
                             fastPending[msgId] = DateTime.UtcNow.AddMilliseconds(wait + 3000);
                             if (david) TypingStart(im); else if (!im && !typingOn) TypingStart(false);
-                            await Task.Delay(wait);
+                            await Task.Delay(Jitter.Of(wait));
                         }
                         typed = $", typed {r.Pace} {sw.ElapsedMilliseconds / 1000.0:0.0} s";
                     }
@@ -712,7 +712,7 @@ public static partial class Program
             string outcome = "routine (look-into ack not sent)";
             try
             {
-                TypingStart(im); await Task.Delay(wait);
+                TypingStart(im); await Task.Delay(Jitter.Of(wait));
                 if (RateGuard() is string rg) outcome = "routine (" + rg + ")";
                 else if (FastSend(from, name, ack, msgId, im, imSession, claim: false)) { fastAcks[msgId] = ack; outcome = "look-into: ack, left to the routine"; }
             }

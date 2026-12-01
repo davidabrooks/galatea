@@ -106,7 +106,7 @@ public static partial class Program
     /// overlaps another avatar (the leaf is then marked occupied on this seat).</summary>
     static async Task<string> PoseCheckOverlap(Primitive seat, string leaf, CancellationToken ct)
     {
-        await Task.Delay(PoseOverlapSettleMs, ct);
+        await Task.Delay(Jitter.Of(PoseOverlapSettleMs), ct);
         if (client.Self.SittingOn == 0) return null;
         var me = client.Self.SimPosition;
         var root = SeatRootPos(seat);

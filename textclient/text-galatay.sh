@@ -105,7 +105,7 @@ case "${1:-}" in
         # (an old box instance, Firestorm) settles instead of the two kicking each other every minute (2026-10-11 17:28/17:30)
         if [[ -f "$RUN/kicked-elsewhere" ]]; then slog "kicked by another login of this account ($(head -c 120 "$RUN/kicked-elsewhere" | tr -d '\n')): waiting 300 s"; rm -f "$RUN/kicked-elsewhere"; back=300; fi
         slog "relaunching in ${back} s (relaunch $(( ${#relaunches[@]} + 1 )) in the last hour)"
-        sleep "$back"; [[ -f "$STOPF" ]] && { slog "stop requested during backoff"; break; }
+        sleep "$(jitter "$back")"; [[ -f "$STOPF" ]] && { slog "stop requested during backoff"; break; }
         [[ -f "$MARK" ]] && { slog "deliberate-stop marker set during backoff: not relaunching"; break; }
         relaunches+=("$(date +%s)")
         [[ -f "$CONSOLE" ]] && mv -f "$CONSOLE" "$CONSOLE.prev"

@@ -84,7 +84,7 @@ public static partial class Program
     {
         var list = ids.Distinct().ToList(); var res = new ConcurrentDictionary<UUID, AnimHead>();
         var all = Task.WhenAll(list.Select(async id => { var h = await AnimHeadGet(id); if (h != null) res[id] = h; }));
-        await Task.WhenAny(all, Task.Delay(budget));
+        await Task.WhenAny(all, Task.Delay(Jitter.Of(budget)));
         return new(res);
     }
 

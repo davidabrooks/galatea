@@ -207,7 +207,7 @@ internal sealed class FeetAuto
 
     // ---- state of the loop ----
     internal Func<DateTime> Now = () => DateTime.Now;
-    internal Func<int, Task> Delay = ms => Task.Delay(ms);
+    internal Func<int, Task> Delay = ms => Task.Delay(Jitter.Of(ms));
     string prevFootSig; DateTime footChangedAt = DateTime.MinValue; bool footChangePending;
     string prevPoll, prevSig, prevWornSig, lastWaitReason, failedWanted; DateTime wornChangedAt = DateTime.MinValue, lastFailAt = DateTime.MinValue;
     int failedRounds; bool needsVerify = true; DateTime loginAt = DateTime.MinValue;
@@ -258,7 +258,7 @@ internal sealed class FeetAuto
         {
             try { if (h.Client?.Network?.Connected == true) await FeetTick(); }
             catch (Exception ex) { h.Log("feet", "loop error: " + ex.GetBaseException().Message); }
-            await Task.Delay(FeetPollMs(footChangePending, (Now() - wornChangedAt).TotalSeconds));
+            await Task.Delay(Jitter.Of(FeetPollMs(footChangePending, (Now() - wornChangedAt).TotalSeconds)));
         }
     }
 

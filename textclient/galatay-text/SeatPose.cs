@@ -386,7 +386,7 @@ public static partial class Program
         {
             foreach (var ms in new[] { 400, 800, 1500, 2500, 3500 })
             {
-                await Task.Delay(ms);
+                await Task.Delay(Jitter.Of(ms));
                 lock (poseSitLock) { if (gen != poseSitRetryGen || poseSitDefaultDone || !ReferenceEquals(poseSitPending, e)) return; }
                 PoseSitDefaultEval(e, dialogAt, "retry");
             }
@@ -1144,7 +1144,7 @@ public static partial class Program
     {
         try
         {
-            await Task.Delay(settleMs); // let AVsitter finish its sit-leave shuffle
+            await Task.Delay(Jitter.Of(settleMs)); // let AVsitter finish its sit-leave shuffle
             if (gen != System.Threading.Volatile.Read(ref poseDavidLeftSwitchGen)) return;
             if (client?.Self?.SittingOn == 0) return;
             if (poseDavidOnSeat) return; // he came back

@@ -169,7 +169,7 @@ public static partial class Program
                 var sw = Stopwatch.StartNew();
                 var (txt, pace) = await FastOutfitFollowUp(cfg, from, name, text, res, im);
                 int wait = FastTypingDelayMs(cfg, txt, pace, sw.ElapsedMilliseconds, Random.Shared.NextDouble() * 2 - 1);
-                if (wait > 0) { TypingStart(im); await Task.Delay(wait); }
+                if (wait > 0) { TypingStart(im); await Task.Delay(Jitter.Of(wait)); }
                 bool sent = FastSend(from, name, txt, msgId, im, imSession, claim: true);
                 if (sent) instantAnswered[msgId] = txt;
                 fastOutfitLast = $"{DateTime.Now:HH:mm:ss} '{Short(text, 40)}' -> {res.Kind} '{res.Name}' done in {res.Ms / 1000.0:0.0} s; follow-up '{txt}' {(sent ? "sent" : "NOT sent")} (claimed)";

@@ -46,7 +46,7 @@ public static partial class Program
                     return;
                 }
             }
-            await Task.Delay(d);
+            await Task.Delay(Jitter.Of(d));
         }
         interestState[sim.Handle] = (sim.Name, false, last, DateTime.Now);
         Log("interest", $"360 on {sim.Name} ({why}): FAILED after retries ({last}); objects behind the camera may not stream");

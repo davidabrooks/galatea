@@ -429,7 +429,7 @@ internal sealed partial class Hover
         {
             try
             {
-                await Task.Delay(delayMs);
+                await Task.Delay(Jitter.Of(delayMs));
                 if (why == "manual" && h.Client.Self.SittingOn != 0) return await SeatContactCheck();   // on furniture: report the hips-to-seat gap, leave the hover alone
                 for (int attempt = 1; ; attempt++)
                 {
@@ -456,7 +456,7 @@ internal sealed partial class Hover
                         return gu;
                     }
                     h.Log("posehover", $"{why}: waiting ({retry}); try {attempt + 1}/{HoverCheckMaxTries} in {HoverCheckRetryMs / 1000} s");
-                    await Task.Delay(HoverCheckRetryMs);
+                    await Task.Delay(Jitter.Of(HoverCheckRetryMs));
                 }
             }
             catch (Exception ex) { h.Log("posehover", $"{why}: {ex.GetBaseException().Message}"); return $"{why}: error {ex.GetBaseException().Message}"; }
@@ -496,7 +496,7 @@ internal sealed partial class Hover
             var hover = await Program.HoverForSeatRender();
             for (int si = 0; si < HoverSamples; si++)
             {
-                if (si > 0) await Task.Delay(HoverSampleGapMs);
+                if (si > 0) await Task.Delay(Jitter.Of(HoverSampleGapMs));
                 var ex = await h.SceneExport(new[] { "export", "4", "noenv" });
                 var scene = ex.Split('\n').Last();
                 if (!scene.EndsWith("scene.json")) { bad ??= $"sample {si + 1}: export failed"; continue; }
@@ -543,7 +543,7 @@ internal sealed partial class Hover
             var gaps = new List<double?>(); var imgs = new List<string>(); string bad = null; var hover = await Program.HoverForSeatRender();
             for (int si = 0; si < HoverSamples; si++)
             {
-                if (si > 0) await Task.Delay(HoverSampleGapMs);
+                if (si > 0) await Task.Delay(Jitter.Of(HoverSampleGapMs));
                 var ex = await h.SceneExport(new[] { "export", "4", "noenv" });
                 var scene = ex.Split('\n').Last();
                 if (!scene.EndsWith("scene.json")) { bad ??= $"sample {si + 1}: export failed"; h.Log("posehover", $"seat check: sample export {si + 1} failed: {ex}"); continue; }
@@ -637,7 +637,7 @@ internal sealed partial class Hover
             {
                 if (si > 0)
                 {
-                    await Task.Delay(HoverSampleGapMs);
+                    await Task.Delay(Jitter.Of(HoverSampleGapMs));
                     if (!PoseStill(kind, pose)) { h.Log("posehover", $"{key}: pose changed between samples; skipped"); return null; }
                     var exn = await h.SceneExport(new[] { "export", "4", "noenv" }); var sn = exn.Split('\n').Last();
                     if (!sn.EndsWith("scene.json")) { h.Log("posehover", $"{key}: sample export {si + 1} failed: {exn}"); continue; }
@@ -724,7 +724,7 @@ internal sealed partial class Hover
                 // verify: the cap must now hold t (fresh GET), and the re-render is drawn at THAT value, not at the value we meant to set
                 var (eff2, src2) = await h.EffectiveHoverFresh();
                 bool applied = ok && eff2 is double e2 && Math.Abs(e2 - t) <= 0.002;
-                await Task.Delay(HoverSampleGapMs);
+                await Task.Delay(Jitter.Of(HoverSampleGapMs));
                 var exv = await h.SceneExport(new[] { "export", "4", "noenv" }); var sv2 = exv.Split('\n').Last();   // a FRESH export: the sim's placement at the new hover, not the old export re-drawn
                 if (sv2.EndsWith("scene.json")) dir = Path.GetDirectoryName(sv2)!; else h.Log("posehover", $"{key}: verification export failed ({exv}); re-rendering the old export");
                 var (g2, img2) = await HoverCheckRender(dir, size, eff2 ?? t, kind, parts: parts);   // render 2 (only after a fix): the verification at the hover really in force

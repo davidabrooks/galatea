@@ -167,7 +167,7 @@ public static partial class Program
                 walkState = $"pilot {label}";
                 if (Now() > timeout) { Log("walk", $"pilot {label}: timeout after {timeout:F0} s at {V(client.Self.SimPosition)} (crossing {crossing.State})"); return PilotResult.Timeout; }
                 // a region hand-over: let go at the border and wait until the new region has placed her (Crossing.cs)
-                if (crossing.State == CrossingWatch.Phase.Crossing) { Release(); await Task.Delay(PilotTickMs, ct); core.Reset(Now()); continue; }
+                if (crossing.State == CrossingWatch.Phase.Crossing) { Release(); await Task.Delay(Jitter.Of(PilotTickMs), ct); core.Reset(Now()); continue; }
                 sim = client.Network.CurrentSim;
                 if (sim == null) return PilotResult.RegionLost;
                 if (sim.Handle != frame)
@@ -245,7 +245,7 @@ public static partial class Program
                     mv.SendUpdate(true); sends++;
                     sentAt = cmd.AtPos; sentFast = cmd.FastAt; released = !cmd.AtPos;
                 }
-                await Task.Delay(PilotTickMs, ct);
+                await Task.Delay(Jitter.Of(PilotTickMs), ct);
             }
         }
         finally

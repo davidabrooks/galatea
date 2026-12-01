@@ -114,15 +114,18 @@ public class RoamCornerAndLifeTests
     }
 
     [Fact]
-    public void Points_of_interest_raise_nearby_stops()
+    public void Points_of_interest_are_the_only_stops()
     {
+        // 2026-11-30 RoamPoiStops.cs: with a POI list every kept stop is near one (2.5-8 m), the rest are rejected as no_poi
         var start = Program.RoamToGlobal(Ahern, 128f, 128f);
         var poi = Program.RoamToGlobal(Ahern, 150f, 128f);
-        var c = Program.RoamSelectTargets(start, 40f, 40.4f, Regions(Flat(Ahern)), null, null, new(), keep: 300, pois: new[] { poi });
-        Assert.EndsWith(" poi", c[0].Why);
-        var withPoi = c.Where(k => k.Why.EndsWith(" poi")).ToList();
-        Assert.NotEmpty(withPoi);
-        Assert.True(withPoi.Min(k => k.Score) > c.Where(k => !k.Why.EndsWith(" poi")).Max(k => k.Score));
+        var rej = new Program.RoamRejectCounts();
+        var c = Program.RoamSelectTargets(start, 40f, 40.4f, Regions(Flat(Ahern)), null, null, rej, keep: 300,
+            pois: new[] { new Program.RoamStopPoi(poi.x, poi.y, 40.4f, "Welcome sign", Program.RoamPoiSign, 2.2f) });
+        Assert.NotEmpty(c);
+        Assert.All(c, k => { Assert.EndsWith(" poi", k.Why); Assert.Equal("Welcome sign", k.Poi?.Name); Assert.InRange(k.PoiDistM, 2.5f, 8f); });
+        Assert.True(rej.Get(Program.RoamRejNoPoi) > 0);
+        Assert.Equal(rej.Considered, rej.Total + c.Count);
     }
 
     [Fact]

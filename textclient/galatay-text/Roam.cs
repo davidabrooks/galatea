@@ -632,7 +632,7 @@ public static partial class Program
     // its top above a step (0.6 m over the ground there) and its bottom below her head. Starting inside one is ignored.
     internal static bool RoamObstacleBlocks(RoamObstacle o, float groundZ) =>
         o.Top > groundZ + RoamStepUpMaxM && o.Bottom < groundZ + RoamBodyHeightM;
-    internal readonly record struct RoamCandidate(double X, double Y, float Z, ulong Handle, float Score, string Why);
+    internal readonly record struct RoamCandidate(double X, double Y, float Z, ulong Handle, float Score, string Why, RoamStopPoi? Poi = null, float PoiDistM = 0);
 
     internal const string RoamRejOutside = "outside_area", RoamRejEdge = "edge_margin", RoamRejWater = "water",
         RoamRejMap = "map", RoamRejParcel = "parcel", RoamRejPathWall = "path_wall", RoamRejPathLedge = "path_ledge",
@@ -805,7 +805,7 @@ public static partial class Program
         IReadOnlyDictionary<ulong, RoamRegionView> regions,
         IReadOnlyList<(double x, double y)> avatars,
         Func<(double x, double y, ulong handle), RoamMapCell> mapAt,
-        RoamRejectCounts rejects, int keep = 16, IReadOnlyList<(double x, double y)> pois = null, (double x, double y)? from = null,
+        RoamRejectCounts rejects, int keep = 16, IReadOnlyList<RoamStopPoi> pois = null, (double x, double y)? from = null,
         IReadOnlyList<RoamCrowd> crowds = null)
     {
         // start = the centre of the roam area (the grid and the radius); from = where the walk starts (default: the centre).
@@ -846,6 +846,10 @@ public static partial class Program
             if (RoamNearCrowd(crowds, start, (gx, gy))) { rejects.Add(RoamRejCrowd); continue; }
             if (RoamStopClearWhy(regions, gx, gy, z, avatarZ) is string clearWhy) { rejects.Add(clearWhy); continue; }
             if (RoamStopGrade(regions, gx, gy, z, avatarZ) > RoamMaxStopGrade) { rejects.Add(RoamRejSteep); continue; }
+            // RoamPoiStops.cs: with a list of points of interest (the live roam always passes one) a stop must be near one;
+            // null (geometry tests) = no POI rule
+            var why = pois == null ? null : RoamBestStopPoi(pois, gx, gy, z);
+            if (pois != null && why == null) { rejects.Add(RoamRejNoPoi); continue; }
 
             float pathLen = dist;
             (double x, double y) At(float d)
@@ -886,9 +890,8 @@ public static partial class Program
                 continue;
             }
             float score = RoamTargetScore(gx, gy, centre, radius, avatars);
-            bool nearPoi = pois != null && pois.Any(q => { float pd = D2((gx, gy), q); return pd >= RoamPoiNearMinM && pd <= RoamPoiNearMaxM; });
-            if (nearPoi) score += RoamPoiBonus;   // RoamLife.cs: a stop near something to look at
-            scored.Add(new RoamCandidate(gx, gy, z, region.Handle, score, $"score={score:F1} z={z:F2}{(nearPoi ? " poi" : "")}"));
+            if (why is { } w) score += RoamPoiBonus + w.poi.Interest;
+            scored.Add(new RoamCandidate(gx, gy, z, region.Handle, score, $"score={score:F1} z={z:F2}{(why != null ? " poi" : "")}", why?.poi, why?.dist ?? 0));
         }
         return scored.OrderByDescending(c => c.Score).ThenBy(c => c.X).ThenBy(c => c.Y).Take(keep).ToList();
     }
@@ -956,27 +959,25 @@ public static partial class Program
 
         var rejects = new RoamRejectCounts();
         var views = RoamViews(regions, me0.Z);
-        List<(double x, double y)> poiG = new();
-        try
-        {
-            var near = startSim.ObjectsPrimitives.Values.Where(p => p != null && p.ParentID == 0 && p.PrimData.PCode == PCode.Prim && HDist(p.Position, me0) <= radius + 10f).ToList();
-            await EnsureProperties(startSim, near.Where(p => p.Properties == null).Take(150).ToList());
-            foreach (var q in RoamPoisNear(startSim, me0, radius + 10f)) if (q.Interest >= 1f) poiG.Add(RoamToGlobal(startSim.Handle, q.Pos.X, q.Pos.Y));
-        }
-        catch { }
+        // RoamPoiStops.cs: every stop is near a point of interest, collected again before every plan (all regions of the area)
+        var areaSims = collected.Where(c => c.allowed && c.sim != null).Select(c => c.sim).ToList();
+        var stopPois = new List<RoamStopPoi>();
+        float planRadius = radius;
+        var lastOthers = othersG;
         var crowds = new List<RoamCrowd>();
         void NoteCrowds(List<(double x, double y)> others)
         {
             var was = crowds.Count;
+            lastOthers = others;
             crowds = RoamCrowds(others);
             if (crowds.Count > 0 || was > 0)
                 RoamLog($"crowds (>= {RoamCrowdMin} avatars within {RoamCrowdRadiusM:F0} m, David left out): " +
                         (crowds.Count == 0 ? "none now" : string.Join("; ", crowds.Select(c => $"{c.Count} around global ({c.X:F0},{c.Y:F0})"))));
         }
-        List<RoamCandidate> Plan((double x, double y) center, float az, string why, (double x, double y)? from = null, bool verbose = true)
+        List<RoamCandidate> Plan((double x, double y) center, float az, string why, (double x, double y)? from, bool verbose, bool logEmpty)
         {
             var rj = new RoamRejectCounts();
-            var cs = RoamSelectTargets(center, radius, az, views, avatars, null, rj, keep: 200, pois: poiG, from: from, crowds: crowds);
+            var cs = RoamSelectTargets(center, planRadius, az, views, avatars, null, rj, keep: 200, pois: stopPois, from: from, crowds: crowds);
             lock (roamLock)
             {
                 roamCandidatesLog.Clear();
@@ -984,24 +985,51 @@ public static partial class Program
                 {
                     var loc = RoamFromGlobal(c.Handle, c.X, c.Y, c.Z);
                     var o = SimGeo.Origin(c.Handle);
-                    roamCandidatesLog.Add($"({loc.X:F1},{loc.Y:F1},{c.Z:F2}) grid {o.x / 256},{o.y / 256} {c.Why}");
+                    roamCandidatesLog.Add($"({loc.X:F1},{loc.Y:F1},{c.Z:F2}) grid {o.x / 256},{o.y / 256} {c.Why}{(c.Poi is { } q ? $" '{q.Name}' ({q.Kind}, {c.PoiDistM:F1} m)" : "")}");
                 }
             }
-            var scan = $"scanned {rj.Considered} grid spots, kept {cs.Count}; rejected {rj}; area {string.Join(", ", collected.Select(c => c.sim.Name))}; " +
-                       $"{poiG.Count} point(s) of interest, {cs.Count(c => c.Why.EndsWith(" poi"))} stop(s) near one";
-            if (cs.Count == 0) { RoamLog($"no walkable candidates in radius ({why}){(verbose ? "; stopping" : "")} ({scan})"); return cs; }
+            var scan = $"radius {planRadius:F0} m, scanned {rj.Considered} grid spots, kept {cs.Count} (every one near a point of interest); rejected {rj}; " +
+                       $"area {string.Join(", ", collected.Select(c => c.sim.Name))}; {RoamPoiSummary(stopPois)}";
+            if (cs.Count == 0) { if (logEmpty) RoamLog($"no walkable stop near a point of interest ({why}) ({scan})"); return cs; }
             RoamLog($"candidate scan ({why}): " + scan);
             if (!verbose) return cs;
             RoamLog("candidates: " + string.Join(" | ", roamCandidatesLog.Take(16)) + (roamCandidatesLog.Count > 16 ? $" | ... {roamCandidatesLog.Count - 16} more" : ""));
             return cs;
         }
+        // never a blank spot: no stop near a point of interest within the radius -> widen (1.5x, 2x); still none -> empty
+        async Task<List<RoamCandidate>> PlanNearPoi(float az, string why, (double x, double y)? from = null, bool verbose = true)
+        {
+            float baseR = planRadius;
+            for (int i = 0; i < RoamPoiWidenSteps.Length; i++)
+            {
+                float r = MathF.Min(radius * RoamPoiWidenSteps[i], RoamPoiWidenMaxM);
+                if (r < baseR - 0.01f) continue;   // already widened this session: start there
+                planRadius = r;
+                stopPois = await RoamCollectStopPois(areaSims, roamStartGlobal, r, lastOthers);
+                bool last = i == RoamPoiWidenSteps.Length - 1 || r >= RoamPoiWidenMaxM;
+                var cs = Plan(roamStartGlobal, az, r > radius + 0.01f ? $"{why}, widened to {r:F0} m" : why, from, verbose, logEmpty: last || verbose);
+                if (cs.Count > 0)
+                {
+                    if (r > baseR + 0.01f) RoamLog($"no stop near a point of interest within {baseR:F0} m ({why}); widened the search to {r:F0} m");
+                    return cs;
+                }
+                if (r >= RoamPoiWidenMaxM) break;
+            }
+            planRadius = baseR;
+            return new List<RoamCandidate>();
+        }
         NoteCrowds(othersG);
-        var cands = Plan(roamStartGlobal, me0.Z, "start");
-        if (cands.Count == 0) return;
+        var cands = await PlanNearPoi(me0.Z, "start");
+        if (cands.Count == 0)
+        {
+            RoamLog($"no stop near a point of interest within {MathF.Min(radius * RoamPoiWidenSteps[^1], RoamPoiWidenMaxM):F0} m of the start " +
+                    $"({RoamPoiSummary(stopPois)}); stopping instead of walking to a blank spot");
+            return;
+        }
         var book = new RoamLegBook(roamEjectAt);
         Vector3 lastStop = me0; ulong lastStopHandle = startSim.Handle;
 
-        int legs = 0;
+        int legs = 0, avatarWaits = 0, blockedLegs = 0;
         var recent = new List<(double x, double y)> { roamStartGlobal };
         var visited = new List<(double x, double y)> { roamStartGlobal };   // #12: every stop of this session, not only the last 6
         (double x, double y)? cameFrom = null;   // where the last good leg started: the next leg must not head straight back
@@ -1050,8 +1078,8 @@ public static partial class Program
                     else why = "two failed legs in a row";
                     if (book.ReplanLimitHit()) { RoamLog($"{why}; re-planned {RoamLegBook.MaxReplans} times without a good leg; stopping"); return; }
                     RoamLog($"{why}; re-planning from {V(meNow)}");
-                    cands = Plan(roamStartGlobal, meNow.Z, "re-plan", meG);
-                    if (cands.Count == 0) return;
+                    cands = await PlanNearPoi(meNow.Z, "re-plan", meG);
+                    if (cands.Count == 0) { RoamLog($"re-plan: no reachable stop near a point of interest ({RoamPoiSummary(stopPois)}); stopping"); return; }
                     roamBad.Clear(); book.Replanned();
                 }
                 var avNow = new List<(double x, double y)>();
@@ -1084,7 +1112,7 @@ public static partial class Program
                         views = RoamViews(regions, meNow.Z);
                     }
                     catch (Exception ex) { RoamLog("object refresh error (using the last view): " + ex.GetBaseException().Message); }
-                    var fresh = Plan(roamStartGlobal, meNow.Z, $"from stop {legs}", meG, verbose: false);
+                    var fresh = await PlanNearPoi(meNow.Z, $"from stop {legs}", meG, verbose: false);
                     if (fresh.Count > 0) cands = fresh;
                 }
                 // the viewer aims at the ground + pelvis-to-foot (llagent.cpp L2204-2218): measure her height above the support
@@ -1093,7 +1121,24 @@ public static partial class Program
                     var regMe = RoamRegionAt(views, meG.x, meG.y, out var locMe);
                     if (regMe != null) PilotNoteStandOff(meNow.Z, RoamSupportAt(regMe, locMe, meNow.Z));
                 }
-                int pi = RoamChooseNext(cands, meG, recent.TakeLast(RoamRecentStops).ToList(), avNow, roamBad, roamRnd, RoamMinLegM, cameFrom, visited);
+                // RoamAvatarPath.cs: everyone at my level, David and followers included, for the path check
+                var pathAvs = RoamAvatarsForPath();
+                var blockedBy = new List<(int cand, RoamAvatarNear av, float ahead)>();
+                int pi = RoamChooseNext(cands, meG, recent.TakeLast(RoamRecentStops).ToList(), avNow, roamBad, roamRnd, RoamMinLegM, cameFrom, visited, pathAvs, blockedBy);
+                if (blockedBy.Count > 0)
+                {
+                    var nearest = blockedBy.OrderBy(b => b.ahead).First();
+                    RoamLog($"avatar in the way: skipped {blockedBy.Count} leg(s) that would walk through someone (nearest '{nearest.av.Name}' {nearest.ahead:F1} m ahead on one); " +
+                            (pi >= 0 ? "picked a leg clear of them" : "no clear leg"));
+                }
+                if (pi < 0 && blockedBy.Count > 0 && avatarWaits < RoamAvatarWaitsMax)
+                {
+                    avatarWaits++;
+                    RoamLog($"waiting {RoamAvatarWaitS:F0} s for the people in my way to move (wait {avatarWaits}/{RoamAvatarWaitsMax})");
+                    await Task.Delay(TimeSpan.FromSeconds(RoamAvatarWaitS), ct);
+                    continue;
+                }
+                if (pi >= 0) avatarWaits = 0;
                 if (pi < 0)
                 {
                     int near = cands.Count(c => D2((c.X, c.Y), meG) < RoamMinLegM);
@@ -1115,7 +1160,7 @@ public static partial class Program
                 catch (Exception ex) { RoamLog("sit check error: " + ex.GetBaseException().Message); }
 
                 legs++;
-                RoamLog($"walk to {V(destLocal)} (leg {legs}, support z {supportZ:F2}, aim z {targetZ:F2} = support + {targetZ - supportZ:F2} measured, {HDist(meNow, destLocal):F0} m{(pick.Why.EndsWith(" poi") ? ", near a point of interest" : "")}" +
+                RoamLog($"walk to {V(destLocal)} (leg {legs}, support z {supportZ:F2}, aim z {targetZ:F2} = support + {targetZ - supportZ:F2} measured, {HDist(meNow, destLocal):F0} m{(pick.Poi is { } why0 ? $", for the {RoamPoiWhy(why0, pick.PoiDistM)}" : "")}" +
                         $"{(pick.Handle != cur.Handle ? $", in {reg?.Handle.ToString("X") ?? "?"} (neighbor region)" : "")})");
                 bool ok = false;
                 try
@@ -1123,8 +1168,16 @@ public static partial class Program
                     // #8-#12: one target per leg, walked by the ported viewer autopilot (ClientPilot.cs) with her own movement
                     // controls, full speed to the slow zone, across any region border in the same loop; a stall of 1.5 s
                     // stops it (STOP) and re-plans (spot marked bad) instead of shuffling on a hill. 2 m arrival: open spots.
-                    var res = await PilotWalkTo((pick.X, pick.Y), targetZ, RoamArriveTolM, $"roam leg {legs}", ct);
+                    var res = await PilotWalkTo((pick.X, pick.Y), targetZ, RoamArriveTolM, $"roam leg {legs}", ct, avoidAvatars: true);
                     if (res is PilotResult.Refused or PilotResult.AoLost) { RoamLog($"walk {res}: AO not active; stopping"); return; }
+                    if (res == PilotResult.Blocked)
+                    {   // not the spot's fault and no step back (someone may be right behind me): pick another leg from here
+                        roamBad.Add(key); cameFrom = null; blockedLegs++;
+                        RoamLog($"leg {legs} given up: someone stayed in my path; picking another leg ({key} skipped this roam)");
+                        if (blockedLegs >= RoamAvatarWaitsMax * 2) { RoamLog("people kept blocking my legs; stopping"); return; }
+                        continue;
+                    }
+                    blockedLegs = 0;
                     ok = res == PilotResult.Arrived;
                 }
                 catch (OperationCanceledException) { throw; }
@@ -1143,7 +1196,10 @@ public static partial class Program
                         {
                             var meB = RoamToGlobal(simB.Handle, me.X, me.Y);
                             float bx = (float)(pick.X - meB.x), by = (float)(pick.Y - meB.y), bl = MathF.Sqrt(bx * bx + by * by);
-                            if (bl > 0.01f) await PilotWalkTo((meB.x - bx / bl * 1.5, meB.y - by / bl * 1.5), me.Z, 1.0f, "roam step back", ct);
+                            var back = (meB.x - bx / bl * 1.5, meB.y - by / bl * 1.5);
+                            if (bl > 0.01f && RoamAvatarInWay(meB, back, RoamAvatarsForPath()) is { } behind)
+                                RoamLog($"no step back: '{behind.av.Name}' is {behind.ahead:F1} m behind me");
+                            else if (bl > 0.01f) await PilotWalkTo(back, me.Z, 1.0f, "roam step back", ct, avoidAvatars: true);
                         }
                     }
                     catch (OperationCanceledException) { throw; }
@@ -1159,7 +1215,7 @@ public static partial class Program
                 var arrived = client.Self.SimPosition;
                 lastStop = arrived; lastStopHandle = client.Network.CurrentSim?.Handle ?? lastStopHandle;
                 RoamLog($"arrived at {V(arrived)} ({RoamArrivalDistM(lastStopHandle, arrived, pick.X, pick.Y):F1} m from the spot); pausing {pause} s; {PilotSimStats(client.Network.CurrentSim)}");
-                await RoamPauseWithLooks(pause, ct);
+                await RoamPauseWithLooks(pause, ct, pick.Poi);
             }
         }
         catch (OperationCanceledException) { RoamLog("cancelled"); }

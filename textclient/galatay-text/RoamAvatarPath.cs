@@ -1,0 +1,60 @@
+// RoamAvatarPath.cs (2026-11-30, David, 17:40:04 Xaara: he was following me with RLV follow while I roamed; leg 7 from
+// <52.9,142.5> to <59.1,153.8> turned me around and walked me straight into him). Never walk into a person: everyone
+// counts here, David and anyone following me included (the crowd rule leaves David out; this one must not).
+// - Picking a leg: a leg whose straight line passes within RoamAvatarCorridorM of an avatar ahead of me is never picked.
+// - Before a leg: if every leg goes through someone, wait (RoamAvatarWaitS at a time) and plan again.
+// - While walking: an avatar within RoamAvatarAheadM ahead in the corridor stops me; I wait up to RoamAvatarWaitS for
+//   them to move, then give up on that leg (PilotResult.Blocked) and pick another. Each reroute / wait is logged.
+using LibreMetaverse;
+
+namespace GalatayText;
+
+public static partial class Program
+{
+    internal const float RoamAvatarCorridorM = 1.0f, RoamAvatarAheadM = 3f, RoamAvatarBehindM = 0.2f, RoamAvatarLevelM = 2.5f;
+    internal const double RoamAvatarWaitS = 4;
+    internal const int RoamAvatarWaitsMax = 4;
+
+    internal readonly record struct RoamAvatarNear(double X, double Y, string Name);
+
+    /// <summary>Pure (tested): the first avatar in my way on the straight walk from -> to: ahead of me (more than
+    /// RoamAvatarBehindM along the walk, up to its end plus a body) and within <paramref name="corridor"/> of the line.
+    /// <paramref name="aheadM"/> limits how far ahead to look (null = the whole leg). Returns how far ahead it is.</summary>
+    internal static (RoamAvatarNear av, float ahead, float side)? RoamAvatarInWay((double x, double y) from, (double x, double y) to,
+        IReadOnlyList<RoamAvatarNear> avatars, float corridor = RoamAvatarCorridorM, float? aheadM = null)
+    {
+        if (avatars == null || avatars.Count == 0) return null;
+        double dx = to.x - from.x, dy = to.y - from.y, len = Math.Sqrt(dx * dx + dy * dy);
+        if (len < 1e-3) return null;
+        double ux = dx / len, uy = dy / len;
+        double limit = Math.Min(len + 0.5, aheadM ?? double.MaxValue);
+        (RoamAvatarNear av, float ahead, float side)? best = null;
+        foreach (var a in avatars)
+        {
+            double ax = a.X - from.x, ay = a.Y - from.y;
+            double along = ax * ux + ay * uy, side = Math.Abs(-ax * uy + ay * ux);
+            if (along <= RoamAvatarBehindM || along > limit || side >= corridor) continue;
+            if (best is not { } b || along < b.ahead) best = (a, (float)along, (float)side);
+        }
+        return best;
+    }
+
+    /// <summary>Pure (tested): the avatars that count for my path (same level as me: within RoamAvatarLevelM up or down).
+    /// Positions are global X/Y plus an absolute Z.</summary>
+    internal static List<RoamAvatarNear> RoamAvatarsAtMyLevel(IEnumerable<(double x, double y, float z, string name)> all, float myZ) =>
+        (all ?? Array.Empty<(double, double, float, string)>()).Where(a => MathF.Abs(a.z - myZ) <= RoamAvatarLevelM)
+            .Select(a => new RoamAvatarNear(a.x, a.y, a.name ?? "?")).ToList();
+
+    // live: everyone near me but me (David and followers included), in global metres, at my level
+    static List<RoamAvatarNear> RoamAvatarsForPath()
+    {
+        try
+        {
+            var sim = client.Network.CurrentSim; if (sim == null) return new();
+            var me = client.Self.SimPosition;
+            return RoamAvatarsAtMyLevel(Avatars().Where(a => a.av != null && a.av.ID != client.Self.AgentID && a.dist >= 0 && a.dist <= 40f)
+                .Select(a => { var g = RoamToGlobal(sim.Handle, a.pos.X, a.pos.Y); return (g.x, g.y, a.pos.Z, a.av.Name); }), me.Z);
+        }
+        catch { return new(); }
+    }
+}

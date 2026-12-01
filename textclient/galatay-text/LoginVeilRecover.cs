@@ -49,13 +49,20 @@ internal static class VeilRecover
     /// <summary>Pure (tested): login-cover's next step while body pieces it sent are still not seen. At +30 s send them again; at +50 s wear the
     /// current outfit again (the 16:04:06 manual outfit_wear is what fixed it), unless the login veil is worn (an outfit wear swaps layers and
     /// could take the veil off over a missing body): then send them a second time instead. A manual outfit change during login counts as the
-    /// re-wear; any running outfit change is waited for; past +150 s stop and say so.</summary>
-    internal static CoverStep CoverResendStep(double sinceLoginSec, int missing, int reattaches, bool reworn, bool outfitChangeBusy, bool manualOutfitDuringLogin, bool haveOutfitName, bool loginVeilWorn)
+    /// re-wear; any running outfit change is waited for; past +150 s stop and say so.
+    /// 2026-11-30 17:32 login (LoginPace.cs): every wait is stretched by the sim's measured attach pace (<paramref name="scale"/>, 1 = as before),
+    /// <paramref name="recovered"/> (LoginPace.RecoveryResendDue: the sim answers again after a stall) re-sends at once, and a second re-send or
+    /// the re-wear waits at least LoginPace.ResendGapSec x scale after our last send.</summary>
+    internal static CoverStep CoverResendStep(double sinceLoginSec, int missing, int reattaches, bool reworn, bool outfitChangeBusy, bool manualOutfitDuringLogin, bool haveOutfitName, bool loginVeilWorn,
+                                              double scale = 1, bool recovered = false, double sinceLastSendSec = double.PositiveInfinity)
     {
-        if (missing <= 0 || sinceLoginSec < CoverReattachSec) return CoverStep.Wait;
-        if (sinceLoginSec >= CoverGiveUpSec) return CoverStep.GiveUp;
+        scale = double.IsNaN(scale) ? 1 : Math.Clamp(scale, 1, LoginPace.MaxScale);
+        if (missing <= 0) return CoverStep.Wait;
+        if (sinceLoginSec >= CoverGiveUpSec * scale) return CoverStep.GiveUp;
+        if (recovered) return CoverStep.Reattach;
+        if (sinceLoginSec < CoverReattachSec * scale) return CoverStep.Wait;
         if (reattaches == 0) return CoverStep.Reattach;
-        if (outfitChangeBusy || sinceLoginSec < CoverWearOutfitSec) return CoverStep.Wait;
+        if (outfitChangeBusy || sinceLoginSec < CoverWearOutfitSec * scale || sinceLastSendSec < LoginPace.ResendGapSec * scale) return CoverStep.Wait;
         if (loginVeilWorn) return reattaches < 2 ? CoverStep.Reattach : CoverStep.Wait;
         if (!reworn && !manualOutfitDuringLogin && haveOutfitName) return CoverStep.WearOutfit;
         return CoverStep.Wait;
@@ -65,14 +72,14 @@ internal static class VeilRecover
     /// <summary>Pure (tested): may the stash restore (after the login veil step ends) attach the missing stashed items now? Not while the veil is
     /// still worn (they would float on an invisible body), not before the real head is on when a head part is missing (hair and teeth go with
     /// the head), not during an outfit change (it may put them on itself; it is re-checked after); at most one try per StashRestoreRetrySec.</summary>
-    internal static (bool attach, string wait) StashRestoreStep(int missing, bool headPartMissing, bool headWorn, bool veilWorn, bool outfitChangeBusy, int tries, double sinceLastTrySec)
-    {
+    internal static (bool attach, string wait) StashRestoreStep(int missing, bool headPartMissing, bool headWorn, bool veilWorn, bool outfitChangeBusy, int tries, double sinceLastTrySec, double scale = 1)
+    {   // scale: LoginPace (a slow sim gets longer between tries, not more tries into a queue it has not worked through)
         if (missing <= 0) return (false, "done");
         if (tries >= StashRestoreMaxTries) return (false, "GIVE UP");
         if (veilWorn) return (false, "the veil is still on");
         if (headPartMissing && !headWorn) return (false, "waiting for the real head (hair and teeth go with it)");
         if (outfitChangeBusy) return (false, "an outfit change is running");
-        if (tries > 0 && sinceLastTrySec < StashRestoreRetrySec) return (false, "waiting for the last attach");
+        if (tries > 0 && sinceLastTrySec < StashRestoreRetrySec * (double.IsNaN(scale) ? 1 : Math.Clamp(scale, 1, LoginPace.MaxScale))) return (false, "waiting for the last attach");
         return (true, null);
     }
 
@@ -174,7 +181,7 @@ public static partial class Program
                 catch { }
             }
             bool headPart = miss.Any(x => LoginVeil.IsLooseHeadPart(x.Name));
-            var (attach, wait) = VeilRecover.StashRestoreStep(miss.Count, headPart, headWorn, veil != UUID.Zero && LoginVeilWorn(veil), OutfitChangeActive || outfitJob is { Running: true }, tries, (DateTime.Now - lastTry).TotalSeconds);
+            var (attach, wait) = VeilRecover.StashRestoreStep(miss.Count, headPart, headWorn, veil != UUID.Zero && LoginVeilWorn(veil), OutfitChangeActive || outfitJob is { Running: true }, tries, (DateTime.Now - lastTry).TotalSeconds, loginPaceScale);
             if (wait == "done") { Log("login-veil", tries == 0 ? $"stash: all {todo.Count} back on by +{(DateTime.Now - t0).TotalSeconds:F1} s" : $"stash restore: all {todo.Count} back on at +{(DateTime.Now - t0).TotalSeconds:F1} s after {tries} attach tr{(tries == 1 ? "y" : "ies")} (verified worn)"); break; }
             if (wait == "GIVE UP") { Log("warn", $"stash restore: NOT back on after {tries} tries: {string.Join("; ", miss.Select(x => x.Name))}"); break; }
             if (attach)

@@ -99,6 +99,9 @@ internal static class SimPace
         }
     }
 
+    /// <summary>When the sim last answered a sit request (AvatarSitResponse), UTC.</summary>
+    internal static DateTime LastSitResponseAt = DateTime.MinValue;
+
     /// <summary>Wire the wake-ups to the sim's packets (called once per GridClient).</summary>
     internal static void Hook(GridClient c, Func<bool> loginBusy, Func<double> loginScale)
     {
@@ -106,7 +109,8 @@ internal static class SimPace
         c.Objects.ObjectUpdate += (s, e) => { if (e.Prim?.ParentID == c.Self.LocalID || e.Prim?.LocalID == c.Self.LocalID) Pulse(); };
         c.Objects.KillObject += (s, e) => Pulse();
         c.Objects.AvatarSitChanged += (s, e) => { if (e.Avatar?.ID == c.Self.AgentID) Pulse(); };
-        c.Self.AvatarSitResponse += (s, e) => Pulse();
+        c.Self.AvatarSitResponse += (s, e) => { LastSitResponseAt = DateTime.UtcNow; Pulse(); };
+        c.Objects.TerseObjectUpdate += (s, e) => { if (e.Update.LocalID == c.Self.LocalID) Pulse(); };   // her own position / standing
         c.Self.TeleportProgress += (s, e) => Pulse();
         c.Self.ScriptDialog += (s, e) => Pulse();
         c.Network.SimChanged += (s, e) => Pulse();
@@ -120,6 +124,14 @@ public static partial class Program
     static Task<bool> UntilStood(int nominalMs, CancellationToken ct = default) => SimPace.Until(() => client.Self.SittingOn == 0, nominalMs, ct);
     /// <summary>(a) wait until she sits on something.</summary>
     static Task<bool> UntilSeated(int nominalMs, CancellationToken ct = default) => SimPace.Until(() => client.Self.SittingOn != 0, nominalMs, ct);
+    /// <summary>(a) ask to sit and send AgentSit as soon as the sim answers the request (AvatarSitResponse), not after a fixed wait.
+    /// Returns whether the answer came before the (stretched) deadline; AgentSit is sent either way, as before.</summary>
+    static async Task<bool> RequestSitThenSit(UUID seat, int nominalMs = 1200)
+    {
+        var t = DateTime.UtcNow; client.Self.RequestSit(seat, Vector3.Zero);
+        bool ok = await SimPace.Until(() => SimPace.LastSitResponseAt >= t, nominalMs);
+        client.Self.Sit(); return ok;
+    }
     /// <summary>(a) wait until every item is worn (in world).</summary>
     static Task<bool> UntilWorn(ICollection<UUID> items, int nominalMs, CancellationToken ct = default)
         => SimPace.Until(() => { var w = WornPrims().Select(AttachItemId).ToHashSet(); return items.All(w.Contains); }, nominalMs, ct);

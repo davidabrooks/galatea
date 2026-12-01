@@ -144,11 +144,11 @@ public static partial class Program
     }
     static async Task<ScriptDialogEventArgs> AoDialogAfter(ScriptDialogEventArgs prev, int ms)
     {
-        for (int i = 0; i < ms / 250; i++)
+        for (var until = DateTime.UtcNow.AddMilliseconds(SimPace.Ms(ms)); DateTime.UtcNow < until;)   // wakes on the dialog itself (SimPace.cs)
         {
             var d = lastDialog;
             if (d != null && !ReferenceEquals(d, prev) && (d.ObjectName ?? "").Contains("VISTA", StringComparison.OrdinalIgnoreCase) && d.OwnerID == client.Self.AgentID) return d;
-            await Task.Delay(250);
+            await SimPace.NextChange();
         }
         return null;
     }
@@ -182,7 +182,7 @@ public static partial class Program
         var name = all.FirstOrDefault(a => a.n == pick).name ?? "?";
         await Exec("dialog " + pick);
         // confirmed only by the AO's own line; a failed pick is reported, never retried or re-sat (no stand/resit)
-        for (int i = 0; i < 16 && aoSitCurrentName != name; i++) await Task.Delay(250);
+        await SimPace.Until(() => aoSitCurrentName == name, 4000);   // ends on the AO's own confirmation
         if (aoSitCurrentName != name) return $"ground sit {pick} {name} pressed but the AO did not confirm (current {aoSitCurrentName ?? "unknown"}); left as is";
         aoSitCurrent = pick;
         return $"ground sit {(current > 0 ? current + " -> " : "")}{pick} {name} (of {count})";
@@ -361,7 +361,7 @@ public static partial class Program
             {
                 var before = SelfAnims().ToHashSet();
                 await Exec("dialog " + b);
-                await Task.Delay(2500);
+                await SimPace.Settle(2500);
                 var added = SelfAnims().Where(a => !before.Contains(a)).Select(a => a.ToString()).ToList();
                 return (true, $"'{b}' on page {page}" + (added.Count > 0 ? $", anim {string.Join(",", added.Select(x => x[..8]))}" : ", no new anim seen"), added);
             }
@@ -386,7 +386,7 @@ public static partial class Program
             if (stop == null) return (false, "no STOP on the Pose menu");
             var prev = d; await Exec("dialog " + stop);
             var back = await CollarDialogAfter(prev, 4000);
-            await Task.Delay(1000);
+            await SimPace.Settle(1000);
             var now = SelfAnims().Select(a => a.ToString()).ToHashSet();
             bool gone = anims == null || anims.Count == 0 ? CollarPlaying(back?.Message) == null : !anims.Any(now.Contains);
             if (gone) return (true, $"STOP pressed, pose animation gone (attempt {attempt})");
@@ -472,7 +472,7 @@ public static partial class Program
             while (err > FaceToleranceDeg && n < tries)
             {
                 n++; client.Self.Movement.TurnToward(tgt); client.Self.Movement.SendUpdate(true);
-                await Task.Delay(500);   // let the turn land (and the sim echo her rotation) before the pose locks the body
+                await SimPace.Settle(500);   // let the turn land (and the sim echo her rotation) before the pose locks the body
                 err = FacingErrorDeg(client.Self.SimRotation, client.Self.SimPosition, tgt);
             }
             Log("idlepose", $"facing {(hp == t ? l.holderName : "David")} {when} ({Vector3.Distance(me, t):F1} m): {(n == 0 ? "already facing" : $"{n} turn(s)")}, off by {err:F0} deg");
@@ -485,7 +485,7 @@ public static partial class Program
         try
         {
             await Task.WhenAny(loginJoinDone.Task, Task.Delay(100000));
-            await Task.Delay(2000);
+            await SimPace.Settle(2000);
             if (!LoggedIn || idlePosed != null || client.Self.SittingOn != 0) return;
             await IdleFaceHim("after login");
         }
@@ -614,7 +614,7 @@ public static partial class Program
         {
             try
             {
-                await Task.Delay(20000);
+                await SimPace.Settle(20000);
                 if (!LoggedIn) return;
                 var saved = IdleLoad(); idlePosed = null;
                 Log("idlepose", "login: " + await AoGroundSitEnsureOff("login reset"));

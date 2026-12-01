@@ -14,8 +14,40 @@ public static partial class Program
     internal const float RoamAvatarCorridorM = 1.0f, RoamAvatarAheadM = 3f, RoamAvatarBehindM = 0.2f, RoamAvatarLevelM = 2.5f;
     internal const double RoamAvatarWaitS = 4;
     internal const int RoamAvatarWaitsMax = 4;
+    // 2026-11-30 (David: no fixed timers; the waits react to the person actually moving, not a flat 4 s):
+    // - while walking, I keep waiting as long as the person in my way is moving (they are getting out of the way), up to
+    //   RoamAvatarWaitCapS; once they have stood still for RoamAvatarStillS I give the leg up at once and walk around them;
+    // - before a leg (every leg blocked), I plan again the moment one of the people in the way moves or leaves, at the latest
+    //   after RoamAvatarWaitS. Both deadlines stretch with the measured server speed (SimPace.cs: positions arrive late on a slow sim).
+    internal const double RoamAvatarStillS = 2, RoamAvatarWaitCapS = 12;
+    internal const float RoamAvatarMovedM = 0.5f;
+    internal enum RoamWaitVerdict { Clear, Wait, GiveUp }
 
     internal readonly record struct RoamAvatarNear(double X, double Y, string Name);
+
+    /// <summary>Pure (tested): one step of the wait for a person in my path while walking. Clear the moment the path is clear;
+    /// give the leg up once they have stood still RoamAvatarStillS (x scale) or after RoamAvatarWaitCapS (x scale); else wait.</summary>
+    internal static RoamWaitVerdict RoamAvatarWaitStep(bool clear, double waitedS, double sinceMovedS, double scale = 1)
+    {
+        if (clear) return RoamWaitVerdict.Clear;
+        scale = double.IsNaN(scale) ? 1 : Math.Clamp(scale, 1, SimPace.MaxScale);
+        return sinceMovedS >= RoamAvatarStillS * scale || waitedS >= RoamAvatarWaitCapS * scale ? RoamWaitVerdict.GiveUp : RoamWaitVerdict.Wait;
+    }
+
+    /// <summary>Pure (tested): has any of the people in my way (by name) moved at least <paramref name="minM"/> or left since
+    /// <paramref name="before"/>?</summary>
+    internal static bool RoamAvatarsMoved(IReadOnlyList<RoamAvatarNear> before, IReadOnlyList<RoamAvatarNear> now, float minM = RoamAvatarMovedM)
+    {
+        if (before == null || before.Count == 0) return false;
+        foreach (var b in before)
+        {
+            var n = now?.FirstOrDefault(a => a.Name == b.Name);
+            if (n == null || n.Value.Name == null) return true;   // left
+            double dx = n.Value.X - b.X, dy = n.Value.Y - b.Y;
+            if (dx * dx + dy * dy >= minM * minM) return true;
+        }
+        return false;
+    }
 
     /// <summary>Pure (tested): the first avatar in my way on the straight walk from -> to: ahead of me (more than
     /// RoamAvatarBehindM along the walk, up to its end plus a body) and within <paramref name="corridor"/> of the line.

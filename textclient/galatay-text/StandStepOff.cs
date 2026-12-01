@@ -36,7 +36,7 @@ public static partial class Program
                 }
                 else if (client.Self.SittingOn == 0)
                 {
-                    await Task.Delay(500);
+                    await SimPace.Settle(500);
                     var r = await PostHover(PinnedHover(), "stand command repin (last verified for this footwear)");
                     WLog($"stand command: hover repin {PinnedHover():F3} -> {(r.ok ? "ok" : "failed")} {r.info}; visual check follows");
                     hoverSvc.HoverCheckRequest("stand", 3000);   // its verified result is the hover kept in force (and saved for this footwear)
@@ -80,12 +80,12 @@ public static partial class Program
     static async Task<Vector3> SettledStandPosition(CancellationToken ct)
     {
         var s = new List<Vector3>(); var t0 = DateTime.Now;
-        await Task.Delay(400, ct);
+        await SimPace.Settle(400, ct);
         while ((DateTime.Now - t0).TotalSeconds < 4)
         {
             s.Add(client.Self.SimPosition);
             if (StandPositionSettled(s)) break;
-            await Task.Delay(250, ct);
+            await SimPace.NextChange(ct);
         }
         WLog($"stand step-off: post-unseat position {P3(client.Self.SimPosition)} ({(StandPositionSettled(s) ? "settled" : "not settled after 4 s")}, {s.Count} samples)");
         return client.Self.SimPosition;
@@ -122,7 +122,7 @@ public static partial class Program
                     if (StandOffReached(from, to, now)) break;
                 }
                 client.Self.AutoPilotCancel();
-                await Task.Delay(300, ct); now = client.Self.SimPosition;
+                await SimPace.Settle(300, ct); now = client.Self.SimPosition;
                 bool ok = StandOffClear(now, boxes);
                 WLog($"stand step-off: walk {attempt} aimed {P3(aim)}: {P3(from)} -> {P3(now)} ({HDist(from, now):F1} m moved, {HDist(now, to):F1} m from the spot) {(ok ? "clear" : "NOT clear yet")}");
                 if (ok) return;

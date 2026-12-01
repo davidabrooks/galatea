@@ -205,15 +205,20 @@ public static partial class Program
                 if (avoidAvatars && ticks++ % 3 == 0 && D2(me, target) > tol + 0.5f && RoamAvatarInWay(me, target, RoamAvatarsForPath(), aheadM: RoamAvatarAheadM) is { } hit)
                 {
                     Release();
-                    Log("walk", $"pilot {label}: '{hit.av.Name}' {hit.ahead:F1} m ahead in my path ({hit.side:F1} m off the line) at {V(p)}: stopped, waiting up to {RoamAvatarWaitS:F0} s");
-                    var w0 = DateTime.Now; bool clear = false;
-                    while ((DateTime.Now - w0).TotalSeconds < RoamAvatarWaitS)
+                    Log("walk", $"pilot {label}: '{hit.av.Name}' {hit.ahead:F1} m ahead in my path ({hit.side:F1} m off the line) at {V(p)}: stopped, waiting while they move (give up once still {RoamAvatarStillS:F0} s)");
+                    var w0 = DateTime.Now; bool clear = false; var anchor = hit.av; var movedAt = DateTime.Now;
+                    while (true)
                     {
-                        await Task.Delay(250, ct);
+                        await SimPace.NextChange(ct);
                         var simW = client.Network.CurrentSim; if (simW == null) return PilotResult.RegionLost;
-                        if (RoamAvatarInWay(PilotMeGlobal(simW, client.Self.SimPosition), target, RoamAvatarsForPath(), aheadM: RoamAvatarAheadM) == null) { clear = true; break; }
+                        var avs = RoamAvatarsForPath();
+                        var them = avs.FirstOrDefault(a => a.Name == anchor.Name);
+                        if (them.Name == null || RoamAvatarsMoved(new[] { anchor }, new[] { them })) { movedAt = DateTime.Now; if (them.Name != null) anchor = them; }
+                        clear = RoamAvatarInWay(PilotMeGlobal(simW, client.Self.SimPosition), target, avs, aheadM: RoamAvatarAheadM) == null;
+                        var v = RoamAvatarWaitStep(clear, (DateTime.Now - w0).TotalSeconds, (DateTime.Now - movedAt).TotalSeconds, SimPace.Now());
+                        if (v != RoamWaitVerdict.Wait) break;
                     }
-                    if (!clear) { Log("walk", $"pilot {label}: '{hit.av.Name}' still in my path after {RoamAvatarWaitS:F0} s: giving up this leg"); return PilotResult.Blocked; }
+                    if (!clear) { Log("walk", $"pilot {label}: '{hit.av.Name}' still in my path after {(DateTime.Now - w0).TotalSeconds:F1} s (still for {(DateTime.Now - movedAt).TotalSeconds:F1} s): giving up this leg"); return PilotResult.Blocked; }
                     Log("walk", $"pilot {label}: path clear after {(DateTime.Now - w0).TotalSeconds:F1} s; going on");
                     t0 = t0.AddSeconds((DateTime.Now - w0).TotalSeconds);   // the wait does not count against the walk timeout
                     core.Reset(Now());

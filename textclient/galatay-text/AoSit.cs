@@ -262,7 +262,7 @@ public static partial class Program
             for (int tries = 0; why != "logout" && hoverSvc.RenderEvidenceNow().call == null && tries < (why == "login" ? 3 : 1); tries++)
             {
                 try { await Task.WhenAny(hoverSvc.PoseProbe(), Task.Delay(20000)); } catch { }
-                if (hoverSvc.RenderEvidenceNow().call == null && why == "login") await Task.Delay(10000);
+                if (hoverSvc.RenderEvidenceNow().call == null && why == "login") await SimPace.Settle(10000);
             }
             if (hoverSvc.RenderEvidenceNow() is { call: PoseCall.Sitting } rr)
             {

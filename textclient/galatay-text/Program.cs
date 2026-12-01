@@ -2066,7 +2066,7 @@ public static partial class Program
                     client.Self.RequestSit(id, Vector3.Zero);
                     var got = await Task.WhenAny(tcs.Task, Task.Delay(6000)) == tcs.Task;
                     client.Self.Sit();
-                    await Task.Delay(2500);
+                    await UntilSeated(2500);   // ends the moment the sim has her seated (SimPace.cs)
                     var on = client.Self.SittingOn;
                     if (got) ScheduleSitGuard(id);
                     return got
@@ -2201,11 +2201,11 @@ public static partial class Program
                 return $"sit guard {(sitGuard ? "on" : "off")}; last check: {lastHeightCheck}";
             case "stand":
                 if (!rlvForcing.Value) RlvRelease("stand command");   // RlvPlace.cs: David asked her to stand
-                rlvReleasing = true; _ = Task.Run(async () => { await Task.Delay(3000); rlvReleasing = false; });
+                rlvReleasing = true; _ = Task.Run(async () => { await SimPace.Settle(3000); rlvReleasing = false; });
                 Interlocked.Increment(ref sitGen);
                 bool standWasOnObject = client.Self.SittingOn != 0;
                 StandFaceFirst();
-                await Task.Delay(800);
+                await UntilStood(800);
                 try { Log("idlepose", "stand: " + await IdleExplicitStand("stand command")); } catch { }   // AO force sit off + 30 min no idle sit
                 if (client.Self.SittingOn == 0) _ = Task.Run(() => StandCommandAfter(standWasOnObject));   // StandStepOff.cs: step off the seat, then repin the -4 cm stand hover
                 if (client.Self.SittingOn == 0) { try { SeatLingerTick(); } catch { } _ = Task.Run(CleanupTempAttachesAfterStand); return (DateTime.Now - lastSitEnded).TotalSeconds < 5 ? $"standing; seat anims: {seatLingerLast}" : "standing"; }   // SeatLinger.cs + Experiences.cs temp props

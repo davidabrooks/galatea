@@ -350,6 +350,7 @@ public static partial class Program
         Hook();
         _ = Task.Run(feetSvc.FeetLoop); // foot pose follows worn heels (FeetAuto.cs)
         HookAttachWatch(); // own AvatarAnimation watch with sources (AttachWatch.cs)
+        SimPace.Hook(client, () => loginCoverBusy, () => loginPaceScale); // SimPace.cs: waits wake on state changes and stretch with server speed
         HookExperiences(); // Experience perms + temp attaches (Experiences.cs)
         StartCapsLaneLog(); // CapsLanes.cs: [caps] per-lane summary when a caps lane overflowed
         HookGroups(); // current-groups cache + JoinGroupReply log (GroupPicks.cs)

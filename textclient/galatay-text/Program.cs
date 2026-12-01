@@ -430,7 +430,7 @@ public static partial class Program
         _ = Task.Run(AfterLoginHeight); // pin hover + verify appearance/size (HeightGuard.cs)
         animLogUntil = DateTime.Now.AddMinutes(10);
         _ = Task.Run(() => RefreshMutes(20000));
-        _ = Task.Run(FetchOfflineIms); // IMs stored while logged out / session dead (OfflineIm.cs)
+        offlineImsViaCap = false; offlineImFetch = Task.Run(FetchOfflineIms); // IMs stored while logged out / session dead (OfflineIm.cs)
         _ = Task.Run(ActiveGroupAfterLogin); // routes/_active-group.json: saved active group (or none) (ActiveGroup.cs)
         _ = Task.Run(ResurfaceRestoredOffers); // restored group invites: re-check + urgent webhook again ~45 s after login (OfferStore.cs)
         OutfitZonesLoad();
@@ -968,8 +968,7 @@ public static partial class Program
                 catch (Exception ex) { return new { ok = false, via = "AgentProfile capability (PUT)", result = "PUT failed: " + ex.GetBaseException().Message, backup }; }
                 Log("profile", $"About text PUT via AgentProfile cap: HTTP {status} ({about.Length} chars)");
                 if (status < 200 || status >= 300) return new { ok = false, via = "AgentProfile capability (PUT)", result = $"PUT returned HTTP {status}", backup };
-                await Task.Delay(Jitter.Of(1500));
-                var (after, err2) = await CapGetProfile();
+                var (after, err2) = await SimPace.ReadUntil(CapGetProfile, r => r.map != null && r.map["sl_about_text"].AsString() == about, 3000);   // ends when the new text reads back
                 if (after == null) return new { ok = false, via = "AgentProfile capability (PUT)", http_status = status, result = "written, but read-back failed: " + err2, backup };
                 var got = after["sl_about_text"].AsString();
                 var changed = ChangedKeys(before, after);
@@ -992,8 +991,7 @@ public static partial class Program
                 upd.AllowPublish = p.AllowPublish; upd.MaturePublish = p.MaturePublish;
                 client.Self.UpdateProfileUdp(upd);
                 Log("profile", $"About text sent via legacy AvatarPropertiesUpdate ({about.Length} chars)");
-                await Task.Delay(Jitter.Of(2000));
-                var after = await UdpGetProfile();
+                var after = await SimPace.ReadUntil(UdpGetProfile, a => a?.AboutText == about, 4000);   // ends when the new text reads back
                 if (after is not { } a) return new { ok = false, via = "legacy UDP AvatarPropertiesUpdate", result = "sent, but read-back timed out", backup };
                 var diffs = new List<string>();
                 if (a.FirstLifeText != p.FirstLifeText) diffs.Add("first_life_text");
@@ -1092,7 +1090,7 @@ public static partial class Program
             }
             Log("profile", $"SetDisplayName '{cur.DisplayName}' -> '{newName}': HTTP {http}");
             var got = await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(20000))) == tcs.Task ? tcs.Task.Result : null;
-            await Task.Delay(Jitter.Of(1500));
+            await SimPace.Settle(1500);   // the name service has no change event; settle stretches with server speed
             var after = await DisplayNameObj();
             Log("profile", $"SetDisplayNameReply: {(got == null ? "none" : $"{got.Status} {got.Reason}")}");
             return new
@@ -1165,8 +1163,7 @@ public static partial class Program
                 var bf = await BalanceAsync();
                 return new { ok = false, stage = 2, http_status = s2, state, message = r2?["message"].AsString(), raw = raw2, response_keys = r2?.Keys.ToList(), balance_before = balBefore, balance_after = bf };
             }
-            await Task.Delay(Jitter.Of(2000));
-            var (after, err1) = await CapGetProfile();
+            var (after, err1) = await SimPace.ReadUntil(CapGetProfile, r => r.map != null && r.map["sl_image_id"].AsUUID() == newAsset, 4000);   // ends when the new image reads back
             string putNote = null;
             if (after != null && after["sl_image_id"].AsUUID() != newAsset)
             {
@@ -1175,8 +1172,7 @@ public static partial class Program
                 var (resp, _) = await client.HttpCapsClient.PutAsync(ProfileCapUri(), OSDFormat.Xml, new OSDMap { ["sl_image_id"] = OSD.FromUUID(newAsset) }, t.Token);
                 putNote = $"server had not set sl_image_id; PUT sl_image_id -> HTTP {(int)resp.StatusCode}";
                 Log("profile", putNote);
-                await Task.Delay(Jitter.Of(1500));
-                (after, err1) = await CapGetProfile();
+                (after, err1) = await SimPace.ReadUntil(CapGetProfile, r => r.map != null && r.map["sl_image_id"].AsUUID() == newAsset, 3000);
             }
             var balAfter = await BalanceAsync();
             if (after == null) return new { ok = false, new_asset = newAsset.ToString(), result = "uploaded, but read-back failed: " + err1, balance_before = balBefore, balance_after = balAfter };
@@ -1214,8 +1210,7 @@ public static partial class Program
             }
             Log("profile", $"clear profile image: PUT sl_image_id=00000000-... via AgentProfile cap: HTTP {status}");
             if (status < 200 || status >= 300) return new { ok = false, via = "AgentProfile capability (PUT sl_image_id only)", http_status = status, backup };
-            await Task.Delay(Jitter.Of(1500));
-            var (after, err1) = await CapGetProfile();
+            var (after, err1) = await SimPace.ReadUntil(CapGetProfile, r => r.map != null && r.map["sl_image_id"].AsUUID() == UUID.Zero, 3000);   // ends when the cleared image reads back
             if (after == null) return new { ok = false, http_status = status, result = "written, but read-back failed: " + err1, backup };
             var changed = ChangedKeys(before, after).Where(k => k != "sl_image_id").ToList();
             return new
@@ -1410,8 +1405,7 @@ public static partial class Program
             var newItem = r2 != null ? r2["new_inventory_item"].AsUUID() : UUID.Zero;
             var price = r2 != null && r2.ContainsKey("upload_price") ? r2["upload_price"].AsInteger() : (int?)null;
             Log("upload", $"paid texture stage 2: HTTP {s2}, state {state}, new_asset {newAsset}, item {newItem}, upload_price {price?.ToString() ?? "-"}, {bytes.Length} bytes");
-            await Task.Delay(Jitter.Of(2000));
-            var balAfter = await BalanceAsync();
+            var balAfter = await SimPace.ReadUntil(BalanceAsync, b => b.HasValue && b != balBefore, 4000);   // ends when the charge shows (a refused upload waits the stretched deadline)
             File.AppendAllText(PaidMarker, $"result: HTTP {s2} state {state} asset {newAsset} item {newItem} upload_price {price} balance {balBefore} -> {balAfter}\n");
             // fee mismatch = server refused before charging: re-arm the guard (marker kept as a record under another name)
             if (FeeRefusedNoCharge(state, r2?["message"].AsString(), balBefore, balAfter))
@@ -1450,8 +1444,7 @@ public static partial class Program
                 if (data != null && data.Length > 0) body = Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, 300));
             }
             Log("profile", $"set profile image: PUT sl_image_id={id} via AgentProfile cap: HTTP {status}");
-            await Task.Delay(Jitter.Of(1500));
-            var (after, err1) = await CapGetProfile();
+            var (after, err1) = await SimPace.ReadUntil(CapGetProfile, r => r.map != null && r.map["sl_image_id"].AsUUID() == id, 3000);   // ends when the new image reads back
             if (after == null) return new { ok = false, http_status = status, response = body, result = "read-back failed: " + err1, backup };
             var changed = ChangedKeys(before, after).Where(k => k != "sl_image_id").ToList();
             return new
@@ -1502,8 +1495,7 @@ public static partial class Program
             catch (Exception ex) { return new { ok = false, via = "AgentProfile capability (PUT)", result = "PUT failed: " + ex.GetBaseException().Message, backup }; }
             Log("profile", $"First Life text PUT via AgentProfile cap: HTTP {status} ({text.Length} chars)");
             if (status < 200 || status >= 300) return new { ok = false, via = "AgentProfile capability (PUT)", result = $"PUT returned HTTP {status}", backup };
-            await Task.Delay(Jitter.Of(1500));
-            var (after, err2) = await CapGetProfile();
+            var (after, err2) = await SimPace.ReadUntil(CapGetProfile, r => r.map != null && r.map["fl_about_text"].AsString() == text, 3000);   // ends when the new text reads back
             if (after == null) return new { ok = false, via = "AgentProfile capability (PUT)", http_status = status, result = "written, but read-back failed: " + err2, backup };
             var got = after["fl_about_text"].AsString();
             var changed = ChangedKeysExcept(before, after, "fl_about_text");
@@ -1542,8 +1534,7 @@ public static partial class Program
                 if (data != null && data.Length > 0) body = Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, 300));
             }
             Log("profile", $"set first life image: PUT fl_image_id={id} via AgentProfile cap: HTTP {status}");
-            await Task.Delay(Jitter.Of(1500));
-            var (after, err1) = await CapGetProfile();
+            var (after, err1) = await SimPace.ReadUntil(CapGetProfile, r => r.map != null && r.map["fl_image_id"].AsUUID() == id, 3000);   // ends when the new image reads back
             if (after == null) return new { ok = false, http_status = status, response = body, result = "read-back failed: " + err1, backup };
             var changed = ChangedKeysExcept(before, after, "fl_image_id");
             return new
@@ -1603,7 +1594,7 @@ public static partial class Program
         }
         var owners = need.Where(p => p.Properties != null).Select(p => p.Properties!.OwnerID).Distinct()
             .Where(o => o != UUID.Zero && !idToName.ContainsKey(o)).ToList();
-        if (owners.Count > 0) { client.Avatars.RequestAvatarNames(owners); await Task.Delay(Jitter.Of(700)); }
+        if (owners.Count > 0) { client.Avatars.RequestAvatarNames(owners); await SimPace.Until(() => { lock (nameToId) return owners.All(idToName.ContainsKey); }, 1500); }   // ends when every owner name arrived (UUIDNameReply)
     }
 
     static Dictionary<uint, List<string>> Sitters(Simulator sim)

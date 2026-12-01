@@ -40,17 +40,19 @@ public static partial class Program
     }
 
     // Called once per successful login (LoginAsync). Waits for the region capabilities, then asks for stored IMs.
+    /// <summary>The running offline-IM fetch of this login (set at login, Program.cs) and whether it delivered the stored IMs over the
+    /// ReadOfflineMsgs cap (true) or fell back to the UDP request, whose IMs trickle in later (false).</summary>
+    static Task offlineImFetch = Task.CompletedTask;
+    static volatile bool offlineImsViaCap;
+
     static async Task FetchOfflineIms()
     {
         try
         {
+            offlineImsViaCap = false;
             Uri cap = null;
-            for (int i = 0; i < 30 && LoggedIn; i++)   // seed caps usually resolve within a few seconds
-            {
-                cap = client.Network.CurrentSim?.Caps?.CapabilityURI("ReadOfflineMsgs");
-                if (cap != null) break;
-                await Task.Delay(Jitter.Of(1000));
-            }
+            // seed caps usually resolve within a few seconds: ends the moment the cap shows (or logout), 30 s nominal deadline stretched by server speed
+            await SimPace.Until(() => !LoggedIn || (cap = client.Network.CurrentSim?.Caps?.CapabilityURI("ReadOfflineMsgs")) != null, 30000);
             if (!LoggedIn) return;
             int before = offlineImCount;
             if (cap == null)
@@ -84,6 +86,7 @@ public static partial class Program
             {
                 try { HandleIm(im); } catch (Exception ex) { Log("offline-im", "handler error: " + ex.Message); }
             }
+            offlineImsViaCap = true;   // every stored IM is handled now (ResurfaceRestoredOffers waits for this instead of a flat 45 s)
         }
         catch (Exception ex)
         {

@@ -81,13 +81,15 @@ public static partial class Program
         {
             Log("pay", $"PAYING '{name}' {p.ID} L${amount} (balance before L${before})");
             client.Self.GiveObjectMoney(p.ID, amount, name);
-            await Task.Delay(Jitter.Of(10000));
+            // ends on the sim's MoneyBalanceReply (10 s nominal, stretched by server speed), then a short settle for the object's own replies
+            await SimPace.Until(() => { lock (mbr) return mbr.Count > 0; }, 10000);
+            await SimPace.Settle(3000);
         }
         finally { client.Self.ChatFromSimulator -= Ch; client.Self.IM -= Im; client.Self.MoneyBalanceReply -= Mb; }
         var after = await BalanceAsync();
         var res = $"paid '{name}' {p.ID} L${amount}: balance L${before} -> {(after.HasValue ? "L$" + after : "?")}" +
                   (after == before ? " (UNCHANGED: payment may have failed)" : "") +
-                  $"; object replies in 10 s: {(replies.Count == 0 ? "none" : string.Join(" | ", replies))}" +
+                  $"; object replies: {(replies.Count == 0 ? "none" : string.Join(" | ", replies))}" +
                   $"; {(mbr.Count == 0 ? "no MoneyBalanceReply" : string.Join(" | ", mbr))}";
         if (IsDonationKiosk(name) && after.HasValue && after != before) RecordDonation(p.ID, amount, before, after);
         List<string> newOffers; lock (pendingOffers) newOffers = pendingOffers.Where(o => o.N > offersBefore).Select(OfferLine).ToList();

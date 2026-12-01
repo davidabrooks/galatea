@@ -111,6 +111,7 @@
     <Compile Include="../galatay-text/Crossing.cs" Link="Crossing.cs" />
     <Compile Include="../galatay-text/ImTarget.cs" Link="Core/ImTarget.cs" />
     <Compile Include="../galatay-text/ChatGuard.cs" Link="Core/ChatGuard.cs" />
+    <Compile Include="../galatay-text/ChatUrl.cs" Link="Core/ChatUrl.cs" />
     <Compile Include="../galatay-text/FastChat.cs" Link="Core/FastChat.cs" />
     <Compile Include="../galatay-text/FastGuard.cs" Link="Core/FastGuard.cs" />
     <Compile Include="../galatay-text/FastOutfit.cs" Link="Core/FastOutfit.cs" />

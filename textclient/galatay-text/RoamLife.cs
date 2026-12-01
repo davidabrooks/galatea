@@ -71,8 +71,17 @@ public static partial class Program
     /// legs criss-cross the area instead of shuttling or circling.</summary>
     internal static int RoamChooseNext(IReadOnlyList<RoamCandidate> cands, (double x, double y) me,
         IReadOnlyList<(double x, double y)> recent, IReadOnlyList<(double x, double y)> avatarsNow, ICollection<string> bad, Random r,
-        float minLegM = 6f, (double x, double y)? cameFrom = null, IReadOnlyList<(double x, double y)> visited = null)
+        float minLegM = 6f, (double x, double y)? cameFrom = null, IReadOnlyList<(double x, double y)> visited = null,
+        IReadOnlyList<RoamAvatarNear> pathAvatars = null, ICollection<(int cand, RoamAvatarNear av, float ahead)> blockedByAvatar = null)
     {
+        // RoamAvatarPath.cs: never a leg that walks through someone (any pass, David and followers included)
+        var inWay = new (RoamAvatarNear av, float ahead, float side)?[cands.Count];
+        if (pathAvatars != null && pathAvatars.Count > 0)
+            for (int i = 0; i < cands.Count; i++)
+            {
+                inWay[i] = RoamAvatarInWay(me, (cands[i].X, cands[i].Y), pathAvatars);
+                if (inWay[i] is { } h) blockedByAvatar?.Add((i, h.av, h.ahead));
+            }
         for (int pass = 0; pass < 3; pass++)
         {
             var idx = new List<int>(); var w = new List<double>();
@@ -86,6 +95,7 @@ public static partial class Program
                 if (pass <= 1 && recent != null && recent.Any(s => D2(p, s) < RoamRecentAvoidM)) continue;
                 if (pass <= 1 && RoamIsReversal(cameFrom, me, p)) continue;
                 if (avatarsNow != null && avatarsNow.Any(a => D2(p, a) < RoamAvatarClearM)) continue;
+                if (inWay[i] != null) continue;
                 idx.Add(i);
                 w.Add(Math.Exp(Math.Clamp(c.Score, -20f, 40f) / 20.0) * (0.5 + Math.Min(d, 30f) / 30.0));
             }
@@ -242,7 +252,7 @@ public static partial class Program
     }
 
     // the pause at a stop, with looks (ends early on chat / sit / follow / logout like the old pause)
-    static async Task RoamPauseWithLooks(int pause, CancellationToken ct)
+    static async Task RoamPauseWithLooks(int pause, CancellationToken ct, RoamStopPoi? stopPoi = null)
     {
         var t0 = DateTime.Now; var plan = RoamLookPlan(pause, roamRnd); int step = 0; UUID last = UUID.Zero;
         (RoamPoi poi, DateTime until, ulong handle, (double x, double y) g)? looking = null; DateTime lastSend = DateTime.MinValue;
@@ -261,7 +271,17 @@ public static partial class Program
                 try { await EnsureProperties(client.Network.CurrentSim, client.Network.CurrentSim.ObjectsPrimitives.Values.Where(p => p != null && p.ParentID == 0 && HDist(p.Position, me) <= 15f && p.Properties == null).Take(40).ToList()); } catch { }
                 pois = RoamPoisNear(client.Network.CurrentSim, me, 15f);
                 lock (roamLookRecent) pois = pois.Where(q => !roamLookRecent.Contains(q.Id)).ToList();
-                var pick = RoamPickLookTarget(pois, RoamAvatarPois(), me, roamRnd, skip: last);
+                // RoamPoiStops.cs: the first look is at what the stop was chosen for, when it can be seen from here
+                RoamPoi? pick = null;
+                if (step == 1 && stopPoi is { } sp && client.Network.CurrentSim is { } simL)
+                {
+                    var spLocal = RoamFromGlobal(simL.Handle, sp.X, sp.Y, float.IsNaN(sp.Z) ? me.Z : sp.Z);
+                    List<UUID> recentNow; lock (roamLookRecent) recentNow = roamLookRecent.ToList();
+                    pick = RoamFirstLook(sp, spLocal, me, RoamAvatarPois(), recentNow);
+                    if (pick == null) RoamLog($"look: the stop's {sp.Kind} '{sp.Name}' is not in view from here ({HDist(spLocal, me):F0} m); picking another");
+                }
+                bool forStop = pick != null;
+                pick ??= RoamPickLookTarget(pois, RoamAvatarPois(), me, roamRnd, skip: last);
                 if (pick is { } t)
                 {
                     last = t.Id;
@@ -270,7 +290,7 @@ public static partial class Program
                     looking = (t, DateTime.Now.AddSeconds(hold), lookSim?.Handle ?? 0, lookSim == null ? (0, 0) : RoamToGlobal(lookSim.Handle, t.Pos.X, t.Pos.Y));
                     if (!t.IsAvatar) lock (roamLookRecent) { roamLookRecent.Add(t.Id); while (roamLookRecent.Count > RoamLookRecentN) roamLookRecent.RemoveAt(0); }
                     if (!t.IsAvatar) { try { client.Self.Movement.TurnToward(new Vector3(t.Pos.X, t.Pos.Y, me.Z)); } catch { } }
-                    RoamLog($"look: {(t.IsAvatar ? "glance at avatar" : "object")} '{t.Name}' {HDist(t.Pos, me):F0} m away for {hold} s " +
+                    RoamLog($"look: {(t.IsAvatar ? "glance at avatar" : "object")} '{t.Name}' {HDist(t.Pos, me):F0} m away for {hold} s{(forStop ? " (what this stop was for)" : "")} " +
                             $"({(t.IsAvatar ? "brief head turn, no body turn, not tracked" : $"interest {t.Interest:F1}, body turn + head look")}; look {step}/{plan.Count} of a {pause} s pause)");
                     if (t.IsAvatar) HeadTurnTo(t.Id, "roam glance");
                     lastSend = DateTime.Now;
@@ -390,7 +410,7 @@ public static partial class Program
         var dir = new Vector3(seat.Pos.X - me.X, seat.Pos.Y - me.Y, 0); dir = dir.Length() > 0.01f ? Vector3.Normalize(dir) : Vector3.UnitX;
         var stop = seat.Pos - dir * 1.2f; stop = new Vector3(stop.X, stop.Y, seat.Pos.Z);
         RoamLog($"sit: walking to '{seat.Name}' {seat.Id} at {V(seat.Pos)} to sit for {stay} s");
-        if (HDist(me, stop) > 1.5f && await PilotWalkTo(RoamToGlobal(sim.Handle, stop.X, stop.Y), me.Z, 1.5f, $"roam sit '{seat.Name}'", ct) != PilotResult.Arrived)
+        if (HDist(me, stop) > 1.5f && await PilotWalkTo(RoamToGlobal(sim.Handle, stop.X, stop.Y), me.Z, 1.5f, $"roam sit '{seat.Name}'", ct, avoidAvatars: true) != PilotResult.Arrived)
         { lock (roamSeatBad) roamSeatBad.Add(seat.Id); RoamLog($"sit: could not reach '{seat.Name}'; skipping it from now on"); return true; }
         if (Sitters(sim).ContainsKey(prim.LocalID)) { RoamLog($"sit: '{seat.Name}' got taken; going on"); return true; }
         roamOwnSit = true;

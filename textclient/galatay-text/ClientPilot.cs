@@ -63,7 +63,7 @@ internal sealed class PilotCore
 
 public static partial class Program
 {
-    internal enum PilotResult { Arrived, Stalled, Timeout, RegionLost, AoLost, Refused }
+    internal enum PilotResult { Arrived, Stalled, Timeout, RegionLost, AoLost, Refused, Blocked }
     internal const int PilotTickMs = 100;
     internal const float PilotYawResendRad = 0.035f;   // ~2 degrees: a heading change worth an AgentUpdate
 
@@ -126,7 +126,8 @@ public static partial class Program
 
     /// <summary>Walk to a global (x, y) at height z with the ported viewer autopilot. Ends with AGENT_CONTROL_STOP on every
     /// exit (arrived, stalled, timeout, cancelled).</summary>
-    internal static async Task<PilotResult> PilotWalkTo((double x, double y) target, float targetZ, float tol, string label, CancellationToken ct)
+    internal static async Task<PilotResult> PilotWalkTo((double x, double y) target, float targetZ, float tol, string label, CancellationToken ct,
+        bool avoidAvatars = false)
     {
         await EnsureStandingForWalk(ct);
         var aoRefuse = await AoGuardBeforeWalk("pilot", ct);
@@ -142,7 +143,7 @@ public static partial class Program
         double timeout = PilotTimeoutS(dist0);
         ulong frame = sim.Handle;
         float sentYaw = YawOf(mv.BodyRotation); bool sentAt = false, sentFast = false, released = true;
-        int sends = 0;
+        int sends = 0, ticks = 0;
         DateTime? pastSince = null;
         float minDil = 9f;
         Log("walk", $"pilot {label}: {V(client.Self.SimPosition)} in {sim.Name} -> global ({target.x:F1},{target.y:F1}) z {targetZ:F2}, " +
@@ -199,6 +200,25 @@ public static partial class Program
                 bool past = PilotPastBorder(p, rsx, rsy);
                 if (past) pastSince ??= DateTime.Now; else pastSince = null;
                 if (PilotHoldForBorder(past, pastSince is DateTime ps ? (DateTime.Now - ps).TotalSeconds : 0)) core.Reset(Now());
+                // RoamAvatarPath.cs: someone (David or a follower too) in the corridor just ahead: stop, wait for them to move,
+                // else give this leg up (Blocked) so roam picks one that does not go through them
+                if (avoidAvatars && ticks++ % 3 == 0 && D2(me, target) > tol + 0.5f && RoamAvatarInWay(me, target, RoamAvatarsForPath(), aheadM: RoamAvatarAheadM) is { } hit)
+                {
+                    Release();
+                    Log("walk", $"pilot {label}: '{hit.av.Name}' {hit.ahead:F1} m ahead in my path ({hit.side:F1} m off the line) at {V(p)}: stopped, waiting up to {RoamAvatarWaitS:F0} s");
+                    var w0 = DateTime.Now; bool clear = false;
+                    while ((DateTime.Now - w0).TotalSeconds < RoamAvatarWaitS)
+                    {
+                        await Task.Delay(250, ct);
+                        var simW = client.Network.CurrentSim; if (simW == null) return PilotResult.RegionLost;
+                        if (RoamAvatarInWay(PilotMeGlobal(simW, client.Self.SimPosition), target, RoamAvatarsForPath(), aheadM: RoamAvatarAheadM) == null) { clear = true; break; }
+                    }
+                    if (!clear) { Log("walk", $"pilot {label}: '{hit.av.Name}' still in my path after {RoamAvatarWaitS:F0} s: giving up this leg"); return PilotResult.Blocked; }
+                    Log("walk", $"pilot {label}: path clear after {(DateTime.Now - w0).TotalSeconds:F1} s; going on");
+                    t0 = t0.AddSeconds((DateTime.Now - w0).TotalSeconds);   // the wait does not count against the walk timeout
+                    core.Reset(Now());
+                    continue;
+                }
                 var cmd = core.Step(Now(), me, p.Z, target, targetZ, sentYaw);
                 if (cmd.Phase == PilotPhase.Arrived)
                 {

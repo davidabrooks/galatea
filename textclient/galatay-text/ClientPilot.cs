@@ -67,6 +67,30 @@ public static partial class Program
     internal const int PilotTickMs = 100;
     internal const float PilotYawResendRad = 0.035f;   // ~2 degrees: a heading change worth an AgentUpdate
 
+    // 2026-11-30 17:01-17:05 live (roam #15): all three "no progress for 1.5 s" stops of the first legs came with her just PAST
+    // a region border (Morris <16.6,256.4>, <-0.7,232.3>, Bonifacio <256.8,228.2>), each followed within a second by the
+    // hand-over: the sending region holds her on the line until the next one takes her. Past the line the no-progress clock
+    // is held (controls stay on) for up to PilotBorderHoldS; a real stall there still ends the leg after that.
+    internal const double PilotBorderHoldS = 6;
+    /// <summary>Pure (tested): is a region-local position over the region's edge (waiting for the hand-over)?</summary>
+    internal static bool PilotPastBorder(Vector3 local, uint sx = 256, uint sy = 256) =>
+        local.X < 0 || local.Y < 0 || local.X >= sx || local.Y >= sy;
+    /// <summary>Pure (tested): hold the no-progress clock (past the border for less than PilotBorderHoldS)?</summary>
+    internal static bool PilotHoldForBorder(bool pastBorder, double pastForS) => pastBorder && pastForS < PilotBorderHoldS;
+
+    // roam #15 (David 17:07: "my own avatar is walking slowly too"): the region's own numbers go in every leg line, so a slow
+    // leg shows whether the sim was slow (time dilation < 1 slows every avatar's walk by the same factor)
+    internal const float PilotSlowMps = 1.5f;
+    internal static string PilotSimStats(Simulator s)
+    {
+        if (s == null) return "no region";
+        try { return $"{s.Name}: time dilation {s.Stats.Dilation:F2}, sim fps {s.Stats.FPS}, physics fps {s.Stats.PhysicsFPS:F0}"; }
+        catch { return s.Name; }
+    }
+    /// <summary>Pure (tested): the average walking speed of a leg and whether it counts as slow.</summary>
+    internal static (float mps, bool slow) PilotSpeed(float movedM, double seconds) =>
+        seconds < 0.5 ? (0f, false) : ((float)(movedM / seconds), seconds >= 3 && movedM / seconds < PilotSlowMps);
+
     /// <summary>Pure (tested): the walk time allowed for a leg (a slow 0.8 m/s plus 10 s, at least 20 s).</summary>
     internal static double PilotTimeoutS(float distM) => Math.Max(20, distM / 0.8 + 10);
 
@@ -119,8 +143,15 @@ public static partial class Program
         ulong frame = sim.Handle;
         float sentYaw = YawOf(mv.BodyRotation); bool sentAt = false, sentFast = false, released = true;
         int sends = 0;
+        DateTime? pastSince = null;
+        float minDil = 9f;
         Log("walk", $"pilot {label}: {V(client.Self.SimPosition)} in {sim.Name} -> global ({target.x:F1},{target.y:F1}) z {targetZ:F2}, " +
-                    $"{dist0:F1} m, stop {core.Stop:F1} m, slow inside {PilotCore.SlowDistance(core.Stop):F1} m");
+                    $"{dist0:F1} m, stop {core.Stop:F1} m, slow inside {PilotCore.SlowDistance(core.Stop):F1} m; {PilotSimStats(sim)}");
+        string Speed(Simulator s, (double x, double y) me)
+        {
+            var (mps, slow) = PilotSpeed(D2(startG, me), Now());
+            return $"{D2(startG, me):F1} m at {mps:F1} m/s{(slow ? " (SLOW)" : "")}; lowest time dilation {(minDil > 8 ? "?" : minDil.ToString("F2"))}; {PilotSimStats(s)}";
+        }
         void Release()
         {
             if (released) return;
@@ -163,15 +194,20 @@ public static partial class Program
                 }
                 var p = client.Self.SimPosition;
                 var me = PilotMeGlobal(sim, p);
+                try { if (sim.Stats.Dilation > 0) minDil = MathF.Min(minDil, sim.Stats.Dilation); } catch { }
+                uint rsx = sim.SizeX == 0 ? 256u : (uint)sim.SizeX, rsy = sim.SizeY == 0 ? 256u : (uint)sim.SizeY;
+                bool past = PilotPastBorder(p, rsx, rsy);
+                if (past) pastSince ??= DateTime.Now; else pastSince = null;
+                if (PilotHoldForBorder(past, pastSince is DateTime ps ? (DateTime.Now - ps).TotalSeconds : 0)) core.Reset(Now());
                 var cmd = core.Step(Now(), me, p.Z, target, targetZ, sentYaw);
                 if (cmd.Phase == PilotPhase.Arrived)
                 {
-                    Log("walk", $"pilot {label}: arrived at {V(p)} in {sim.Name}, {cmd.DistXY:F1} m from the spot (dz {targetZ - p.Z:+0.0;-0.0}) in {Now():F0} s, {sends} updates");
+                    Log("walk", $"pilot {label}: arrived at {V(p)} in {sim.Name}, {cmd.DistXY:F1} m from the spot (dz {targetZ - p.Z:+0.0;-0.0}) in {Now():F0} s, {sends} updates; {Speed(sim, me)}");
                     return PilotResult.Arrived;
                 }
                 if (cmd.Phase == PilotPhase.NoProgress)
                 {
-                    Log("walk", $"pilot {label}: no progress for {PilotCore.NoProgressS:F1} s at {V(p)} in {sim.Name}, {cmd.DistXY:F1} m from the spot (slope or obstacle): stopping");
+                    Log("walk", $"pilot {label}: no progress for {PilotCore.NoProgressS:F1} s at {V(p)} in {sim.Name}, {cmd.DistXY:F1} m from the spot ({(past ? $"past the border {PilotBorderHoldS:F0} s with no hand-over" : "slope or obstacle")}): stopping; {Speed(sim, me)}");
                     return PilotResult.Stalled;
                 }
                 bool turn = MathF.Abs(PilotCore.Wrap(cmd.Yaw - sentYaw)) > PilotYawResendRad;

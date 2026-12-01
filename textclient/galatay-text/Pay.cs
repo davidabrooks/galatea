@@ -56,6 +56,8 @@ public static partial class Program
             C(PayRefusal(0, true, 100) != null && PayRefusal(10, true, null) != null, "amount 0 / unknown balance -> refused");
             C(PayRefusal(2501, true, 99999, 2500)?.Contains("pay cap") == true, "over the cap -> refused");
             C(PayRefusal(100, true, 100) == null, "L$100 of L$100 with confirm -> allowed");
+            C(DonationRefusal(DonationKioskName, 100, "2026-11-30", "2026-11-30")?.Contains("already donated") == true, "kiosk: second donation the same PT day -> refused");
+            C(DonationRefusal(DonationKioskName, 100, "2026-12-01", "2026-11-30") == null, "kiosk: next PT day -> allowed");
             return $"pay selftest: {pass} PASS, {fail} FAIL (pure; nothing paid)\n" + sb.ToString().TrimEnd();
         }
         if (a.Length < 3 || a[0] != "object" || !int.TryParse(a[2], out var amount)) return "usage: pay object <uuid> <L$> confirm | pay selftest";
@@ -63,6 +65,8 @@ public static partial class Program
         var pre = PayRefusal(amount, confirm, int.MaxValue); if (pre != null) { Log("pay", $"object {a[1]} L${amount}: {pre}"); return pre; }
         var (p, err) = await PayTarget(a[1]); if (err != null) return "refused: " + err;
         var name = p.Properties?.Name ?? "";
+        var don = DonationRefusal(name, amount, PacificDay(DateTime.UtcNow), LastDonationDay());
+        if (don != null) { Log("pay", $"'{name}' {p.ID} (owner {p.Properties?.OwnerID}) L${amount}: {don}"); return don; }
         var before = await BalanceAsync();
         var why = PayRefusal(amount, confirm, before); if (why != null) { Log("pay", $"'{name}' {p.ID} L${amount}: {why}"); return why; }
         var replies = new List<string>();
@@ -85,6 +89,7 @@ public static partial class Program
                   (after == before ? " (UNCHANGED: payment may have failed)" : "") +
                   $"; object replies in 10 s: {(replies.Count == 0 ? "none" : string.Join(" | ", replies))}" +
                   $"; {(mbr.Count == 0 ? "no MoneyBalanceReply" : string.Join(" | ", mbr))}";
+        if (IsDonationKiosk(name) && after.HasValue && after != before) RecordDonation(p.ID, amount, before, after);
         List<string> newOffers; lock (pendingOffers) newOffers = pendingOffers.Where(o => o.N > offersBefore).Select(OfferLine).ToList();
         res += $"; new inventory offers: {(newOffers.Count == 0 ? "none (see 'offers' later)" : string.Join(" | ", newOffers))}";
         Log("pay", res); return res;

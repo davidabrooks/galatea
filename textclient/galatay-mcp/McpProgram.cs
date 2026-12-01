@@ -203,7 +203,7 @@ public sealed class SlTools
         return R(a == "tail" ? $"voice tail {Math.Clamp(lines, 1, 200)}" : "voice " + a);
     }
 
-    [McpServerTool(Name = "pay_object"), Description("Pay an in-world object (vendor) an exact L$ amount (MoneyTransferRequest, PayObject 5008). ONLY with David's explicit OK in chat for this exact object and amount. Refused above the GT_PAY_MAX cap (default L$2500), over the balance, or for an object not in view. Returns balance before/after, the MoneyBalanceReply and any new inventory offer. Never retry without checking 'balance' first.")]
+    [McpServerTool(Name = "pay_object"), Description("Pay an in-world object (vendor) an exact L$ amount (MoneyTransferRequest, PayObject 5008). ONLY with David's explicit OK in chat for this exact object and amount. Refused above the GT_PAY_MAX cap (default L$2500), over the balance, or for an object not in view. Returns balance before/after, the MoneyBalanceReply and any new inventory offer. Never retry without checking 'balance' first. The 'Xaara Donations Kiosk' gets at most L$100 once per PT day (a second same-day payment is refused).")]
     public static Task<string> PayObject([Description("object UUID")] string object_uuid, [Description("exact L$ amount")] int amount)
     {
         if (!LibreMetaverse.UUID.TryParse(Clean(object_uuid), out var u) || u == LibreMetaverse.UUID.Zero) return Task.FromResult(Json(new { ok = false, result = "refused: explicit object uuid required" }));
@@ -310,6 +310,17 @@ public sealed class SlTools
     public static Task<string> GroupsList() => R("group list");
     [McpServerTool(Name = "group_leave"), Description("Leave ONE group I am in, by its exact name or uuid (see groups_list). Logged; verified by a fresh group list. Ambiguous or unknown names send nothing.")]
     public static Task<string> GroupLeave([Description("exact group name or uuid")] string group) => R("group leave " + Clean(group));
+    [McpServerTool(Name = "group_join"), Description("Join ONE Second Life group by uuid, or 'parcel' for the group of the parcel I stand on. Group profile first: REFUSED (nothing sent) unless enrollment is open and the membership fee is at most max_fee (default = hard cap L$99); a fee of L$100+ is refused with the fee reported (ask David). A fee paid is logged. Then the membership is hidden from my profile (list in profile off) and checked on a fresh group list. Never makes it my active group: if the server switches it, the saved active group (_active-group.json, else the previous one) is re-applied. Logged.")]
+    public static Task<string> GroupJoin([Description("group uuid, or 'parcel' for the current parcel's group")] string group = "parcel",
+        [Description("most L$ I may pay as the membership fee (default and hard cap 99; more is rejected)")] int max_fee = 99) =>
+        R("group join " + Clean(group) + " max_fee=" + max_fee);
+    [McpServerTool(Name = "group_invites", ReadOnly = true), Description("READ-ONLY: my pending Second Life group invitations (number, group, inviter, fee, state). all=true lists every invite this session, accepted/declined too.")]
+    public static Task<string> GroupInvites(bool all = false) => R("group invites" + (all ? " all" : ""));
+    [McpServerTool(Name = "group_accept"), Description("Accept ONE pending group invitation (number or group name from group_invites), restored-after-restart invites included. Group profile first: a fee up to L$99 is paid; L$100+ or an unknown fee is REFUSED with the fee reported (ask David). Inviters other than David / Sophie need confirm=true (David's OK). Afterwards the group is hidden from my profile (list in profile off) and my active group is kept as saved (re-applied if the server switched it); verified on a fresh group list. Logged.")]
+    public static Task<string> GroupAccept([Description("invite number or group name")] string invite, [Description("true only with David's OK for an inviter not on the allow-list")] bool confirm = false) =>
+        R("group accept " + Clean(invite) + (confirm ? " confirm" : ""));
+    [McpServerTool(Name = "group_decline"), Description("Decline ONE pending group invitation (number or group name from group_invites). Logged.")]
+    public static Task<string> GroupDecline([Description("invite number or group name")] string invite) => R("group decline " + Clean(invite));
     [McpServerTool(Name = "texture_save"), Description("READ-ONLY: download one texture by uuid and save it as a PNG under /workspace/secondlife/textures/ (e.g. to read a HUD's button labels).")]
     public static Task<string> TextureSave(string uuid) => R("texture save " + Clean(uuid));
     [McpServerTool(Name = "collar_stealth"), Description("Make my N° 9 collar invisible: its own menu About -> Stealth, pressed only if not already on. Changes nothing else. Skipped (collar untouched) on a parcel where my scripts cannot run; see collar_scripts.")]

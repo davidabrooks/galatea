@@ -72,7 +72,10 @@ public static partial class Program
         var g = ScriptGateHere(sim, p, pos);
         if (!ScriptsStateChanged(scriptsState, sim.Handle, p.LocalID, g.Allowed)) return;
         scriptsState = new ScriptsState(sim.Handle, sim.Name, p.LocalID, g);
-        Log("scripts", ScriptsLine(sim.Name, g));
+        // 2026-11-30 (David: 'scripts=group' read in Morris, Ahern and Sandbox Goguen): the raw ParcelFlags and the region's
+        // flags go with every line, so a verdict can be checked against About Land bit by bit
+        string regionFlags; try { regionFlags = $"0x{(ulong)sim.Flags:X}"; } catch { regionFlags = "?"; }
+        Log("scripts", ScriptsLine(sim.Name, g) + $" [parcel flags 0x{(uint)p.Flags:X8}, region flags {regionFlags}, owner {p.OwnerID}, group {p.GroupID}]");
     }
 
     static string ScriptsDetail()

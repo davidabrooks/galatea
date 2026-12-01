@@ -66,8 +66,9 @@ public static class SelftestRunner
         psi.Environment.Remove("GALATAY_WEBHOOK_KEY");
         using var p = Process.Start(psi)!;
         var sb = new StringBuilder();
-        p.OutputDataReceived += (_, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
-        p.ErrorDataReceived += (_, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
+        // stdout and stderr arrive on two threads; StringBuilder is not thread-safe (CI #507: ArgumentOutOfRangeException in ToString)
+        p.OutputDataReceived += (_, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
+        p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
         p.BeginOutputReadLine();
         p.BeginErrorReadLine();
         if (!p.WaitForExit(timeoutMs))
@@ -75,7 +76,8 @@ public static class SelftestRunner
             try { p.Kill(entireProcessTree: true); } catch { }
             throw new TimeoutException($"selftest {flag} exceeded {timeoutMs} ms");
         }
-        return (p.ExitCode, sb.ToString());
+        p.WaitForExit();   // after the timed wait returns true, this one waits for the redirected streams to drain
+        lock (sb) return (p.ExitCode, sb.ToString());
     }
 
     public static void AssertPass(string flag, int timeoutMs = 120_000)

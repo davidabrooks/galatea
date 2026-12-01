@@ -50,6 +50,18 @@ mkdir -p "$WTROOT"
 echo "fetching origin/main in $HOST"
 git -C "$HOST" fetch --quiet origin main
 
+# 2026-11-30: always run origin/main's copy of this script. People run it from the main clone's checkout
+# ($HOST/scripts), which can be behind origin/main; a stale copy built the 505 tree's LMV from a cache without
+# libremetaverse-caps-lanes.patch (CS0246 CapsLaneStats). GALATEA_WT_NEW_SELF=1 marks the re-run (no loop).
+if [[ -z ${GALATEA_WT_NEW_SELF:-} ]]; then
+  fresh=$(mktemp "${TMPDIR:-/tmp}/galatea-wt-new.XXXXXX.sh")
+  if git -C "$HOST" show origin/main:scripts/galatea-wt-new.sh > "$fresh" 2>/dev/null && [[ -s $fresh ]] && ! cmp -s "$fresh" "$0"; then
+    echo "running origin/main's galatea-wt-new.sh (this copy, $0, is out of date)"
+    GALATEA_WT_NEW_SELF=1 exec bash "$fresh" "$@"
+  fi
+  rm -f "$fresh"
+fi
+
 if git -C "$HOST" show-ref --verify --quiet "refs/heads/$BRANCH"; then
   echo "local branch '$BRANCH' already exists; refusing to reuse it. Pick a new name or delete the old branch once its worktree is gone." >&2
   exit 1
@@ -177,5 +189,12 @@ if [[ -e $DEST_LMV/.git ]]; then
   echo "refusing: $DEST_LMV still has a .git after copy" >&2
   exit 1
 fi
+# The copy must carry exactly this tree's patch set (pin + every patch sha256), or the build fails later with
+# missing LibreMetaverse types. Fail here instead, with the reason.
+if [[ "$(cat "$LMV_CACHE/.galatea-lmv-ready" 2>/dev/null)" != "$FINGERPRINT" ]]; then
+  echo "refusing: LMV cache $LMV_CACHE is not stamped with this tree's patch set; re-run galatea-wt-new.sh (from origin/main)" >&2
+  exit 1
+fi
+printf '%s\n' "$FINGERPRINT" > "$DEST_LMV/.galatea-lmv-patches"
 echo "LibreMetaverse copied without .git to $DEST_LMV @ $PIN (from cache)"
 echo "OK $DEST (branch $BRANCH)"

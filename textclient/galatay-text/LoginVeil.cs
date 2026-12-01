@@ -418,6 +418,7 @@ public static partial class Program
     /// <summary>Logout: put the veil on and get it into the bake, so the next login starts with the body hidden.</summary>
     static async Task LoginVeilOnForLogout()
     {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         var id = LoginVeilItem(); if (id == UUID.Zero || !LoggedIn) return;
         int gen0 = Volatile.Read(ref loginVeilGen);
         // 14:01 relog (David): the collar vanished LAST. Stealth now runs to the end (capped) BEFORE the veil and the stash; the collar's
@@ -666,6 +667,7 @@ public static partial class Program
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); loginVeilRestoreTask = done.Task;
         _ = Task.Run(async () =>
         {
+            using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // the login veil's COF reads and links: priority lane
             string why = "?"; bool off = true, revealed = false;
             using var cts = new CancellationTokenSource(LoginVeilLoopMaxMs); var ct = cts.Token;
                         var pre = stash.GroupBy(x => x.Item).ToDictionary(g => g.Key, g => FetchItemRO(g.Key, ct));   // every stash item fetched once, in parallel, up front

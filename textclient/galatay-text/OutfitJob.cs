@@ -70,6 +70,7 @@ public static partial class Program
         _ = Task.Run(async () =>
         {
             outfitJobSelf.Value = true;
+            using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // outfit change: priority caps lane
             var j = job;
             try
             {

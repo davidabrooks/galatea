@@ -21,6 +21,7 @@ public static partial class Program
 
     static async Task<InventoryFolder> CofFolder(CancellationToken ct)
     {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         var root = client.Inventory.Store?.RootFolder; if (root == null) return null;
         return (await ReadFolderRO(root.UUID, ct)).OfType<InventoryFolder>().FirstOrDefault(f => f.PreferredType == FolderType.CurrentOutfit && f.ParentUUID == root.UUID);
     }
@@ -29,6 +30,7 @@ public static partial class Program
     // Used by detach / wear remove / unexpected self-detach cleanup.
     static async Task<string> RemoveCofLinksForItem(UUID item, string why, CancellationToken ct)
     {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         if (item == UUID.Zero) return "no item";
         try
         {

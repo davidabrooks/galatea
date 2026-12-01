@@ -351,6 +351,7 @@ public static partial class Program
         _ = Task.Run(feetSvc.FeetLoop); // foot pose follows worn heels (FeetAuto.cs)
         HookAttachWatch(); // own AvatarAnimation watch with sources (AttachWatch.cs)
         HookExperiences(); // Experience perms + temp attaches (Experiences.cs)
+        StartCapsLaneLog(); // CapsLanes.cs: [caps] per-lane summary when a caps lane overflowed
         HookGroups(); // current-groups cache + JoinGroupReply log (GroupPicks.cs)
         HookHandBones(); // HandBones.cs: per-avatar animation lists for the finger-bone check
         HookKissDetect(); // David kisses her via the Real Kisser -> "kissed" webhook event (KissDetect.cs)

@@ -80,6 +80,7 @@ public static partial class Program
 
     static async Task LoginCoverRun(int gen)
     {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         var t0 = DateTime.UtcNow; int last = -1; var changed = t0;
         var early = new HashSet<UUID>();
         try { early = await LoginCoverEarlyHead(gen, t0); } catch (Exception ex) { Log("login-cover", "early head attach failed: " + ex.GetBaseException().Message); }

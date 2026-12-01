@@ -57,6 +57,7 @@ public static partial class Program
     // remove every COF link pointing at these items in ONE inventory call (one COF read)
     static async Task<string> CofLinksOffBatch(IEnumerable<UUID> items, string why, CancellationToken ct)
     {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         var want = items.Where(i => i != UUID.Zero).ToHashSet(); if (want.Count == 0) return "no COF links to remove";
         try
         {
@@ -73,6 +74,7 @@ public static partial class Program
     // add the missing COF links for these items in parallel (layers numbered by LayerLinkDescs)
     static async Task<string> CofLinksOnBatch(IList<InventoryItem> items, IReadOnlyDictionary<UUID, string> descs, string why, CancellationToken ct)
     {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         if (items.Count == 0) return "no COF links to add";
         try
         {
@@ -95,6 +97,7 @@ public static partial class Program
     // ask the sim for the bake now (not 5 s after the last change): this is what makes alpha layers appear / disappear
     static async Task<string> RebakeNow(string why)
     {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         try { await client.Appearance.RequestSetAppearance(true); Log("wear", $"bake requested right away ({why})"); return "bake requested"; }
         catch (Exception ex) { return "bake request failed: " + ex.GetBaseException().Message; }
     }

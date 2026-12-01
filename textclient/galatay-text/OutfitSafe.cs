@@ -166,6 +166,7 @@ public static partial class Program
     static async Task<string> OutfitWearSafe(InventoryFolder folder, CancellationToken ct)
         => await WithWardrobe($"outfit wear '{folder.Name}'", async () =>
         {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
             SwapVeilRun veil = null; string r = null;
             try { r = await OutfitWearSafeLocked(folder, ct, async plan => (veil = await SwapVeilOnIfWanted(folder.Name, plan))?.Id ?? UUID.Zero); }
             finally { if (veil != null) { var v = await SwapVeilOffAfterSettle(veil, failed: r == null); if (r != null) r += "\n  " + v; } }
@@ -718,6 +719,7 @@ public static partial class Program
     // only a real change into a different outfit (daily pick, 'outfit wear') randomizes.
     static async Task<string> WearOutfitWithHuds(string name, bool keepColor = false)
     {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         if (!LoggedIn) return "not logged in";
         using var cts = new CancellationTokenSource(180000); var ct = cts.Token;
         var folder = await FindOutfitFolder(name, ct);

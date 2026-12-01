@@ -35,6 +35,7 @@ public static partial class Program
     }
     static async Task<InventoryItem> FetchItemRO(UUID id, CancellationToken ct)
     {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         try
         {
             using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(15000);

@@ -99,15 +99,26 @@ if [[ -d $LMV_CACHE/.git ]]; then
   [[ -f $LMV_CACHE/.galatea-lmv-pin ]] && cache_pin=$(cat "$LMV_CACHE/.galatea-lmv-pin")
 fi
 
+# 2026-11-30: the fingerprint is the pin plus every patch's name AND sha256, and it is compared: before, only the pin was,
+# so a branch that added or changed a patch got the cache's old patch set copied in silently.
+FINGERPRINT=$({ printf '%s\n' "$PIN"; for rel in "${PATCHES[@]}"; do
+  if [[ -f $TC/$rel ]]; then printf '%s %s\n' "$rel" "$(sha256sum "$TC/$rel" | cut -d' ' -f1)"; else printf '%s missing\n' "$rel"; fi; done; })
+
 need_refresh=1
-if [[ -d $LMV_CACHE/.git && ${cache_pin:-} == "$PIN" && -f $LMV_CACHE/.galatea-lmv-ready ]]; then
+if [[ -d $LMV_CACHE/.git && ${cache_pin:-} == "$PIN" && -f $LMV_CACHE/.galatea-lmv-ready ]] \
+   && [[ "$(cat "$LMV_CACHE/.galatea-lmv-ready")" == "$FINGERPRINT" ]]; then
   need_refresh=0
 fi
 
 if (( need_refresh )); then
   echo "refreshing LMV cache $LMV_CACHE @ $PIN"
   mkdir -p "$(dirname "$LMV_CACHE")"
-  if [[ -d $LMV_CACHE/.git ]]; then
+  if [[ -d $LMV_CACHE/.git && ${cache_pin:-} == "$PIN" ]]; then
+    # same pin, different patch set: discard the applied patches only (no fetch)
+    rm -f "$LMV_CACHE/.galatea-lmv-ready"
+    git -C "$LMV_CACHE" reset -q --hard "$PIN"
+    git -C "$LMV_CACHE" clean -fdq
+  elif [[ -d $LMV_CACHE/.git ]]; then
     # The cache holds the previous pin with patches applied (uncommitted), so
     # drop the ready stamp and discard those edits before switching commits.
     rm -f "$LMV_CACHE/.galatea-lmv-ready"
@@ -151,7 +162,7 @@ if (( need_refresh )); then
   done
   printf '%s\n' "$PIN" > "$LMV_CACHE/.galatea-lmv-pin"
   # fingerprint patches so a later setup-script change refreshes the cache
-  { printf '%s\n' "$PIN"; printf '%s\n' "${PATCHES[@]}"; } > "$LMV_CACHE/.galatea-lmv-ready"
+  printf '%s\n' "$FINGERPRINT" > "$LMV_CACHE/.galatea-lmv-ready"
 fi
 
 mkdir -p "$DEST_LMV"

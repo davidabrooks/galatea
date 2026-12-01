@@ -113,7 +113,8 @@ public static partial class Program
     /// <summary>Pure (tested): the first look at a stop: the stop's own point of interest when it can be seen from where she
     /// stands (RoamLookNearMinM-RoamLookNearMaxM, natural gaze; <paramref name="poiLocal"/> in her current region's frame), or for a gathering the
     /// avatar of it nearest to her (3-12 m). Null = let the normal pick choose.</summary>
-    internal static RoamPoi? RoamFirstLook(RoamStopPoi? stop, Vector3 poiLocal, Vector3 me, IReadOnlyList<RoamPoi> avatars, ICollection<UUID> recentLooks = null)
+    internal static RoamPoi? RoamFirstLook(RoamStopPoi? stop, Vector3 poiLocal, Vector3 me, IReadOnlyList<RoamPoi> avatars, ICollection<UUID> recentLooks = null,
+        float maxUpDeg = RoamLookMaxUpDeg)
     {
         if (stop is not { } s) return null;
         if (s.Kind == RoamPoiGathering)
@@ -124,7 +125,7 @@ public static partial class Program
         }
         if (s.Id != UUID.Zero && recentLooks != null && recentLooks.Contains(s.Id)) return null;
         float d = HDist(poiLocal, me);
-        if (d < RoamLookNearMinM || d > RoamLookNearMaxM || !RoamLookPitchOk(me, poiLocal, maxDownDeg: RoamStopLookMaxDownDeg)) return null;
+        if (d < RoamLookNearMinM || d > RoamLookNearMaxM || !RoamLookPitchOk(me, poiLocal, maxUpDeg, RoamStopLookMaxDownDeg)) return null;
         return new RoamPoi(s.Id, s.Name, poiLocal, s.Interest, false);
     }
 
@@ -136,7 +137,13 @@ public static partial class Program
 
     internal const float RoamPoiMinSizeM = 0.3f, RoamPrimBuriedFrac = 0.5f, RoamTextureInvisibleA = 0.05f, RoamSitTargetThinM = 0.08f;
 
-    /// <summary>Pure (tested): every known TextureEntry face is fully transparent (alpha ~0). Unknown (no entry yet) is not.</summary>
+    /// <summary>Pure (tested): a face is invisible when its colour alpha is ~0 or it uses the standard SL transparent texture
+    /// (UUID TextureTransparent), even if the colour alpha is 1 (official viewers hide that texture; we used to miss it).</summary>
+    internal static bool RoamFaceInvisible(Primitive.TextureEntryFace f) =>
+        f != null && (f.RGBA.A <= RoamTextureInvisibleA || f.TextureID == TextureTransparent);
+
+    /// <summary>Pure (tested): every known TextureEntry face is fully transparent (alpha ~0 or the SL transparent texture).
+    /// Unknown (no entry yet) is not.</summary>
     internal static bool RoamTexturesFullyTransparent(Primitive.TextureEntry te)
     {
         if (te == null) return false;
@@ -144,7 +151,7 @@ public static partial class Program
         if (te.DefaultTexture != null)
         {
             any = true;
-            if (te.DefaultTexture.RGBA.A > RoamTextureInvisibleA) return false;
+            if (!RoamFaceInvisible(te.DefaultTexture)) return false;
         }
         var faces = te.FaceTextures;
         if (faces != null)
@@ -153,7 +160,7 @@ public static partial class Program
             {
                 if (faces[i] == null) continue;
                 any = true;
-                if (faces[i].RGBA.A > RoamTextureInvisibleA) return false;
+                if (!RoamFaceInvisible(faces[i])) return false;
             }
         }
         return any;
@@ -205,7 +212,76 @@ public static partial class Program
         catch { return null; }
     }
 
-    internal static List<(Vector3 scale, Vector3 pos, float supportZ, Primitive.TextureEntry te, bool clickSit)> SeatLinksetVisibility(Simulator sim, Primitive seat)
+    /// <summary>Support height at a region-local point: roam's prim-floor + terrain view when we have one, else the sim terrain, else the point's z.</summary>
+    internal static Func<Vector3, float> RoamSupportFn(Simulator sim, IReadOnlyDictionary<ulong, RoamRegionView> views, float avatarZ) =>
+        worldPos =>
+        {
+            try
+            {
+                if (sim != null && views != null)
+                {
+                    var g = RoamToGlobal(sim.Handle, worldPos.X, worldPos.Y);
+                    var r = RoamRegionAt(views, g.x, g.y, out var loc);
+                    if (r != null) return RoamSupportAt(r, loc, avatarZ);
+                }
+                if (sim != null && sim.TerrainHeightAtPoint((int)MathF.Floor(worldPos.X), (int)MathF.Floor(worldPos.Y), out var th))
+                    return th;
+            }
+            catch { }
+            return worldPos.Z;
+        };
+
+    /// <summary>Pure (tested): a named object is a stop / look reason only when RoamStopPoiOf accepts it and at least one
+    /// linkset prim is visible (not fully transparent, tiny, buried, or a thin sit-target pad).</summary>
+    internal static bool RoamObjectIsStopPoi(string name, Vector3 scale, bool adult,
+        IEnumerable<(Vector3 scale, Vector3 pos, float supportZ, Primitive.TextureEntry te, bool clickSit)> linkset) =>
+        RoamStopPoiOf(name, scale, adult) != null && RoamSeatPrimsVisible(linkset);
+
+    /// <summary>Pure (tested): the look point for a linkset is the upper centre of its visible prims (the sphere on a
+    /// pillar, not the root at the base). Fallback when nothing visible.</summary>
+    internal readonly record struct RoamLookPrim(Vector3 Pos, Vector3 Scale, bool Visible);
+    internal static Vector3 RoamVisibleLookPoint(IReadOnlyList<RoamLookPrim> prims, Vector3 fallback)
+    {
+        if (prims == null) return fallback;
+        bool any = false;
+        float x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0;
+        foreach (var p in prims)
+        {
+            if (!p.Visible) continue;
+            float hx = MathF.Abs(p.Scale.X) * 0.5f, hy = MathF.Abs(p.Scale.Y) * 0.5f, hz = MathF.Abs(p.Scale.Z) * 0.5f;
+            float px0 = p.Pos.X - hx, py0 = p.Pos.Y - hy, pz0 = p.Pos.Z - hz;
+            float px1 = p.Pos.X + hx, py1 = p.Pos.Y + hy, pz1 = p.Pos.Z + hz;
+            if (!any) { x0 = px0; y0 = py0; z0 = pz0; x1 = px1; y1 = py1; z1 = pz1; any = true; }
+            else { x0 = MathF.Min(x0, px0); y0 = MathF.Min(y0, py0); z0 = MathF.Min(z0, pz0); x1 = MathF.Max(x1, px1); y1 = MathF.Max(y1, py1); z1 = MathF.Max(z1, pz1); }
+        }
+        if (!any) return fallback;
+        float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1), midZ = 0.5f * (z0 + z1);
+        return new Vector3(cx, cy, 0.5f * (midZ + z1));
+    }
+
+    /// <summary>Live: the visible look point of an in-world object (linkset), in the region's frame.</summary>
+    internal static Vector3 RoamObjectLookPoint(Simulator sim, UUID id, Vector3 fallback, Func<Vector3, float> supportAt = null)
+    {
+        try
+        {
+            if (sim == null || id == UUID.Zero || !sim.ObjectsPrimitives.TryGetValue(FindPrimLocal(sim, id), out var p) || p == null)
+                return fallback;
+            var vis = SeatLinksetVisibility(sim, p, supportAt);
+            var look = vis.Select(v => new RoamLookPrim(v.pos, v.scale, !RoamPrimUnseen(v.scale, v.pos, v.supportZ, v.te, v.clickSit))).ToList();
+            return RoamVisibleLookPoint(look, fallback);
+        }
+        catch { return fallback; }
+    }
+
+    static uint FindPrimLocal(Simulator sim, UUID id)
+    {
+        if (sim?.ObjectsPrimitives == null) return 0;
+        foreach (var p in sim.ObjectsPrimitives.Values)
+            if (p != null && p.ID == id) return p.LocalID;
+        return 0;
+    }
+
+    internal static List<(Vector3 scale, Vector3 pos, float supportZ, Primitive.TextureEntry te, bool clickSit)> SeatLinksetVisibility(Simulator sim, Primitive seat, Func<Vector3, float> supportAt = null)
     {
         var res = new List<(Vector3, Vector3, float, Primitive.TextureEntry, bool)>();
         if (sim == null || seat == null) return res;
@@ -213,12 +289,19 @@ public static partial class Program
         void Add(Primitive p, Vector3 worldPos)
         {
             float supportZ = worldPos.Z;
-            try
+            if (supportAt != null)
             {
-                if (sim.TerrainHeightAtPoint((int)MathF.Floor(worldPos.X), (int)MathF.Floor(worldPos.Y), out var th))
-                    supportZ = th;
+                try { supportZ = supportAt(worldPos); } catch { }
             }
-            catch { }
+            else
+            {
+                try
+                {
+                    if (sim.TerrainHeightAtPoint((int)MathF.Floor(worldPos.X), (int)MathF.Floor(worldPos.Y), out var th))
+                        supportZ = th;
+                }
+                catch { }
+            }
             res.Add((p.Scale, worldPos, supportZ, p.Textures, p.ClickAction == ClickAction.Sit));
         }
         Add(root, root.Position);
@@ -237,7 +320,7 @@ public static partial class Program
     // live: every stop reason in the roam area within `radius` of the centre (all region views, neighbors too), minus the
     // objects looked at most recently (no repeat of the last RoamLookRecentN look targets), plus the small gatherings
     static async Task<List<RoamStopPoi>> RoamCollectStopPois(IEnumerable<Simulator> sims, (double x, double y) centre, float radius,
-        IReadOnlyList<(double x, double y)> othersG)
+        IReadOnlyList<(double x, double y)> othersG, IReadOnlyDictionary<ulong, RoamRegionView> views = null, float avatarZ = 0)
     {
         var res = new List<RoamStopPoi>();
         HashSet<UUID> recent; lock (roamLookRecent) recent = new HashSet<UUID>(roamLookRecent);
@@ -265,14 +348,10 @@ public static partial class Program
                     if (name == null) continue;
                     bool adult = IsRealSeatName(name) && (PoseSeatIsAdult(p.ID.ToString(), name) || PoseAdultSeatName(name));
                     if (RoamStopPoiOf(name, p.Scale, adult) is not { } k) continue;
-                    float supportZ = p.Position.Z;
-                    try
-                    {
-                        if (sim.TerrainHeightAtPoint((int)MathF.Floor(p.Position.X), (int)MathF.Floor(p.Position.Y), out var th))
-                            supportZ = th;
-                    }
-                    catch { }
-                    if (RoamPrimUnseen(p.Scale, p.Position, supportZ, p.Textures, p.ClickAction == ClickAction.Sit)) continue;
+                    // the whole linkset, with roam's support surface (prim floor + terrain) when the views are in: a
+                    // sit-check "not visible" seat must not enter the POI set (10:51 / 10:54 Xaara cushions).
+                    var supportAt = RoamSupportFn(sim, views, avatarZ != 0 ? avatarZ : p.Position.Z);
+                    if (!RoamSeatPrimsVisible(SeatLinksetVisibility(sim, p, supportAt))) continue;
                     var g = RoamToGlobal(sim.Handle, p.Position.X, p.Position.Y);
                     res.Add(new RoamStopPoi(g.x, g.y, p.Position.Z, name, k.kind, k.interest, p.ID, RoamPoiRadiusM(p.Scale)));
                 }

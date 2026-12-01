@@ -10,6 +10,7 @@ public class RoamPoiAndAvatarPathTests
     static ulong H(uint gx, uint gy) => SimGeo.Handle(gx * 256, gy * 256);
     static readonly ulong Xaara = H(639, 1043);
     static (double x, double y) G(float x, float y) => Program.RoamToGlobal(Xaara, x, y);
+    static float D2((double x, double y) a, (double x, double y) b) => (float)Math.Sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
     static Dictionary<ulong, Program.RoamRegionView> Flat() => new()
     {
         [Xaara] = new(Xaara, 256, 256, 10f, (_, _) => 20.28f, Array.Empty<Program.RoamPrim>(), (_, _) => true),
@@ -57,15 +58,72 @@ public class RoamPoiAndAvatarPathTests
         var hit = Program.RoamBestStopPoi(new[] { high, low }, G(104f, 100f).x, G(104f, 100f).y, 20.28f);
         Assert.Equal("Info board", hit!.Value.poi.Name);
         Assert.Equal(4f, hit.Value.dist, 2);
+        // 1.5-4 m from a point-sized object (2026-11-30: was 2.5-8 m)
+        Assert.NotNull(Program.RoamBestStopPoi(new[] { low }, G(101.5f, 100f).x, G(101.5f, 100f).y, 20.28f));
+        Assert.Null(Program.RoamBestStopPoi(new[] { low }, G(101.4f, 100f).x, G(101.4f, 100f).y, 20.28f));
+        Assert.NotNull(Program.RoamBestStopPoi(new[] { low }, G(104f, 100f).x, G(104f, 100f).y, 20.28f));
+        Assert.Null(Program.RoamBestStopPoi(new[] { low }, G(104.1f, 100f).x, G(104.1f, 100f).y, 20.28f));
         // too close or too far
         Assert.Null(Program.RoamBestStopPoi(new[] { low }, G(101f, 100f).x, G(101f, 100f).y, 20.28f));
         Assert.Null(Program.RoamBestStopPoi(new[] { low }, G(110f, 100f).x, G(110f, 100f).y, 20.28f));
-        // a gathering has no known height: no gaze check
+        // a seat on the support at 1.5 m is a downward look; still a valid close visit (55° stop gaze)
+        var bench = Poi(100f, 100f, 20.28f, "Park bench", Program.RoamPoiSeat);
+        Assert.NotNull(Program.RoamBestStopPoi(new[] { bench }, G(101.5f, 100f).x, G(101.5f, 100f).y, 20.28f));
+        // a gathering has no known height: no gaze check (5 m was inside the old 8 m max; keep it in range at 3 m)
         var g = new Program.RoamStopPoi(G(100f, 100f).x, G(100f, 100f).y, float.NaN, "3 people", Program.RoamPoiGathering, 1.6f);
-        Assert.NotNull(Program.RoamBestStopPoi(new[] { g }, G(105f, 100f).x, G(105f, 100f).y, 20.28f));
-        // most interesting wins, then nearest
-        var a = Poi(100f, 104f, 21f, "Fountain", Program.RoamPoiFeature, 2.3f);
-        Assert.Equal("Fountain", Program.RoamBestStopPoi(new[] { low with { Interest = 2.1f }, a }, G(104f, 100f).x, G(104f, 100f).y, 20.28f)!.Value.poi.Name);
+        Assert.NotNull(Program.RoamBestStopPoi(new[] { g }, G(103f, 100f).x, G(103f, 100f).y, 20.28f));
+        // most interesting wins, then nearest — both within 1.5-4 m
+        var a = Poi(100f, 102f, 21f, "Fountain", Program.RoamPoiFeature, 2.3f);
+        Assert.Equal("Fountain", Program.RoamBestStopPoi(new[] { low with { Interest = 2.1f }, a }, G(103f, 100f).x, G(103f, 100f).y, 20.28f)!.Value.poi.Name);
+    }
+
+    [Fact]
+    public void A_big_object_is_visited_from_its_outside_not_from_1_5_m_inside_it()
+    {
+        Assert.Equal(2f, Program.RoamPoiRadiusM(new Vector3(4, 4, 2)), 3);   // a 4 m fountain
+        Assert.Equal(0f, Program.RoamPoiRadiusM(new Vector3(0, 0, 1)), 3);
+        var big = Poi(100f, 100f, 21f, "Fountain", Program.RoamPoiFeature) with { RadiusM = 2f };
+        Assert.Equal(3.5f, Program.RoamPoiStopMinM(big), 3);
+        Assert.Equal(6f, Program.RoamPoiStopMaxM(big), 3);
+        // 1.5 m and 2 m from the centre are inside or on the object
+        Assert.Null(Program.RoamBestStopPoi(new[] { big }, G(101.5f, 100f).x, G(101.5f, 100f).y, 20.28f));
+        Assert.Null(Program.RoamBestStopPoi(new[] { big }, G(102f, 100f).x, G(102f, 100f).y, 20.28f));
+        Assert.NotNull(Program.RoamBestStopPoi(new[] { big }, G(103.5f, 100f).x, G(103.5f, 100f).y, 20.28f));
+        Assert.NotNull(Program.RoamBestStopPoi(new[] { big }, G(106f, 100f).x, G(106f, 100f).y, 20.28f));
+        Assert.Null(Program.RoamBestStopPoi(new[] { big }, G(106.1f, 100f).x, G(106.1f, 100f).y, 20.28f));
+    }
+
+    [Fact]
+    public void A_stop_is_never_within_a_metre_of_an_avatar()
+    {
+        var person = G(104f, 100f);   // 4 m east of the sign: on the outer ring
+        Assert.True(Program.RoamStopTooCloseToAvatar(person.x, person.y, new[] { person }));
+        Assert.False(Program.RoamStopTooCloseToAvatar(G(104f, 103f).x, G(104f, 103f).y, new[] { person }));
+        var poi = Poi(100f, 100f, 21f, "Info board", Program.RoamPoiSign);
+        var rej = new Program.RoamRejectCounts();
+        var c = Program.RoamSelectTargets(G(80f, 100f), 40f, 21.2f, Flat(), new[] { person }, null, rej, keep: 500, pois: new[] { poi });
+        Assert.NotEmpty(c);
+        Assert.All(c, k => Assert.True(D2((k.X, k.Y), person) >= Program.RoamStopAvatarClearM - 1e-3f));
+        Assert.True(rej.Get(Program.RoamRejStopAvatar) > 0);
+        Assert.Equal(rej.Considered, rej.Total + c.Count);
+    }
+
+    [Fact]
+    public void Stops_are_found_on_the_1_5_to_4_m_ring_even_when_the_6_m_grid_misses_it()
+    {
+        // POI sits on a 6 m grid point: neighbours are 6 m away (outside the 4 m max), the point itself is 0 m (inside the min)
+        var poi = Poi(146f, 128f, 21f, "Welcome sign", Program.RoamPoiSign);
+        var start = G(128f, 128f);
+        var samples = Program.RoamPoiStopSamples(poi, start, 40f);
+        Assert.NotEmpty(samples);
+        Assert.All(samples, s => Assert.InRange(D2(s, G(146f, 128f)), Program.RoamPoiNearMinM - 1e-3f, Program.RoamPoiNearMaxM + 1e-3f));
+        var rej = new Program.RoamRejectCounts();
+        var c = Program.RoamSelectTargets(start, 40f, 21.2f, Flat(), null, null, rej, keep: 500, pois: new[] { poi });
+        Assert.NotEmpty(c);
+        Assert.All(c, k => Assert.InRange(k.PoiDistM, Program.RoamPoiNearMinM, Program.RoamPoiNearMaxM));
+        // none of the kept stops is the 6 m grid point under the sign or 6 m away
+        Assert.DoesNotContain(c, k => D2((k.X, k.Y), G(146f, 128f)) < 0.5f);
+        Assert.DoesNotContain(c, k => Math.Abs(D2((k.X, k.Y), G(146f, 128f)) - 6f) < 0.05f);
     }
 
     [Fact]
@@ -107,6 +165,7 @@ public class RoamPoiAndAvatarPathTests
         Assert.False(t.Value.IsAvatar);
         Assert.Null(Program.RoamFirstLook(sign, new Vector3(105, 100, 21.5f), me, null, new[] { sign.Id }));   // no repeat of the last looks
         Assert.Null(Program.RoamFirstLook(sign, new Vector3(103, 100, 30f), me, null));    // above a natural gaze (+15 deg)
+        Assert.NotNull(Program.RoamFirstLook(sign, new Vector3(101.5f, 100, 21.5f), me, null));  // a 1.5 m stop can still look at it
         Assert.Null(Program.RoamFirstLook(sign, new Vector3(120, 100, 21.5f), me, null));  // out of look range
         Assert.Null(Program.RoamFirstLook(null, new Vector3(105, 100, 21.5f), me, null));
         var g = new Program.RoamStopPoi(0, 0, float.NaN, "2 people", Program.RoamPoiGathering, 1.4f);

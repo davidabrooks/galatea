@@ -4,6 +4,8 @@
 // Now a stop is ALWAYS near a point of interest (a seat, a sign or board, a named feature or build, or a small gathering
 // of people below the crowd limit), the stop remembers which one, the arrival look starts with it, and when no stop near
 // one is reachable the search widens (1.5x, then 2x the radius) before roam reports it and stops. Never a blank spot.
+// 2026-11-30 evening (David: "is 8m close enough?" -> "sure" to 1.5-4 m): the stop is 1.5-4 m from the object's outside
+// (RadiusM from its bounding size when known) so a 1.5 m stop is never inside a big object, and never within 1 m of an avatar.
 using LibreMetaverse;
 
 namespace GalatayText;
@@ -11,15 +13,25 @@ namespace GalatayText;
 public static partial class Program
 {
     internal const string RoamPoiSeat = "seat", RoamPoiSign = "sign", RoamPoiFeature = "feature", RoamPoiGathering = "gathering";
-    internal const string RoamRejNoPoi = "no_poi";
+    internal const string RoamRejNoPoi = "no_poi", RoamRejStopAvatar = "stop_avatar";
     internal const float RoamStopPoiMinInterest = 1f, RoamSeatPoiInterest = 1.5f;
     internal const float RoamGatheringRadiusM = 5f;
     internal const int RoamGatheringMin = 2;
     internal static readonly float[] RoamPoiWidenSteps = { 1f, 1.5f, 2f };
     internal const float RoamPoiWidenMaxM = 200f;
+    internal const float RoamStopAvatarClearM = 1f;
+    internal const int RoamPoiStopBearings = 12;
+
+    /// <summary>Pure (tested): horizontal radius of a prim from its scale, for standing outside it. 0 if unknown or tiny.</summary>
+    internal static float RoamPoiRadiusM(Vector3 scale) => 0.5f * MathF.Max(0, MathF.Max(scale.X, scale.Y));
+    /// <summary>Pure (tested): 1.5-4 m from the object's outside (from its position when RadiusM is 0).</summary>
+    internal static float RoamPoiStopMinM(RoamStopPoi p) => p.RadiusM + RoamPoiNearMinM;
+    internal static float RoamPoiStopMaxM(RoamStopPoi p) => p.RadiusM + RoamPoiNearMaxM;
+    internal static bool RoamStopTooCloseToAvatar(double x, double y, IReadOnlyList<(double x, double y)> avatars, float clearM = RoamStopAvatarClearM) =>
+        avatars != null && avatars.Any(a => D2((x, y), a) < clearM);
 
     /// <summary>A reason for a stop: global X/Y, absolute Z (NaN = unknown, e.g. a gathering), what it is.</summary>
-    internal readonly record struct RoamStopPoi(double X, double Y, float Z, string Name, string Kind, float Interest, UUID Id = default);
+    internal readonly record struct RoamStopPoi(double X, double Y, float Z, string Name, string Kind, float Interest, UUID Id = default, float RadiusM = 0);
 
     static readonly string[] RoamSignWords = { "sign", "board", "info", "map", "notice", "poster", "welcome", "kiosk", "guide", "help", "tutorial", "landmark" };
 
@@ -56,8 +68,9 @@ public static partial class Program
         return res;
     }
 
-    /// <summary>Pure (tested): the point of interest a stop at (x, y, support z) is for: RoamPoiNearMinM..RoamPoiNearMaxM away
-    /// and (when its height is known) within a natural gaze from her eyes there. Most interesting first, then nearest.</summary>
+    /// <summary>Pure (tested): the point of interest a stop at (x, y, support z) is for: 1.5-4 m from its outside
+    /// (RoamPoiStopMinM..RoamPoiStopMaxM) and (when its height is known) within a natural gaze from her eyes there.
+    /// Most interesting first, then nearest.</summary>
     internal static (RoamStopPoi poi, float dist)? RoamBestStopPoi(IReadOnlyList<RoamStopPoi> pois, double x, double y, float supportZ)
     {
         if (pois == null) return null;
@@ -66,16 +79,36 @@ public static partial class Program
         foreach (var q in pois)
         {
             float d = D2((x, y), (q.X, q.Y));
-            if (d < RoamPoiNearMinM || d > RoamPoiNearMaxM) continue;
-            if (!float.IsNaN(q.Z) && !RoamLookPitchOk(eye, new Vector3(d, 0, q.Z))) continue;
+            if (d < RoamPoiStopMinM(q) - 0.001f || d > RoamPoiStopMaxM(q) + 0.001f) continue;
+            if (!float.IsNaN(q.Z) && !RoamLookPitchOk(eye, new Vector3(d, 0, q.Z), maxDownDeg: RoamStopLookMaxDownDeg)) continue;
             if (best is not { } b || q.Interest > b.poi.Interest + 1e-3f || (MathF.Abs(q.Interest - b.poi.Interest) <= 1e-3f && d < b.dist)) best = (q, d);
         }
         return best;
     }
+
+    /// <summary>Pure (tested): candidate stand points around a point of interest, on the 1.5-4 m (outside) ring, that
+    /// still fall inside the roam radius. The 6 m scan grid alone often misses a 2.5 m-wide ring.</summary>
+    internal static List<(double x, double y)> RoamPoiStopSamples(RoamStopPoi q, (double x, double y) centre, float radius)
+    {
+        var res = new List<(double x, double y)>();
+        float minD = RoamPoiStopMinM(q), maxD = RoamPoiStopMaxM(q);
+        if (maxD < minD - 1e-4f) return res;
+        foreach (float t in new[] { 0f, 0.5f, 1f })
+        {
+            float d = minD + t * (maxD - minD);
+            for (int i = 0; i < RoamPoiStopBearings; i++)
+            {
+                double ang = i * (2 * Math.PI / RoamPoiStopBearings);
+                double x = q.X + d * Math.Cos(ang), y = q.Y + d * Math.Sin(ang);
+                if (D2((x, y), centre) <= radius + 0.01f) res.Add((x, y));
+            }
+        }
+        return res;
+    }
     internal const float RoamStandAgentZ = 0.9f;
 
     /// <summary>Pure (tested): the first look at a stop: the stop's own point of interest when it can be seen from where she
-    /// stands (2-15 m, natural gaze; <paramref name="poiLocal"/> in her current region's frame), or for a gathering the
+    /// stands (RoamLookNearMinM-RoamLookNearMaxM, natural gaze; <paramref name="poiLocal"/> in her current region's frame), or for a gathering the
     /// avatar of it nearest to her (3-12 m). Null = let the normal pick choose.</summary>
     internal static RoamPoi? RoamFirstLook(RoamStopPoi? stop, Vector3 poiLocal, Vector3 me, IReadOnlyList<RoamPoi> avatars, ICollection<UUID> recentLooks = null)
     {
@@ -88,7 +121,7 @@ public static partial class Program
         }
         if (s.Id != UUID.Zero && recentLooks != null && recentLooks.Contains(s.Id)) return null;
         float d = HDist(poiLocal, me);
-        if (d < 2f || d > 15f || !RoamLookPitchOk(me, poiLocal)) return null;
+        if (d < RoamLookNearMinM || d > RoamLookNearMaxM || !RoamLookPitchOk(me, poiLocal, maxDownDeg: RoamStopLookMaxDownDeg)) return null;
         return new RoamPoi(s.Id, s.Name, poiLocal, s.Interest, false);
     }
 
@@ -130,7 +163,7 @@ public static partial class Program
                     bool adult = IsRealSeatName(name) && (PoseSeatIsAdult(p.ID.ToString(), name) || PoseAdultSeatName(name));
                     if (RoamStopPoiOf(name, p.Scale, adult) is not { } k) continue;
                     var g = RoamToGlobal(sim.Handle, p.Position.X, p.Position.Y);
-                    res.Add(new RoamStopPoi(g.x, g.y, p.Position.Z, name, k.kind, k.interest, p.ID));
+                    res.Add(new RoamStopPoi(g.x, g.y, p.Position.Z, name, k.kind, k.interest, p.ID, RoamPoiRadiusM(p.Scale)));
                 }
                 catch { }
             }

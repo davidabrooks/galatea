@@ -53,11 +53,11 @@ public static partial class Program
         {
             try
             {
-                await Task.Delay(4000);
+                await SimPace.Settle(4000);
                 await RefreshExperiencePrefs();
                 await ResolveAvsitterId();
                 await RefreshRegionExperiences();
-                await Task.Delay(8000); // inventory/COF usually present by then
+                await SimPace.Settle(8000); // inventory/COF usually present by then
                 var scrubN = ScrubFalseTempAttaches();
                 if (scrubN > 0) Log("exp", $"bootstrap TEMP scrub cleared {scrubN} false-positive(s)");
             }
@@ -415,7 +415,7 @@ public static partial class Program
     // After standing: scrub first; only force-detach definitive temps (item==obj); never strip COF/inventory items.
     static async Task CleanupTempAttachesAfterStand()
     {
-        await Task.Delay(2500);
+        await SimPace.Settle(2500);
         if (client.Self.SittingOn != 0) return; // sat again
         try { ScrubFalseTempAttaches(); } catch { }
         var left = tempAttaches.ToArray();

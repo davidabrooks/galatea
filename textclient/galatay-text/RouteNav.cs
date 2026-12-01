@@ -498,7 +498,7 @@ public static partial class Program
                 routeState = $"{o.Label}: {s:F0}/{poly.Len:F0} m at {P3(me)}, off-path {pj.dist:F1} m{(lane != 0 ? $", lane {lane:+0;-0}" : "")}{(blockedSince != null ? ", PAUSED for " + lastBlock?.name : "")}";
                 if (poly.Len - s < 1.6f && HDist(me, end) <= EndTol)
                 {
-                    client.Self.AutoPilotCancel(); await Task.Delay(1200, ct);
+                    client.Self.AutoPilotCancel(); await SimPace.Settle(1200, ct);
                     var fin = client.Self.SimPosition;
                     var msg = Summary("arrived") + $"; final {P3(fin)}, {HDist(fin, end):F1} m from the end point (settled)";
                     RLogR($"{o.Label}: {msg}"); return (true, msg);

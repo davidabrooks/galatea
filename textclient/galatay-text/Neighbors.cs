@@ -564,7 +564,7 @@ public static partial class Program
         client.Self.TeleportProgress += (s, e) =>
         {
             if (e.Status is TeleportStatus.Start or TeleportStatus.Progress) { teleportActive = true; teleportActiveAt = DateTime.Now; }
-            else if (e.Status is TeleportStatus.Finished or TeleportStatus.Failed or TeleportStatus.Cancelled) { _ = Task.Run(async () => { await Task.Delay(3000); teleportActive = false; }); }
+            else if (e.Status is TeleportStatus.Finished or TeleportStatus.Failed or TeleportStatus.Cancelled) { _ = Task.Run(async () => { await SimPace.Settle(3000); teleportActive = false; }); }
         };
         void Began(ulong to)
         {
@@ -680,7 +680,7 @@ public static partial class Program
         {
             client.Self.AutoPilotCancel();
             client.Self.Movement.SendUpdate(true);
-            await Task.Delay(2000);
+            await SimPace.Settle(2000);
             var cur = client.Network.CurrentSim;
             Log("crossing", $"recovery: in {cur?.Name} at {V(client.Self.SimPosition)}, movement complete {cur?.AgentMovementComplete}");
             if (cur != null && !cur.AgentMovementComplete) { client.Self.CompleteAgentMovement(cur); Log("crossing", "recovery: CompleteAgentMovement re-sent"); }

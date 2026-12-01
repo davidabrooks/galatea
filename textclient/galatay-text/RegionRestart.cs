@@ -226,14 +226,14 @@ public static partial class Program
             StandFaceFirst();
             for (int i = 0; i < 12 && client.Self.SittingOn != 0; i++) await Task.Delay(250, ct);
             RLog($"stood up ({(client.Self.SittingOn == 0 ? "standing" : "still reported seated")}); seat-off rule re-wears the AO");
-            await Task.Delay(3000, ct);
+            await SimPace.Settle(3000, ct);
         }
         var origin = rs.handle;
         // 2026-09-27 (David: robe only at the Buddha Center): safety first - the evacuation still happens, but it is logged
         if (RobeMaybeWorn(out var robeHowE)) RLog($"WARNING evacuating while the VIOLETTE robe is worn ({robeHowE}); robe rule overridden for safety (region restart), she returns to the BC afterwards");
         bool ok = false;
         try { ok = await client.Self.GoHomeAsync(ct); } catch (Exception ex) when (ex is not OperationCanceledException) { RLog("go home exception: " + ex.GetBaseException().Message); }
-        if (ok) await Task.Delay(1500, ct); // fresh position for the log
+        if (ok) await SimPace.Settle(1500, ct); // fresh position for the log
         if (ok && client.Network.CurrentSim?.Handle != origin) { rs.evacuated_to = $"home: {client.Network.CurrentSim?.Name} {Fmt(client.Self.SimPosition)}"; }
         else
         {
@@ -242,7 +242,7 @@ public static partial class Program
             {
                 ct.ThrowIfCancellationRequested();
                 if (string.Equals(reg, rs.region, StringComparison.OrdinalIgnoreCase)) continue;
-                await Task.Delay(3000, ct);
+                await SimPace.Settle(3000, ct);
                 bool t = false;
                 try { t = await client.Self.TeleportAsync(reg, pos, ct); } catch (Exception ex) when (ex is not OperationCanceledException) { RLog($"teleport {reg} exception: {ex.GetBaseException().Message}"); }
                 if (t && client.Network.CurrentSim?.Handle != origin) { rs.evacuated_to = $"fallback: {client.Network.CurrentSim?.Name} {Fmt(client.Self.SimPosition)}"; ok = true; break; }
@@ -301,7 +301,7 @@ public static partial class Program
                         try { ok = await client.Self.TeleportAsync(rs.handle, pos, ct); } catch (Exception ex) when (ex is not OperationCanceledException) { RLog("return teleport exception: " + ex.GetBaseException().Message); }
                         if (ok && client.Network.CurrentSim?.Handle == rs.handle)
                         {
-                            await Task.Delay(2000, ct); // SimPosition is stale right after the teleport
+                            await SimPace.Settle(2000, ct); // SimPosition is stale right after the teleport
                             RLog($"teleported back to {client.Network.CurrentSim.Name} {Fmt(client.Self.SimPosition)}");
                             await ReSit(ct); return;
                         }
@@ -320,7 +320,7 @@ public static partial class Program
 
     static async Task ReSit(CancellationToken ct)
     {
-        await Task.Delay(5000, ct); // let objects and avatars arrive
+        await SimPace.Settle(5000, ct); // let objects and avatars arrive
         string r;
         if (rs.seat == null) r = "was standing before the restart: staying standing";
         else if (string.Equals(client.Network.CurrentSim?.Name, HomeSeatRegion, StringComparison.OrdinalIgnoreCase)) r = await SitHome(ct);
@@ -329,7 +329,7 @@ public static partial class Program
             var id = new UUID(rs.seat);
             var sim = client.Network.CurrentSim;
             Primitive p = null;
-            for (int i = 0; i < 20 && (p = sim.ObjectsPrimitives.Values.FirstOrDefault(x => x != null && x.ID == id)) == null; i++) await Task.Delay(1000, ct);
+            await SimPace.Until(() => (p = sim.ObjectsPrimitives.Values.FirstOrDefault(x => x != null && x.ID == id)) != null, 20000, ct);   // the seat rezzing ends the wait
             if (p == null) r = $"saved seat {id} not found: standing";
             else if (Sitters(sim).TryGetValue(p.LocalID, out var l) && l.Any(n => n != "ME")) r = $"saved seat {id} occupied by {string.Join(",", l)}: standing";
             else r = "saved seat: " + await Exec("sit " + id);
@@ -347,14 +347,14 @@ public static partial class Program
         var sim = client.Network.CurrentSim;
         if (sim == null || !string.Equals(sim.Name, HomeSeatRegion, StringComparison.OrdinalIgnoreCase)) return $"sit_home only applies in {HomeSeatRegion} (now in {sim?.Name ?? "-"})";
         Primitive home = null, dav = null;
-        for (int i = 0; i < 20; i++)
+        for (var until = DateTime.UtcNow.AddMilliseconds(SimPace.Ms(20000)); DateTime.UtcNow < until;)   // ends when both pillows have rezzed
         {
             home = sim.ObjectsPrimitives.Values.FirstOrDefault(x => x != null && x.ID == HomePillow);
             dav = sim.ObjectsPrimitives.Values.FirstOrDefault(x => x != null && x.ID == DavidPillow);
             if (home != null && dav != null) break;
-            await Task.Delay(1000, ct);
+            await SimPace.NextChange(ct);
         }
-        await Task.Delay(2000, ct); // seated avatars arrive with their seats
+        await SimPace.Settle(2000, ct); // seated avatars arrive with their seats
         var sit = Sitters(sim);
         // "someone else" = anyone except me and David (the owner may sit on his own pillow next to her)
         static bool Other(string n) => n != "ME" && !string.Equals(n, OwnerName, StringComparison.OrdinalIgnoreCase);
@@ -369,7 +369,7 @@ public static partial class Program
         }
         var why = home == null ? "her pillow not in view" : occHome != null || occDav != null ? $"rock pillows taken (hers: {occHome ?? "free"}, David's: {occDav ?? "free"})" : "sit on her pillow failed";
         Log("sithome", why + " -> looking for another quiet seat (not the zendo)");
-        if (client.Self.SittingOn != 0) { Interlocked.Increment(ref sitGen); StandFaceFirst(); await Task.Delay(1500, ct); }
+        if (client.Self.SittingOn != 0) { Interlocked.Increment(ref sitGen); StandFaceFirst(); await UntilStood(1500, ct); }
 
         var me = client.Self.SimPosition;
         var avs = sim.ObjectsAvatars.Values.Where(a => a != null && a.ID != client.Self.AgentID).Select(a => PositionHelper.GetAvatarPosition(sim, a)).Where(p => p != Vector3.Zero).ToList();

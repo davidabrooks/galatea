@@ -60,7 +60,7 @@ public static partial class Program
         if (!quickLogin) return; quickLogin = false;
         try
         {
-            await Task.Delay(15000);
+            await SimPace.Settle(15000);   // the sim places her and restores a sit first; stretched by server speed
             if (!LoggedIn || !InPeronaut || client.Self.SittingOn != 0) return;
             var me = client.Self.SimPosition;
             var seat = QuickReloginSeatNear(me, LoadHomeSeats());

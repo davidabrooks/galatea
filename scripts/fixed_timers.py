@@ -28,12 +28,14 @@ CLASSES = {
     'keep-protocol': 'SL protocol limit, rate limit or throttle',
     'keep-selftest': 'offline self-test timing',
     'keep-process': 'local process / supervisor timing, not the SL server',
+    'keep-report': 'when a log-only report or diagnostic is written; nothing waits on it',
     'todo-a': 'not yet converted: should wait for the actual event/state',
     'todo-b': 'not yet converted: should stretch with measured server speed',
 }
 CS_DIRS = ['textclient/galatay-text', 'textclient/galatay-mcp']
 SCRIPT_DIRS = ['textclient', 'scripts', 'textclient/galatay-voice']
 CS_CALL = re.compile(r'Task\.Delay\(|Thread\.Sleep\(|\.CancelAfter\(|new CancellationTokenSource\(|\.WaitAsync\(|\.Wait\(')
+MEASURED = re.compile(r'(SimPace\.\w+|LoginPace\.Scaled)\((?:[^()]|\([^()]*\))*\)')
 NUM = re.compile(r'(?<![\w.])\d[\d_]*(\.\d+)?(?![\w])')
 SH_SLEEP = re.compile(r'(?<![\w.-])(sleep\s+[\d.]+[smh]?|timeout\s+[\d.]+[smh]?(?=\s)|time\.sleep\(\s*[\d.]+\s*\))')
 
@@ -71,6 +73,7 @@ def scan(root=ROOT):
                 for m in CS_CALL.finditer(code):
                     call = _args(code, m.start())
                     inner = call[call.index('(') + 1:-1] if call.endswith(')') else call[call.index('(') + 1:]
+                    inner = MEASURED.sub('', inner)   # SimPace.Ms(45000) / LoginPace.Scaled(..): measured, not fixed
                     nums = [n.group(0) for n in NUM.finditer(inner)]
                     if not nums:
                         continue

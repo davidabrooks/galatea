@@ -249,7 +249,7 @@ internal static class LoginVeil
             for (int t = 0; t <= confirmMs; t += 100) { var on = worn(); if (!w.Any(x => on.Contains(x.Item))) { gone = true; break; } await Task.Delay(100); }
             var conf = (DateTime.Now - t0).TotalMilliseconds;
             log.Add($"wave {i + 1}/{waves.Count} sent +{sent:F0} ms, {(gone ? "confirmed gone" : "NOT all gone")} +{conf:F0} ms: {string.Join("; ", w.Select(x => x.Name))}");
-            await Task.Delay(i == waves.Count - 1 ? finalSettleMs : settleMs);
+            await Task.Delay(SimPace.Ms(i == waves.Count - 1 ? finalSettleMs : settleMs));   // stretched by the measured server speed (SimPace.cs)
         }
         return log;
     }
@@ -474,7 +474,7 @@ public static partial class Program
         var id = LoginVeilItem(); if (id == UUID.Zero || !LoggedIn) return false;
         try
         {
-            using var cts = new CancellationTokenSource(20000);
+            using var cts = new CancellationTokenSource(SimPace.Ms(20000));
             var it = await FetchItemRO(id, cts.Token); if (it == null) { Log("login-veil", $"veil item {id} not found in inventory"); return false; }
             // 11:34 relog: AddToOutfit alone left the COF at v2918 (no link yet), so the bake request was skipped as a duplicate and the veil
             // never reached the sim; the log still said "on". Now: the COF link is made and checked, the COF version must move, then the bake.
@@ -489,7 +489,7 @@ public static partial class Program
                 after = (client.Inventory.Store[cof.UUID] as InventoryFolder)?.Version ?? cof.Version;
             }
             var (ok, why) = LoginVeil.LogoutVerdict(linked, before, after);
-            if (ok) { await RebakeNow("login veil on for logout"); await Task.Delay(4000); }
+            if (ok) { await RebakeNow("login veil on for logout"); await SimPace.Settle(4000); }   // the bake has no ack we can see: stretched by server speed
             // the stash (LogoutCore) only once the veil is verified: never take clothes off over a visible body
             Log("login-veil", ok ? $"veil '{it.Name}' on for logout ({why}; {add}): the next login starts with the body hidden"
                                  : $"veil NOT on for logout: {why} ({add}); this login will show the body as before");
@@ -550,7 +550,7 @@ public static partial class Program
                 Log("login-veil", "collar after the veil-off bake: " + r);
                 if (r.Contains(" visible")) { File.Delete(f); return; }
                 if (CollarSkippedForScripts(r)) { Log("login-veil", "collar stays hidden for now: scripts are off for me on this parcel (the show marker is kept)"); return; }
-                await Task.Delay(5000);
+                await SimPace.Settle(5000);
             }
         }
         catch (Exception ex) { Log("login-veil", "collar show after login failed: " + ex.GetBaseException().Message); }
@@ -678,7 +678,7 @@ public static partial class Program
                 var itemTask = id == UUID.Zero ? Task.FromResult<InventoryItem>(null) : FetchItemRO(id, ct);   // fetched once, used by the off path
                 // 14:01 relog: this awaited the stash item fetches (~14 s at login, the server's pace) BEFORE the release loop started, so the
                 // veil decision came at +15.5 s for clothes Ready at +12.3 s. Now the attach runs beside the loop; the loop never waits on it.
-                if (id == UUID.Zero) { if (early.Count > 0) { await Task.Delay(1000, ct); LoginVeilAttachDirect(early, "login"); } why = "no veil configured"; return; }
+                if (id == UUID.Zero) { if (early.Count > 0) { await SimPace.Settle(1000, ct); LoginVeilAttachDirect(early, "login"); } why = "no veil configured"; return; }
                 var silent = LoginSilentGarments(); string lastWaitKey = null;
                 // 2026-11-02 11:09 login: the Oct 31 23:17 logout lost the network before the veil went on; the login released at +5.4 s on the
                 // known-silent shortcut with no veil at all. A veil-missed marker, or a Current Outfit read without the veil link, now holds
@@ -688,7 +688,7 @@ public static partial class Program
                 if (silent.Count > 0) Log("login-veil", $"known silent garments (waited {LoginVeil.KnownSilentTimeoutSec:F0} s, not {LoginVeil.ReadyTimeoutSec:F0} s): {string.Join("; ", silent)}");
                 Task<bool> veilOnAtLogin = null; bool keepLogged = false;
                 bool retried = false, fellBack = false; List<InventoryItem> links = null; DateTime linksAt = DateTime.MinValue; UUID cofId = UUID.Zero; Task cofRefresh = null;
-                await LoginVeil.BesideLoop(early.Count == 0 ? null : async () => { await Task.Delay(1000, ct); LoginVeilAttachDirect(early, $"login, +{(DateTime.Now - t0).TotalSeconds:F1} s"); }, async () => {
+                await LoginVeil.BesideLoop(early.Count == 0 ? null : async () => { await SimPace.Settle(1000, ct); LoginVeilAttachDirect(early, $"login, +{(DateTime.Now - t0).TotalSeconds:F1} s"); }, async () => {
                 while (gen == loginVeilGen && LoggedIn)
                 {
                     double now = (DateTime.Now - t0).TotalSeconds;
@@ -754,7 +754,7 @@ public static partial class Program
                     // KEEP: the veil stays on, but the loop keeps watching (until LoginVeilLoopMaxMs): it comes off as soon as the head, body and
                     // clothes are there (16:03:31 login: the head arrived at +174 s, after the old loop had given up at +90 s).
                     if (w.StartsWith("KEEP") && !keepLogged) { keepLogged = true; Log("login-veil", $"veil KEPT ON at +{now:F1} s ({(LoginVeilWorn(id) ? "veil worn" : "no veil is on")}): {w}; still watching until +{LoginVeilLoopMaxMs / 1000} s"); }
-                    await Task.Delay(200, ct);
+                    await SimPace.NextChange(ct);   // re-check on the next attachment / sim update (bounded by LoginVeilLoopMaxMs)
                 }
                 return 0; });
                 bool confirmed = false;

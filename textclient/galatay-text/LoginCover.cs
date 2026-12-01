@@ -94,10 +94,10 @@ public static partial class Program
             int n = WornPrims().Count(p => AttachItemId(p) != UUID.Zero); var now = DateTime.UtcNow;
             if (n != last) { last = n; changed = now; }
             if (LoginCover.RestoreSettled(n, now - changed, now - t0, LoginCover.Quiet, LoginCover.MaxWait)) break;
-            await Task.Delay(250);
+            await SimPace.NextChange();   // wakes on the next attachment update (SimPace.cs)
         }
         if (gen != loginCoverGen || !LoggedIn) return;
-        using var cts = new CancellationTokenSource(45000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(SimPace.Ms(45000)); var ct = cts.Token;
         var cof = await CofFolder(ct); if (cof == null) { Log("login-cover", "Current Outfit folder not found"); return; }
         var links = (await ReadFolderRO(cof.UUID, ct)).OfType<InventoryItem>()
             .Where(l => l.ParentUUID == cof.UUID && l.IsLink() && (l.InventoryType == InventoryType.Object || l.InventoryType == InventoryType.Attachment)).ToList();
@@ -159,7 +159,7 @@ public static partial class Program
                 Log("warn", $"login-cover: after +{since():F1} s still not seen: {string.Join("; ", missing.Select(i => i.Name))} (re-sent{(reworn ? ", outfit re-worn" : "")}; giving up); {Pace()}");
                 return;
             }
-            await Task.Delay(500);
+            await SimPace.NextChange();   // re-check on the next attachment update (the steps above are timed by the clock and the pace)
         }
     }
 
@@ -169,7 +169,7 @@ public static partial class Program
     {
         var sent = new List<InventoryItem>();
         if (gen != loginCoverGen || !LoggedIn) return sent;
-        using var cts = new CancellationTokenSource(15000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(SimPace.Ms(15000)); var ct = cts.Token;
         // 2026-10-30: at the 10:35 and 10:36 logins this pass logged nothing: the inventory root was not readable yet at +0 s and it returned
         // silently. Retry for a few seconds, and say so when it gives up.
         InventoryFolder cof = null;

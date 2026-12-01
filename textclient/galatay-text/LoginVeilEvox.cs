@@ -140,7 +140,7 @@ public static partial class Program
     static InventoryItem evoxHudItemCache;
     static volatile bool evoxHudOursWorn;   // the under-the-veil prep attached it: EvoxSet detaches it after its presses
     internal static volatile bool loginRevealPending;   // 17:20 logout: logout -> HUD attached took 6 s, mostly the item fetch
-    static async Task WaitNotWorn(UUID item, int ms) { for (int i = 0; i < ms / 100 && WornPrims().Any(p => AttachItemId(p) == item); i++) await Task.Delay(100); }
+    static Task WaitNotWorn(UUID item, int ms) => UntilNotWorn(new[] { item }, ms);   // ends on the detach itself; deadline stretched by server speed
 
     internal static readonly UUID EvoxHeadItem = new("11710311-039b-3143-b3d2-d1fc5eeccf15");   // '/ HEAD / lel evox / AVALON 4.0'
     /// <summary>2026-10-31 15:15 login: the head was attached at +4 s but its prim name (Properties) had not loaded, so the
@@ -207,7 +207,7 @@ public static partial class Program
                     {
                         var b = prims.FirstOrDefault(p => p.Properties?.Name == button);
                         if (b == null) { Log("login-veil", $"evox: HUD button '{button}' not found ({what})"); continue; }
-                        GrabAt(b, face, 0.5f, 0.5f); await Task.Delay(300, cts.Token);
+                        GrabAt(b, face, 0.5f, 0.5f); await SimPace.Settle(300, cts.Token);   // the HUD script reacts; no ack
                     }
                     for (int i = 0; i < 12; i++) { await Task.Delay(250, cts.Token); after = await EvoxReadHidden() ?? after; if (after == want) break; }
                     ok = after == want; if (!ok) notes.Add($"try {attempt}: {(noHeadAt != DateTime.MinValue ? "HUD said no head" : "no change seen")}");
@@ -217,7 +217,7 @@ public static partial class Program
                 if (ok || !EvoxHide.RetryDue(ok, attempt, EvoxHide.MaxAttempts, (DateTime.Now - t0).TotalSeconds, EvoxHide.BudgetSec)) break;
                 // a fresh attach makes the HUD handshake with the head again
                 if (item != null && WornPrims().Any(p => AttachItemId(p) == EvoxHudItem)) { try { client.Appearance.Detach(item); } catch { } attached = true; await WaitNotWorn(EvoxHudItem, 4000); }
-                await Task.Delay(500, cts.Token);
+                await SimPace.Settle(500, cts.Token);
             }
             var what2 = string.Join(", ", EvoxHide.Presses(before, want).Select(p => p.what));
             return (before, after, $"{what2}: {(ok ? "done" : "NOT confirmed")} in {(DateTime.Now - t0).TotalSeconds:F1} s, {attempt} attach(es){(notes.Count > 0 ? " (" + string.Join("; ", notes) + ")" : "")}");
@@ -225,7 +225,7 @@ public static partial class Program
         catch (Exception ex) { return (null, null, "failed: " + ex.GetBaseException().Message); }
         finally
         {
-            if (attached && item != null) { try { await EvoxHudSettleBeforeDetach(hudSeenAt); await Task.Delay(300); client.Appearance.Detach(item); } catch { } evoxHudOursWorn = false; }
+            if (attached && item != null) { try { await EvoxHudSettleBeforeDetach(hudSeenAt); await SimPace.Settle(300); client.Appearance.Detach(item); } catch { } evoxHudOursWorn = false; }
             evoxGate.Release();
         }
     }
@@ -291,11 +291,11 @@ public static partial class Program
                 while (LoggedIn && !EvoxHide.SafetyRestoreDue(File.Exists(LoginVeilEvoxFile), LoginVeilWorn(LoginVeilItem()), (DateTime.Now - t0).TotalSeconds, loginRevealPending)
                        && File.Exists(LoginVeilEvoxFile)) await Task.Delay(2000);
                 if (!LoggedIn || !File.Exists(LoginVeilEvoxFile)) return;
-                await Task.Delay(5000);   // the veil-off path normally gets there first
+                await SimPace.Settle(5000);   // the veil-off path normally gets there first
                 if (!File.Exists(LoginVeilEvoxFile)) return;
                 await LoginVeilEvoxShowAfterLogin("safety net");
                 if (!File.Exists(LoginVeilEvoxFile)) return;
-                await Task.Delay(30000);
+                await SimPace.Settle(30000);
             }
         });
     }
@@ -376,7 +376,7 @@ public static partial class Program
                     if (!EvoxHide.PrepRetryDue(ok, VeilOn(), attempt, EvoxHide.PrepMaxAttempts)) return false;
                     try { client.Appearance.Detach(item); } catch { }
                     await WaitNotWorn(EvoxHudItem, 4000);
-                    await Task.Delay(300, ct);
+                    await SimPace.Settle(300, ct);
                 }
             }
             finally { evoxGate.Release(); }

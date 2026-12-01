@@ -3,7 +3,6 @@
 # Converting a todo-a / todo-b site removes (or lowers) its row. Columns: file, call, count, class, reason (one reason per occurrence, " | ").
 # Classes: keep-poll = poll tick; keep-deadline = safety deadline; keep-human = human pacing; keep-david = David's duration; keep-protocol = SL limit/throttle; keep-selftest = self-test; keep-process = local process timing; todo-a = convert to event wait; todo-b = convert to server-speed scaling
 textclient/galatay-text/ActiveGroup.cs	Task.Delay(500)	1	keep-poll	ApplyActiveGroup: tick of a loop that ends on the state it checks
-textclient/galatay-text/ActiveGroup.cs	Task.Delay(8000)	1	todo-b	ActiveGroupAfterLogin: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/AdultRedress.cs	Task.Delay(250)	1	keep-poll	LeaveAdultPoseBeforeSwitch: tick of a loop that ends on the state it checks
 textclient/galatay-text/AdultRedress.cs	Task.Delay(3000,ct)	1	todo-b	NakedFirstThenPose: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/AlphaFollow.cs	newCancellationTokenSource(60000)	1	keep-deadline	AlphaFollowAfterRemove: safety deadline on an awaited answer, lock or request; ends early when it comes
@@ -163,32 +162,19 @@ textclient/galatay-text/LeashPull.cs	Task.Delay(1000)	1	keep-poll	LeashPullLoopR
 textclient/galatay-text/LeashRelease.cs	Task.Delay((int)(LeashRelease.ConfirmSec*1000)+100)	1	todo-b	RlvApplyRestriction: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/LeashWalk.cs	Task.Delay(100)	1	keep-poll	LeashWalkLoopRun: tick of a loop that ends on the state it checks
 textclient/galatay-text/LevelDwell.cs	Task.Delay(500)	1	keep-poll	RestoreFromBeach: tick of a loop that ends on the state it checks
-textclient/galatay-text/LoginCover.cs	Task.Delay(250)	1	todo-a	LoginCoverRun: not yet converted: should end on the actual state/event (SimPace.Until)
-textclient/galatay-text/LoginCover.cs	newCancellationTokenSource(45000)	1	keep-deadline	LoginCoverRun: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/LoginCover.cs	Task.Delay(500)	1	todo-b	Pace: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/LoginCover.cs	newCancellationTokenSource(15000)	1	keep-deadline	LoginCoverEarlyHead: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/LoginCover.cs	Task.Delay(250,ct)	1	keep-poll	LoginCoverEarlyHead: tick of a loop that ends on the state it checks
-textclient/galatay-text/LoginHealth.cs	Task.Delay(LoginHealthDelaySec*1000)	1	todo-b	LoginHealthCheck: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/LoginHealth.cs	Task.Delay(60000)	1	todo-b	LoginHealthCheck: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/LoginJoin.cs	Task.Delay(500)	3	keep-poll	LoginWaitLoaded: tick of a loop that ends on the state it checks | LoginWalkToSpot: tick of a loop that ends on the state it checks | LoginJoinDavid: tick of a loop that ends on the state it checks
-textclient/galatay-text/LoginJoin.cs	Task.Delay(500)	2	todo-b	LoginWaitLoaded: not yet converted: should stretch with measured server speed (SimPace.Settle) | LoginWaitHover: not yet converted: should stretch with measured server speed (SimPace.Settle)
+textclient/galatay-text/LoginHealth.cs	Task.Delay(60000)	1	keep-protocol	LoginHealthCheck: the one recovery waits 60 s after its logout so the grid has dropped the old session before the fresh login (SL presence linger)
+textclient/galatay-text/LoginJoin.cs	Task.Delay(500)	2	keep-poll	LoginWaitLoaded: tick of a loop that ends on the state it checks | LoginWalkToSpot: tick of a loop that ends on the state it checks | LoginJoinDavid: tick of a loop that ends on the state it checks
 textclient/galatay-text/LoginJoin.cs	newCancellationTokenSource(TimeSpan.FromSeconds(40))	1	keep-deadline	LoginWalkToSpot: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/LoginJoin.cs	Task.Delay(250)	1	keep-poll	LoginJoinDavid: tick of a loop that ends on the state it checks
-textclient/galatay-text/LoginOrder.cs	Task.Delay(60000)	1	todo-b	LoginOrderStart: not yet converted: should stretch with measured server speed (SimPace.Settle)
+textclient/galatay-text/LoginOrder.cs	Task.Delay(60000)	1	keep-report	LoginOrderStart: the login-order report is written 60 s after login; log only, nothing waits on it
 textclient/galatay-text/LoginOrder.cs	newCancellationTokenSource(10000)	1	keep-deadline	LoginOrderStart: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/LoginStart.cs	Task.Delay(15000)	1	todo-b	AfterQuickLogin: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/LoginStart.cs	newCancellationTokenSource(TimeSpan.FromMinutes(1))	1	keep-deadline	AfterQuickLogin: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/LoginVeil.cs	Task.Delay(100)	2	keep-poll	DetachInWaves: tick of a loop that ends on the state it checks | CofVer: tick of a loop that ends on the state it checks
-textclient/galatay-text/LoginVeil.cs	Task.Delay(i==waves.Count-1?finalSettleMs:settleMs)	1	todo-b	DetachInWaves: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/LoginVeil.cs	Task.Delay(120000)	1	todo-b	LoginVeilOnForLogout: not yet converted: should stretch with measured server speed (SimPace.Settle)
+textclient/galatay-text/LoginVeil.cs	Task.Delay(120000)	1	keep-deadline	LoginVeilOnForLogout: safety release of the logout hold if the logout was aborted (2 min)
 textclient/galatay-text/LoginVeil.cs	Task.Delay(3000)	2	keep-deadline	LoginVeilLooseHeadPartsFirst: safety deadline on an awaited answer, lock or request; ends early when it comes | LoginVeilStashForLogout: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/LoginVeil.cs	newCancellationTokenSource(20000)	1	keep-deadline	LoginVeilOnVerified: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/LoginVeil.cs	Task.Delay(4000)	1	todo-a	LoginVeilOnVerified: not yet converted: should end on the actual state/event (SimPace.Until)
 textclient/galatay-text/LoginVeil.cs	Task.Delay(250)	2	keep-poll	LoginVeilCollarPrepare: tick of a loop that ends on the state it checks | HeadParts: tick of a loop that ends on the state it checks
 textclient/galatay-text/LoginVeil.cs	Task.Delay(1500)	1	keep-poll	LoginVeilCollarPrepare: tick of a loop that ends on the state it checks
-textclient/galatay-text/LoginVeil.cs	Task.Delay(5000)	1	todo-b	LoginVeilCollarShowAfterLogin: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/LoginVeil.cs	Task.Delay(1000,ct)	2	todo-a	LoginVeilStart: not yet converted: should end on the actual state/event (SimPace.Until)
-textclient/galatay-text/LoginVeil.cs	Task.Delay(200,ct)	1	todo-b	RefreshCof: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/LoginVeil.cs	Task.Delay(250,ct)	1	keep-poll	LoginVeilReveal: tick of a loop that ends on the state it checks
 textclient/galatay-text/LoginVeil.cs	newCancellationTokenSource(30000)	2	keep-deadline	At: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/LoginVeil.cs	.CancelAfter(5000)	2	keep-deadline	At: safety deadline on an awaited answer, lock or request; ends early when it comes | LoginVeilBakePost: safety deadline on an awaited answer, lock or request; ends early when it comes
@@ -197,28 +183,19 @@ textclient/galatay-text/LoginVeil.cs	.CancelAfter(3000)	1	keep-deadline	At: safe
 textclient/galatay-text/LoginVeil.cs	Task.Delay(700,ct)	1	keep-deadline	At: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/LoginVeilCreate.cs	newCancellationTokenSource(15000)	1	keep-deadline	LoginVeilCreateCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/LoginVeilCreate.cs	newCancellationTokenSource(30000)	2	keep-deadline	LoginVeilCreateCmd: safety deadline on an awaited answer, lock or request; ends early when it comes | SwapVeilCreateCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(100)	1	keep-poll	WaitNotWorn: tick of a loop that ends on the state it checks
 textclient/galatay-text/LoginVeilEvox.cs	.WaitAsync(20000)	1	keep-deadline	EvoxSet: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/LoginVeilEvox.cs	newCancellationTokenSource(25000)	1	keep-deadline	EvoxSet: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(200,cts.Token)	1	keep-poll	EvoxSet: tick of a loop that ends on the state it checks
-textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(300,cts.Token)	1	todo-b	EvoxSet: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(250,cts.Token)	1	keep-poll	EvoxSet: tick of a loop that ends on the state it checks
-textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(500,cts.Token)	1	todo-a	EvoxSet: not yet converted: should end on the actual state/event (SimPace.Until)
-textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(300)	1	todo-a	EvoxSet: not yet converted: should end on the actual state/event (SimPace.Until)
 textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(Math.Min(w,250))	1	todo-a	EvoxHudSettleBeforeDetach: not yet converted: should end on the actual state/event (SimPace.Until)
 textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(250)	1	keep-poll	LoginVeilEvoxShowAfterLogin: tick of a loop that ends on the state it checks
 textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(2000)	1	keep-poll	LoginVeilEvoxSafetyNet: tick of a loop that ends on the state it checks
-textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(5000)	1	todo-b	LoginVeilEvoxSafetyNet: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(30000)	1	todo-b	LoginVeilEvoxSafetyNet: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(500)	1	keep-poll	EvoxEarsAfterOutfit: tick of a loop that ends on the state it checks
 textclient/galatay-text/LoginVeilEvox.cs	.WaitAsync(5000)	1	keep-deadline	At: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(250,ct)	1	keep-poll	At: tick of a loop that ends on the state it checks
 textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(100,ct)	1	keep-poll	At: tick of a loop that ends on the state it checks
-textclient/galatay-text/LoginVeilEvox.cs	Task.Delay(300,ct)	1	todo-a	At: not yet converted: should end on the actual state/event (SimPace.Until)
 textclient/galatay-text/LoginVeilRecover.cs	Task.Delay(100)	1	keep-poll	LoginVeilNotOnFallback: tick of a loop that ends on the state it checks
 textclient/galatay-text/LoginVeilRecover.cs	newCancellationTokenSource(6000)	1	keep-deadline	LoginVeilStashRestore: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/LoginVeilRecover.cs	newCancellationTokenSource(20000)	1	keep-deadline	LoginVeilStashRestore: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/LoginVeilRecover.cs	Task.Delay(2000)	1	todo-a	LoginVeilStashRestore: not yet converted: should end on the actual state/event (SimPace.Until)
 textclient/galatay-text/LoginVeilUsual.cs	newCancellationTokenSource(12000)	1	keep-deadline	LoginVeilUsualSave: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/LoginVeilUsual.cs	newCancellationTokenSource(90000)	1	keep-deadline	LoginVeilUsualCof: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/Look.cs	Task.Delay(TimeSpan.FromSeconds(Math.Max(1,wait-sw.Elapsed.TotalSeconds)))	1	keep-deadline	Result: safety deadline on an awaited answer, lock or request; ends early when it comes
@@ -311,10 +288,9 @@ textclient/galatay-text/Pay.cs	Task.Delay(10000)	1	todo-b	Mb: not yet converted:
 textclient/galatay-text/PoseHover.cs	newCancellationTokenSource(TimeSpan.FromSeconds(40))	1	keep-deadline	Unres: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/PoseHover.cs	Task.Delay(250)	1	todo-b	EarlyHoverOnSwitch: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/ProfileTools.cs	Task.Delay(2000)	1	todo-b	DeletePickObj: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/Program.cs	Task.Delay(20000)	1	todo-b	LoginCoreAsync: not yet converted: should stretch with measured server speed (SimPace.Settle)
+textclient/galatay-text/Program.cs	Task.Delay(20000)	1	keep-protocol	LoginCoreAsync: 20 s between ghost-session login retries (max 3) while the grid drops a dead session
 textclient/galatay-text/Program.cs	Task.Delay(15000)	2	keep-deadline	Shutdown: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/Program.cs	Task.Delay(3000)	1	todo-a	HookRest: not yet converted: should end on the actual state/event (SimPace.Until)
-textclient/galatay-text/Program.cs	Task.Delay(1000,cts.Token)	1	todo-b	Ticker: not yet converted: should stretch with measured server speed (SimPace.Settle)
+textclient/galatay-text/Program.cs	Task.Delay(1000,cts.Token)	1	keep-poll	Ticker: the 1 s housekeeping tick
 textclient/galatay-text/Program.cs	newCancellationTokenSource(15000)	10	keep-deadline	CapGetProfile: safety deadline on an awaited answer, lock or request; ends early when it comes | SetAboutObj: safety deadline on an awaited answer, lock or request; ends early when it comes | H: safety deadline on an awaited answer, lock or request; ends early when it comes | SetProfileImageObj: safety deadline on an awaited answer, lock or request; ends early when it comes | ClearProfileImageObj: safety deadline on an awaited answer, lock or request; ends early when it comes | TextureCostFor: safety deadline on an awaited answer, lock or request; ends early when it comes | SetProfileImageIdObj: safety deadline on an awaited answer, lock or request; ends early when it comes | SetFirstLifeAboutObj: safety deadline on an awaited answer, lock or request; ends early when it comes | SetFirstLifeImageIdObj: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/Program.cs	Task.Delay(10000)	1	keep-deadline	H: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/Program.cs	.WaitAsync(30000)	2	keep-deadline	SetAboutObj: safety deadline on an awaited answer, lock or request; ends early when it comes | SetFirstLifeAboutObj: safety deadline on an awaited answer, lock or request; ends early when it comes
@@ -334,7 +310,7 @@ textclient/galatay-text/Program.cs	Task.Delay(2500)	1	todo-a	H: not yet converte
 textclient/galatay-text/Program.cs	newCancellationTokenSource(30000)	1	keep-deadline	H: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/Program.cs	Task.Delay(3000)	1	todo-b	H: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/Program.cs	Task.Delay(800)	1	todo-a	H: not yet converted: should end on the actual state/event (SimPace.Until)
-textclient/galatay-text/Program.cs	Task.Delay(200)	1	todo-b	H: not yet converted: should stretch with measured server speed (SimPace.Settle)
+textclient/galatay-text/Program.cs	Task.Delay(200)	1	keep-process	logout command: lets the command reply go out before the shutdown starts (local socket)
 textclient/galatay-text/Program.cs	Task.Delay(15000+LoginVeil.CollarStealthMaxMs+3000)	1	keep-deadline	H: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/Quiet.cs	Task.Delay(QEvalSeconds*1000,cts.Token)	1	keep-poll	QuietLoop: tick of a loop that ends on the state it checks
 textclient/galatay-text/RegionRestart.cs	Task.Delay(10000,cts.Token)	1	keep-poll	LastKnownLoop: tick of a loop that ends on the state it checks

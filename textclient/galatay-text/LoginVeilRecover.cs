@@ -188,10 +188,10 @@ public static partial class Program
             {
                 tries++; lastTry = DateTime.Now; lastWait = null;
                 Log("login-veil", $"stash restore try {tries} at +{(DateTime.Now - t0).TotalSeconds:F1} s: attaching {string.Join("; ", miss.Select(x => x.Name))}");
-                try { using var cts = new CancellationTokenSource(20000); await LoginVeilAttach(miss, $"stash restore try {tries}", cts.Token); } catch (Exception ex) { Log("login-veil", "stash restore attach failed: " + ex.GetBaseException().Message); }
+                try { using var cts = new CancellationTokenSource(SimPace.Ms(20000)); await LoginVeilAttach(miss, $"stash restore try {tries}", cts.Token); } catch (Exception ex) { Log("login-veil", "stash restore attach failed: " + ex.GetBaseException().Message); }
             }
             else if (wait != lastWait && wait != "waiting for the last attach") { lastWait = wait; Log("login-veil", $"stash restore waits at +{(DateTime.Now - t0).TotalSeconds:F1} s: {wait} ({miss.Count} missing)"); }
-            await Task.Delay(2000);
+            await SimPace.Settle(2000);   // each pass may read the Current Outfit: paced, stretched by server speed
         }
         // a logout meanwhile writes a new stash file: never delete that one
         if (Current()) { try { File.Delete(LoginVeilStashFile); } catch { } }

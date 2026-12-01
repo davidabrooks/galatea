@@ -38,6 +38,45 @@ public static partial class Program
     // #9/#10/#13: no stop within this of a region border (on either side): the stop 0.1 m past the Morris/Ahern line put her
     // through the hand-over and straight into a stop; void edges keep their own RoamEdgeMarginM
     internal const float RoamBorderStopMarginM = 3f;
+
+    // 2026-11-30 David: "when roaming, avoid large groups of people, there may be events going on" (then: event-sized crowds,
+    // about 6 or more within about 15 m; small groups are fine to pass). A crowd = at least RoamCrowdMin avatars (David and
+    // she left out by the caller) within RoamCrowdRadiusM of one of them. No stop within RoamCrowdStopM of its centre, and no
+    // path that takes her closer than RoamCrowdPathM to it than she already is.
+    internal const int RoamCrowdMin = 6;
+    internal const float RoamCrowdRadiusM = 15f, RoamCrowdStopM = 20f, RoamCrowdPathM = 12f;
+    internal const string RoamRejCrowd = "crowd";
+    internal readonly record struct RoamCrowd(double X, double Y, int Count);
+    /// <summary>Pure (tested): the crowds among these avatars (global positions).</summary>
+    internal static List<RoamCrowd> RoamCrowds(IReadOnlyList<(double x, double y)> avatars, int min = RoamCrowdMin, float radius = RoamCrowdRadiusM)
+    {
+        var res = new List<RoamCrowd>();
+        if (avatars == null || avatars.Count < min) return res;
+        foreach (var a in avatars)
+        {
+            var near = avatars.Where(b => D2(a, b) <= radius).ToList();
+            if (near.Count < min) continue;
+            var c = (x: near.Average(b => b.x), y: near.Average(b => b.y));
+            int i = res.FindIndex(k => D2((k.X, k.Y), c) < radius);
+            if (i >= 0) { if (near.Count > res[i].Count) res[i] = new RoamCrowd(c.x, c.y, near.Count); continue; }
+            res.Add(new RoamCrowd(c.x, c.y, near.Count));
+        }
+        return res;
+    }
+    /// <summary>Pure (tested): would a stop at <paramref name="to"/>, walked to from <paramref name="from"/>, go near a crowd?</summary>
+    internal static bool RoamNearCrowd(IReadOnlyList<RoamCrowd> crowds, (double x, double y) from, (double x, double y) to)
+    {
+        if (crowds == null) return false;
+        foreach (var c in crowds)
+        {
+            if (D2(to, (c.X, c.Y)) < RoamCrowdStopM) return true;
+            double dx = to.x - from.x, dy = to.y - from.y, l2 = dx * dx + dy * dy;
+            double t = l2 < 1e-6 ? 0 : Math.Clamp(((c.X - from.x) * dx + (c.Y - from.y) * dy) / l2, 0, 1);
+            float closest = D2((from.x + dx * t, from.y + dy * t), (c.X, c.Y));
+            if (closest < RoamCrowdPathM && closest < D2(from, (c.X, c.Y)) - 0.5f) return true;
+        }
+        return false;
+    }
     internal const string RoamRejBorder = "border";
     internal static bool RoamNearRegionBorder(float lx, float ly, uint sx, uint sy, float margin = RoamBorderStopMarginM) =>
         lx < margin || ly < margin || lx > sx - margin || ly > sy - margin;
@@ -123,8 +162,12 @@ public static partial class Program
     }
 
     // unknown parcel = allowed (only refuse when we know it is restricted or we are banned)
-    internal static bool RoamParcelAllowsEntry(bool known, bool accessGroup, bool accessList, bool banned) =>
-        !known || (!banned && !accessGroup && !accessList);
+    // 2026-11-30 17:09 Xaara (David teleported her into 'Xaara Community', access=group): every spot was refused
+    // ("rejected parcel=125") though she stood in it. A restricted parcel is allowed when she is standing in it (she was let
+    // in) or, for group access, when her active group is the parcel's group. The access list itself is not sent to visitors.
+    internal static bool RoamParcelAllowsEntry(bool known, bool accessGroup, bool accessList, bool banned, bool standingInIt = false, bool inGroup = false) =>
+        !known || standingInIt || (!banned && ((!accessGroup && !accessList) || (accessGroup && inGroup)));
+    static (ulong handle, int localId) roamStartParcel;
 
     // ---- support surface (terrain vs prim/floor tops) -----------------------------------------
     internal static float RoamSupportZ(float x, float y, float? terrain, float avatarZ, IEnumerable<RoamPrim> prims, float aboveAv = RoamSupportAboveAvatarM)
@@ -277,7 +320,8 @@ public static partial class Program
         return best + (radius - fromStart) * 0.02f;
     }
 
-    static void RoamLog(string m) => Log("roam", m);
+    static volatile string roamLastLog = "";
+    static void RoamLog(string m) { roamLastLog = m; Log("roam", m); }
 
     // ---- the main loop's decisions, pure (tested in RoamLoopTests) -----------------------------------------
     // 2026-11-23: pulled out of RoamCmd / RoamLoop unchanged so the loop's stop, re-plan and give-up rules are testable.
@@ -383,6 +427,11 @@ public static partial class Program
         roamStartedAt = DateTime.Now;
         var ct = roamCts.Token;
         roamTask = Task.Run(() => { moverSelf.Value = MoverKind.Roam; return RoamLoop(radius, ct); });
+        // 17:09 Xaara: the roam stopped at its first plan while the reply said "roam on". Wait for the start plan (a few
+        // seconds) and say so when it ended there.
+        var started = roamTask;
+        await Task.WhenAny(started, Task.Delay(RoamStartWaitMs));
+        if (started.IsCompleted) return $"roam NOT running: it stopped at the start: {roamLastLog}";
         return $"roam on, radius {radius:F0} m (watching [roam] lines; 'roam status' / 'roam off')";
     }
 
@@ -512,19 +561,26 @@ public static partial class Program
         try
         {
             if (sim?.Parcels == null || sim.Parcels.IsEmpty) return true;
-            foreach (var kv in sim.Parcels)
+            // the region's 4 m parcel map first (exact); the parcels' bounding boxes overlap, so they are only the fallback
+            var mapped = ParcelUnderMe(sim, local);
+            foreach (var p in mapped != null ? new[] { mapped } : sim.Parcels.Values.ToArray())
             {
-                var p = kv.Value; if (p == null) continue;
-                if (local.X >= p.AABBMin.X && local.X <= p.AABBMax.X && local.Y >= p.AABBMin.Y && local.Y <= p.AABBMax.Y)
+                if (p == null) continue;
+                if (mapped != null || (local.X >= p.AABBMin.X && local.X <= p.AABBMax.X && local.Y >= p.AABBMin.Y && local.Y <= p.AABBMax.Y))
                 {
                     var f = DecodeParcelFlags(p.Flags, p.MusicURL, p.Media.MediaURL);
+                    bool standing = roamStartParcel == (sim.Handle, p.LocalID);
+                    if (!standing && sim == client.Network.CurrentSim) { var under = ParcelUnderMe(sim, client.Self.SimPosition); standing = under != null && under.LocalID == p.LocalID; }
+                    bool inGroup = p.GroupID != UUID.Zero && client.Self.ActiveGroup == p.GroupID;
+                    bool ok = RoamParcelAllowsEntry(true, f.AccessGroup, f.AccessList, false, standing, inGroup);
                     lock (roamLock)
                     {
                         if (roamParcelsLogged.Add(p.LocalID))
                             RoamLog(ParcelInfoLine(p.Name, p.OwnerID.ToString(), p.Area, p.LocalID, f)
-                                 + (f.AccessRestricted ? " (skip: no public access)" : ""));
+                                 + (!f.AccessRestricted ? "" : ok ? (standing ? " (restricted, but I am in it: allowed)" : " (restricted to my active group: allowed)")
+                                                              : " (skip: restricted access and I am not in it)"));
                     }
-                    return RoamParcelAllowsEntry(true, f.AccessGroup, f.AccessList, false);
+                    return ok;
                 }
             }
         }
@@ -749,7 +805,8 @@ public static partial class Program
         IReadOnlyDictionary<ulong, RoamRegionView> regions,
         IReadOnlyList<(double x, double y)> avatars,
         Func<(double x, double y, ulong handle), RoamMapCell> mapAt,
-        RoamRejectCounts rejects, int keep = 16, IReadOnlyList<(double x, double y)> pois = null, (double x, double y)? from = null)
+        RoamRejectCounts rejects, int keep = 16, IReadOnlyList<(double x, double y)> pois = null, (double x, double y)? from = null,
+        IReadOnlyList<RoamCrowd> crowds = null)
     {
         // start = the centre of the roam area (the grid and the radius); from = where the walk starts (default: the centre).
         // 2026-11-30 #6: planned again from every stop, so spots out of sight of the first corner open up as she moves.
@@ -786,6 +843,7 @@ public static partial class Program
             try { parcelOk = region.ParcelOk?.Invoke(local.X, local.Y) ?? true; } catch { }
             if (!parcelOk) { rejects.Add(RoamRejParcel); continue; }
             if (RoamNearRegionBorder(local.X, local.Y, region.Sx, region.Sy)) { rejects.Add(RoamRejBorder); continue; }
+            if (RoamNearCrowd(crowds, start, (gx, gy))) { rejects.Add(RoamRejCrowd); continue; }
             if (RoamStopClearWhy(regions, gx, gy, z, avatarZ) is string clearWhy) { rejects.Add(clearWhy); continue; }
             if (RoamStopGrade(regions, gx, gy, z, avatarZ) > RoamMaxStopGrade) { rejects.Add(RoamRejSteep); continue; }
 
@@ -850,10 +908,12 @@ public static partial class Program
         return views;
     }
 
+    internal const int RoamStartWaitMs = 6000;
     static async Task RoamLoop(float radius, CancellationToken ct)
     {
         var startSim = client.Network.CurrentSim;
         if (startSim == null) { RoamLog("no current region; not starting"); return; }
+        try { var up = ParcelUnderMe(startSim, client.Self.SimPosition); roamStartParcel = (startSim.Handle, up?.LocalID ?? -1); } catch { roamStartParcel = (startSim.Handle, -1); }
         roamStartHandle = startSim.Handle;
         var me0 = client.Self.SimPosition;
         roamStartGlobal = RoamToGlobal(startSim.Handle, me0.X, me0.Y);
@@ -880,6 +940,7 @@ public static partial class Program
         }
 
         var avatars = new List<(double x, double y)>();
+        var othersG = new List<(double x, double y)>();
         try
         {
             foreach (var a in Avatars())
@@ -888,6 +949,7 @@ public static partial class Program
                 var sim = client.Network.CurrentSim;
                 var g = RoamToGlobal(sim.Handle, a.pos.X, a.pos.Y); // Avatars() positions are in current-region frame (neighbors already offset)
                 avatars.Add(g);
+                if (a.av.ID != DavidId) othersG.Add(g);
             }
         }
         catch { }
@@ -902,10 +964,19 @@ public static partial class Program
             foreach (var q in RoamPoisNear(startSim, me0, radius + 10f)) if (q.Interest >= 1f) poiG.Add(RoamToGlobal(startSim.Handle, q.Pos.X, q.Pos.Y));
         }
         catch { }
+        var crowds = new List<RoamCrowd>();
+        void NoteCrowds(List<(double x, double y)> others)
+        {
+            var was = crowds.Count;
+            crowds = RoamCrowds(others);
+            if (crowds.Count > 0 || was > 0)
+                RoamLog($"crowds (>= {RoamCrowdMin} avatars within {RoamCrowdRadiusM:F0} m, David left out): " +
+                        (crowds.Count == 0 ? "none now" : string.Join("; ", crowds.Select(c => $"{c.Count} around global ({c.X:F0},{c.Y:F0})"))));
+        }
         List<RoamCandidate> Plan((double x, double y) center, float az, string why, (double x, double y)? from = null, bool verbose = true)
         {
             var rj = new RoamRejectCounts();
-            var cs = RoamSelectTargets(center, radius, az, views, avatars, null, rj, keep: 200, pois: poiG, from: from);
+            var cs = RoamSelectTargets(center, radius, az, views, avatars, null, rj, keep: 200, pois: poiG, from: from, crowds: crowds);
             lock (roamLock)
             {
                 roamCandidatesLog.Clear();
@@ -924,6 +995,7 @@ public static partial class Program
             RoamLog("candidates: " + string.Join(" | ", roamCandidatesLog.Take(16)) + (roamCandidatesLog.Count > 16 ? $" | ... {roamCandidatesLog.Count - 16} more" : ""));
             return cs;
         }
+        NoteCrowds(othersG);
         var cands = Plan(roamStartGlobal, me0.Z, "start");
         if (cands.Count == 0) return;
         var book = new RoamLegBook(roamEjectAt);
@@ -983,7 +1055,19 @@ public static partial class Program
                     roamBad.Clear(); book.Replanned();
                 }
                 var avNow = new List<(double x, double y)>();
-                try { foreach (var a in Avatars()) if (a.av != null && a.av.ID != client.Self.AgentID && a.dist >= 0) avNow.Add(RoamToGlobal(cur.Handle, a.pos.X, a.pos.Y)); } catch { }
+                var othersNow = new List<(double x, double y)>();
+                try
+                {
+                    foreach (var a in Avatars())
+                        if (a.av != null && a.av.ID != client.Self.AgentID && a.dist >= 0)
+                        {
+                            var ag = RoamToGlobal(cur.Handle, a.pos.X, a.pos.Y);
+                            avNow.Add(ag);
+                            if (a.av.ID != DavidId) othersNow.Add(ag);
+                        }
+                }
+                catch { }
+                NoteCrowds(othersNow);
                 // #6: every leg is planned from where she stands now (straight, obstacle- and slope-checked from HERE), over the
                 // whole roam area around the start; if nothing is reachable from here, the last list is used
                 if (legs > 0)
@@ -1074,7 +1158,7 @@ public static partial class Program
                 int pause = roamRnd.Next(RoamPauseMinS, RoamPauseMaxS + 1);
                 var arrived = client.Self.SimPosition;
                 lastStop = arrived; lastStopHandle = client.Network.CurrentSim?.Handle ?? lastStopHandle;
-                RoamLog($"arrived at {V(arrived)} ({RoamArrivalDistM(lastStopHandle, arrived, pick.X, pick.Y):F1} m from the spot); pausing {pause} s");
+                RoamLog($"arrived at {V(arrived)} ({RoamArrivalDistM(lastStopHandle, arrived, pick.X, pick.Y):F1} m from the spot); pausing {pause} s; {PilotSimStats(client.Network.CurrentSim)}");
                 await RoamPauseWithLooks(pause, ct);
             }
         }

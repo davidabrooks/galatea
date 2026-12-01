@@ -223,6 +223,9 @@ public static partial class Program
         var words = a.Skip(1).ToList();
         bool confirm = words.RemoveAll(x => x.Equals("confirm", StringComparison.OrdinalIgnoreCase)) > 0;
         bool force = words.RemoveAll(x => x.Equals("force", StringComparison.OrdinalIgnoreCase)) > 0;
+        bool safe = accept && words.RemoveAll(x => x.Equals("safe", StringComparison.OrdinalIgnoreCase)) > 0;
+        var feeWords = words.Where(x => x.StartsWith("max_fee=", StringComparison.OrdinalIgnoreCase) || x.StartsWith("maxfee=", StringComparison.OrdinalIgnoreCase)).ToList();
+        words.RemoveAll(feeWords.Contains);
         var key = string.Join(' ', words).Trim().Trim('"');
         if (key.Length == 0) return $"usage: group {(accept ? "accept" : "decline")} <n|group name>{(accept ? " [confirm] [force]" : "")}";
         var g = FindGroupInvite(key);
@@ -234,14 +237,27 @@ public static partial class Program
             Log("group", $"declined group invite #{g.N} '{g.GroupName}' ({g.GroupId})");
             return $"declined group invite #{g.N} '{g.GroupName}' ({g.GroupId})";
         }
+        if (safe)
+        {   // 2026-11-30 (David, connector group_accept_invite): profile first, never a fee, never 'force'; hidden from my profile
+            force = false;
+            var (_, mf, mfErr) = GroupJoinArgs(feeWords);
+            if (mfErr != null) { Log("group", $"accept #{g.N} REFUSED: {mfErr}"); return $"REFUSED: {mfErr}; nothing sent"; }
+            var prof = await FetchGroupProfile(g.GroupId);
+            if (prof != null) lock (groupInvites) { g.ProfileFee = prof.Value.MembershipFee; g.GroupName = prof.Value.Name; g.Fee ??= prof.Value.MembershipFee; }
+            var feeBlock = GroupFeeBlock(g.Fee, prof?.MembershipFee, mf);
+            if (feeBlock != null) { Log("group", $"accept #{g.N} REFUSED: {feeBlock}"); return $"REFUSED: {feeBlock}; nothing sent"; }
+            force = true;   // a fee within max_fee (David: up to L$99 for any group); logged with the balance before/after
+            Log("group", $"accept #{g.N}: fee L${Math.Max(g.Fee ?? 0, prof!.Value.MembershipFee)} within max_fee L${mf}");
+        }
         var block = GroupAcceptBlock(g, confirm, force);
         if (block != null) { Log("group", $"accept #{g.N} REFUSED: {block}"); return block; }
-        return (await AcceptGroupInviteCore(g, $"confirm={confirm} force={force}")).res;
+        return (await AcceptGroupInviteCore(g, $"confirm={confirm} force={force}{(safe ? " safe" : "")}", hideInProfile: safe)).res;
     }
 
     // sends the accept, waits 3 s, checks membership + balance (shared by 'group accept' and the Sunrise auto-accept)
-    static async Task<(string res, bool member)> AcceptGroupInviteCore(GroupInvite g, string why)
+    static async Task<(string res, bool member)> AcceptGroupInviteCore(GroupInvite g, string why, bool hideInProfile = false)
     {
+        var activeBefore = client.Self.ActiveGroup;
         var bal0 = await BalanceAsync();
         Log("group", $"accepting group invite #{g.N} '{g.GroupName}' ({g.GroupId}) fee L${g.Fee} {why}{(g.Restored && !g.Redelivered ? " [restored invite: session may be stale]" : "")} balance_before={bal0?.ToString() ?? "?"}");
         client.Self.GroupInviteRespond(g.GroupId, g.Session, true); g.State = "accepted"; SaveOfferStore();
@@ -252,6 +268,7 @@ public static partial class Program
         var res = $"accepted group invite #{g.N} '{g.GroupName}' ({g.GroupId}); member now: {(member ? "yes" : "not yet")}{(fresh ? "" : " (group list not refreshed)")}" +
                   (member && after.TryGetValue(g.GroupId, out var gg) ? $", title '{gg.MemberTitle}'" : "") + $"; balance L${bal0?.ToString() ?? "?"} -> L${bal1?.ToString() ?? "?"}" +
                   (!member && g.Restored && !g.Redelivered ? "; this invite was restored after a relog and SL may no longer accept its session: ask the inviter to re-send" : "");
+        res += "; " + await GroupAfterJoin(g.GroupId, g.GroupName, activeBefore, member, hideInProfile, after);
         Log("group", res);
         return (res, member);
     }
@@ -361,41 +378,143 @@ public static partial class Program
         if (sub == "activate") return await GroupActivateCmd(a);
         if (sub == "invites") return a.Length > 1 && a[1] == "selftest" ? GroupInvitesSelfTest() : GroupInvitesText(a.Length > 1 && a[1] == "all");
         if (sub == "accept" || sub == "decline") return await GroupInviteRespondCmd(a, sub == "accept");
-        if ((sub == "info" || sub == "join") && a.Length >= 2 && UUID.TryParse(a[1], out var id))
+        if (sub == "join") return await GroupJoinCmd(a.Skip(1));
+        if (sub == "info" && a.Length >= 2 && UUID.TryParse(a[1], out var id))
         {
             var g = await FetchGroupProfile(id);
-            if (g == null) return $"no group profile reply for {id} within 15 s" + (sub == "join" ? "; NOT joining" : "");
+            if (g == null) return $"no group profile reply for {id} within 15 s";
             var gp = g.Value;
-            if (sub == "info") return GroupLine(gp) + $"\ncharter: {gp.Charter?.Replace("\n", " \\n ")}";
-            // join
-            var (cur, _) = await FetchCurrentGroups(8000);
-            if (cur.ContainsKey(id)) return $"already a member of '{gp.Name}' ({id}); nothing sent";
-            if (!gp.OpenEnrollment || gp.MembershipFee != 0)
-            {
-                Log("group", $"join REFUSED for '{gp.Name}' ({id}): open_enrollment={gp.OpenEnrollment} fee=L${gp.MembershipFee}");
-                return $"REFUSED: '{gp.Name}' open_enrollment={gp.OpenEnrollment} membership_fee=L${gp.MembershipFee} (join only if open and L$0); nothing sent";
-            }
-            var bal0 = await BalanceAsync();
-            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            void H(object s, GroupOperationEventArgs e) { if (e.GroupID == id) tcs.TrySetResult(e.Success); }
-            client.Groups.GroupJoinedReply += H;
-            bool? ok = null;
-            try
-            {
-                Log("group", $"joining '{gp.Name}' ({id}) open_enrollment=True fee=L$0 balance_before={bal0?.ToString() ?? "?"}");
-                client.Groups.RequestJoinGroup(id);
-                if (await Task.WhenAny(tcs.Task, Task.Delay(20000)) == tcs.Task) ok = tcs.Task.Result;
-            }
-            finally { client.Groups.GroupJoinedReply -= H; }
-            await Task.Delay(1500);
-            var (after, fresh) = await FetchCurrentGroups();
-            var bal1 = await BalanceAsync();
-            var member = after.ContainsKey(id);
-            Log("group", $"join '{gp.Name}' reply={(ok.HasValue ? (ok.Value ? "success" : "failure") : "none")} member_after={member} balance {bal0} -> {bal1}");
-            return $"join '{gp.Name}' ({id}): JoinGroupReply={(ok.HasValue ? (ok.Value ? "SUCCESS" : "FAILURE") : "no reply within 20 s")}; " +
-                   $"in current groups afterwards: {(member ? "yes" : "no")}{(fresh ? "" : " (group list not refreshed)")}; balance L${bal0?.ToString() ?? "?"} -> L${bal1?.ToString() ?? "?"}";
+            return GroupLine(gp) + $"\ncharter: {gp.Charter?.Replace("\n", " \\n ")}";
         }
-        return "usage: group list | group activate <none|group name|uuid> | group info <group uuid> | group join <group uuid> | group invites [all|selftest] | group accept <n|group name> [confirm] [force] | group decline <n|group name>";
+        return "usage: group list | group activate <none|group name|uuid> | group info <group uuid> | group join <group uuid|parcel> | group invites [all|selftest] | group accept <n|group name> [confirm] [force] [safe] | group decline <n|group name>";
+    }
+
+    // ---- group join (2026-11-30, David: connector group_join for the Xaara Community land group) ----------------------
+    // Rules: group profile first; REFUSE unless open enrollment and fee <= max_fee (default L$0, cap L$99); JoinGroupRequest; then the
+    // membership is hidden from my profile (SetGroupAcceptNotices list_in_profile=false) and checked on a fresh group list.
+    // Joining must NOT change my active group: ActivateGroup is never sent for the new group; if the server switched it,
+    // the previous active group is restored (the only ActivateGroup sent here).
+
+    // pure: which group 'group join <arg>' means. "parcel" / empty = the group of the parcel I stand on.
+    internal static (UUID? id, string why) GroupJoinTarget(string arg, UUID parcelGroup)
+    {
+        arg = (arg ?? "").Trim().Trim('"', '\'');
+        if (arg.Length == 0 || arg.Equals("parcel", StringComparison.OrdinalIgnoreCase) || arg.Equals("here", StringComparison.OrdinalIgnoreCase))
+            return parcelGroup == UUID.Zero ? (null, "the parcel I am on has no group") : (parcelGroup, "parcel group");
+        return UUID.TryParse(arg, out var u) && u != UUID.Zero ? (u, "uuid") : (null, $"'{arg}' is not a group uuid (or 'parcel')");
+    }
+
+    // pure: null = may join, else why not
+    // 2026-11-30 17:15-17:17 (David, any group): a fee may be paid up to max_fee (default and hard cap L$99; a max_fee above
+    // the cap is an error). A fee of L$100 or more is refused with the fee reported, so David can be asked.
+    internal const int GroupJoinMaxFeeCap = 99;
+    internal static string GroupMaxFeeError(int maxFee) =>
+        maxFee < 0 ? "max_fee cannot be negative" : maxFee > GroupJoinMaxFeeCap ? $"max_fee L${maxFee} is over the hard cap of L${GroupJoinMaxFeeCap}" : null;
+    internal static string GroupJoinBlock(bool alreadyMember, bool openEnrollment, int fee, int maxFee = GroupJoinMaxFeeCap) =>
+        GroupMaxFeeError(maxFee) is string e ? e :
+        alreadyMember ? "already a member" :
+        fee < 0 ? $"membership fee L${fee} is not a valid fee" :
+        fee > maxFee ? $"membership fee L${fee} is over max_fee L${maxFee}{(fee > GroupJoinMaxFeeCap ? " (L$100 or more needs David)" : "")}" :
+        !openEnrollment ? "enrollment is not open (invitation only)" : null;
+    // pure: 'group join <target> [max_fee=N]'
+    internal static (string target, int maxFee, string err) GroupJoinArgs(IEnumerable<string> words)
+    {
+        string target = ""; int max = GroupJoinMaxFeeCap;
+        foreach (var w in words ?? Array.Empty<string>())
+        {
+            var m = Regex.Match(w ?? "", @"^max_?fee=(-?\d+)$", RegexOptions.IgnoreCase);
+            if (m.Success) { if (!int.TryParse(m.Groups[1].Value, out max)) return ("", 0, "max_fee is not a number"); }
+            else if ((w ?? "").StartsWith("max", StringComparison.OrdinalIgnoreCase)) return ("", 0, $"bad max_fee '{w}' (max_fee=N)");
+            else target = w;
+        }
+        return (target, max, GroupMaxFeeError(max));
+    }
+
+    // pure: an invite is accepted on the safe path only with a known L$0 fee in both the invite and the group profile
+    internal static string GroupFeeBlock(int? inviteFee, int? profileFee, int maxFee = GroupJoinMaxFeeCap) =>
+        GroupMaxFeeError(maxFee) is string e ? e :
+        profileFee == null ? "the group profile did not answer, so the fee is unknown" :
+        profileFee < 0 || profileFee > maxFee ? $"membership fee L${profileFee} is over max_fee L${maxFee}{(profileFee > GroupJoinMaxFeeCap ? " (L$100 or more needs David)" : "")}" :
+        inviteFee is int f && (f < 0 || f > maxFee) ? $"the invite asks L${f}, over max_fee L${maxFee}{(f > GroupJoinMaxFeeCap ? " (L$100 or more needs David)" : "")}" : null;
+
+    // pure: what to do after a join. hide = send list_in_profile=false; restore = send ActivateGroup for the previous active group.
+    internal static (bool hide, bool restore) GroupAfterJoinPlan(bool member, bool hideWanted, bool listInProfileNow, UUID activeBefore, UUID activeNow) =>
+        (member && hideWanted && listInProfileNow, activeNow != activeBefore);
+
+    static async Task<string> GroupAfterJoin(UUID id, string name, UUID activeBefore, bool member, bool hideInProfile, Dictionary<UUID, Group> groups)
+    {
+        var parts = new List<string>();
+        bool listNow = member && groups.TryGetValue(id, out var g0) && g0.ListInProfile;
+        var (hide, restore) = GroupAfterJoinPlan(member, hideInProfile, listNow, activeBefore, client.Self.ActiveGroup);
+        if (hide)
+        {
+            bool notices = groups[id].AcceptNotices;
+            client.Groups.SetGroupAcceptNotices(id, notices, false);
+            Log("group", $"'{name}' ({id}): list_in_profile -> off (accept_notices stays {notices})");
+            await Task.Delay(2000);
+        }
+        if (restore)
+        {
+            Log("group", $"'{name}' ({id}): the server changed my active group to {client.Self.ActiveGroup}; restoring {(activeBefore == UUID.Zero ? "none" : activeBefore.ToString())}");
+            client.Groups.ActivateGroup(activeBefore);
+            for (int i = 0; i < 16 && client.Self.ActiveGroup != activeBefore; i++) await Task.Delay(500);
+        }
+        if (hide || restore || member)
+        {
+            var (fresh, ok) = await FetchCurrentGroups(8000);
+            if (member && hideInProfile)
+                parts.Add(fresh.TryGetValue(id, out var g1) ? $"list_in_profile={g1.ListInProfile}{(g1.ListInProfile ? " (STILL shown in my profile)" : " (hidden from my profile)")}" : "not in the fresh group list");
+            parts.Add($"active group {(client.Self.ActiveGroup == activeBefore ? "unchanged" : "CHANGED")} ({ActiveGroupLine(fresh)}){(ok ? "" : " (group list not refreshed)")}");
+        }
+        else parts.Add($"active group {(client.Self.ActiveGroup == activeBefore ? "unchanged" : "CHANGED")}");
+        return string.Join("; ", parts);
+    }
+
+    static async Task<string> GroupJoinCmd(IEnumerable<string> words)
+    {
+        var (arg, maxFee, err) = GroupJoinArgs(words);
+        if (err != null) { Log("group", $"join REFUSED: {err}"); return $"REFUSED: {err}; nothing sent"; }
+        UUID parcelGroup = UUID.Zero;
+        try { var sim = client.Network.CurrentSim; var pu = sim == null ? null : ParcelUnderMe(sim, client.Self.SimPosition); if (pu != null) parcelGroup = pu.GroupID; } catch { }
+        var (id, why) = GroupJoinTarget(arg, parcelGroup);
+        if (id is not UUID gid) return "nothing sent: " + why;
+        var p = await FetchGroupProfile(gid);
+        if (p == null) { Log("group", $"join {gid}: no group profile reply; NOT joining"); return $"REFUSED: no group profile reply for {gid} within 15 s; nothing sent"; }
+        return await GroupJoinCmd(gid, p.Value, maxFee);
+    }
+
+    static async Task<string> GroupJoinCmd(UUID id, Group gp, int maxFee)
+    {
+        var (cur, _) = await FetchCurrentGroups(8000);
+        var block = GroupJoinBlock(cur.ContainsKey(id), gp.OpenEnrollment, gp.MembershipFee, maxFee);
+        if (block != null)
+        {
+            Log("group", $"join REFUSED for '{gp.Name}' ({id}): {block} (open_enrollment={gp.OpenEnrollment} fee=L${gp.MembershipFee})");
+            return $"REFUSED: '{gp.Name}' ({id}): {block}; nothing sent";
+        }
+        var activeBefore = client.Self.ActiveGroup;
+        var bal0 = await BalanceAsync();
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void H(object s, GroupOperationEventArgs e) { if (e.GroupID == id) tcs.TrySetResult(e.Success); }
+        client.Groups.GroupJoinedReply += H;
+        bool? ok = null;
+        try
+        {
+            Log("group", $"joining '{gp.Name}' ({id}) open_enrollment=True fee=L${gp.MembershipFee} (max_fee L${maxFee}) balance_before={bal0?.ToString() ?? "?"} active_before={activeBefore}");
+            client.Groups.RequestJoinGroup(id);
+            if (await Task.WhenAny(tcs.Task, Task.Delay(20000)) == tcs.Task) ok = tcs.Task.Result;
+        }
+        finally { client.Groups.GroupJoinedReply -= H; }
+        await Task.Delay(1500);
+        var (after, fresh) = await FetchCurrentGroups();
+        var member = after.ContainsKey(id);
+        var post = await GroupAfterJoin(id, gp.Name, activeBefore, member, true, after);
+        var bal1 = await BalanceAsync();
+        var res = $"join '{gp.Name}' ({id}): JoinGroupReply={(ok.HasValue ? (ok.Value ? "SUCCESS" : "FAILURE") : "no reply within 20 s")}; " +
+                  $"member: {(member ? "yes" : "no")}{(fresh ? "" : " (group list not refreshed)")}; {post}; fee L${gp.MembershipFee}" +
+                  (bal0 is int b0 && bal1 is int b1 ? $", paid L${b0 - b1}" : "") + $"; balance L${bal0?.ToString() ?? "?"} -> L${bal1?.ToString() ?? "?"}";
+        Log("group", res);
+        return res;
     }
 
     // ---- picks ----------------------------------------------------------

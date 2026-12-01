@@ -136,6 +136,9 @@ public static partial class Program
         if (size < 0.3f) return 0;
         bool generic = n.Length == 0 || n.Equals("Object", StringComparison.OrdinalIgnoreCase) || n.Equals("Primitive", StringComparison.OrdinalIgnoreCase);
         if (!generic && RoamGroundWords.Any(k => RoamHasWord(n, k))) return 0;
+        // #14 (17:03:44 and 17:05:40 Bonifacio: 'Ceiling light', 4 m over her head inside a building, eyes rolled up): a
+        // fixture on a ceiling is never something to look at, whatever else its name says
+        if (!generic && RoamHasWord(n, "ceiling")) return 0;
         bool feature = !generic && RoamPoiWords.Any(k => n.Contains(k, StringComparison.OrdinalIgnoreCase));
         if (!generic && !feature && RoamStructureWords.Any(k => RoamHasWord(n, k))) return 0;
         if (feature) return 2f + MathF.Min(size, 10f) / 10f;
@@ -161,6 +164,21 @@ public static partial class Program
     // mildly interesting (under 2: no feature word) is short
     internal const float RoamLookMinInterest = 1f, RoamLookFeatureInterest = 2f;
     internal const int RoamLookPlainMaxS = 8;
+    // #14: a natural gaze: no look target more than 15 degrees above or 30 degrees below her eye line
+    internal const float RoamLookMaxUpDeg = 15f, RoamLookMaxDownDeg = 30f;
+    /// <summary>Pure (tested): is <paramref name="target"/> within a natural up/down gaze from her eyes (me + LookHeadAboveM)?</summary>
+    internal static bool RoamLookPitchOk(Vector3 me, Vector3 target)
+    {
+        float h = HDist(me, target), dz = target.Z - (me.Z + LookHeadAboveM);
+        float deg = MathF.Atan2(dz, MathF.Max(h, 0.01f)) * 180f / MathF.PI;
+        return deg <= RoamLookMaxUpDeg && deg >= -RoamLookMaxDownDeg;
+    }
+    // #14: a look ends when she is no longer in the region it was picked in (the region frame changed under it) or when the
+    // target is out of range (> 20 m) from where she stands now
+    internal static bool RoamLookStillValid(ulong pickedIn, ulong nowIn, (double x, double y) target, (double x, double y) me) =>
+        pickedIn == nowIn && D2(target, me) <= 20f;
+    static readonly List<UUID> roamLookRecent = new();   // the last objects looked at this session (not looked at again soon)
+    internal const int RoamLookRecentN = 4;
     /// <summary>Pure (tested): how long to hold a look at <paramref name="t"/> planned for <paramref name="planned"/> s.</summary>
     internal static int RoamLookHoldS(RoamPoi t, int planned) =>
         t.IsAvatar ? Math.Min(planned, 5) : t.Interest < RoamLookFeatureInterest ? Math.Min(planned, RoamLookPlainMaxS) : planned;
@@ -173,7 +191,8 @@ public static partial class Program
     {
         var avs = (avatars ?? Array.Empty<RoamPoi>()).Where(a => a.Id != skip && HDist(a.Pos, me) is >= 3f and <= 12f).ToList();
         if (avs.Count > 0 && r.NextDouble() < avatarChance) return avs[r.Next(avs.Count)];
-        var obj = (pois ?? Array.Empty<RoamPoi>()).Where(p => p.Id != skip && p.Interest >= RoamLookMinInterest && HDist(p.Pos, me) is >= 2f and <= 15f).ToList();
+        var obj = (pois ?? Array.Empty<RoamPoi>()).Where(p => p.Id != skip && p.Interest >= RoamLookMinInterest && HDist(p.Pos, me) is >= 2f and <= 15f
+                                                         && RoamLookPitchOk(me, p.Pos)).ToList();
         if (obj.Count == 0) return avs.Count > 0 && r.NextDouble() < 0.5 ? avs[r.Next(avs.Count)] : null;
         var w = obj.Select(p => p.Interest / (1f + HDist(p.Pos, me) / 5f)).ToList();
         double roll = r.NextDouble() * w.Sum();
@@ -226,7 +245,9 @@ public static partial class Program
     static async Task RoamPauseWithLooks(int pause, CancellationToken ct)
     {
         var t0 = DateTime.Now; var plan = RoamLookPlan(pause, roamRnd); int step = 0; UUID last = UUID.Zero;
-        (RoamPoi poi, DateTime until)? looking = null; DateTime lastSend = DateTime.MinValue;
+        (RoamPoi poi, DateTime until, ulong handle, (double x, double y) g)? looking = null; DateTime lastSend = DateTime.MinValue;
+        try
+        {
         while ((DateTime.Now - t0).TotalSeconds < pause && !ct.IsCancellationRequested)
         {
             if (roamPause == "chat") break;
@@ -239,27 +260,41 @@ public static partial class Program
                 var pois = RoamPoisNear(client.Network.CurrentSim, me, 15f);
                 try { await EnsureProperties(client.Network.CurrentSim, client.Network.CurrentSim.ObjectsPrimitives.Values.Where(p => p != null && p.ParentID == 0 && HDist(p.Position, me) <= 15f && p.Properties == null).Take(40).ToList()); } catch { }
                 pois = RoamPoisNear(client.Network.CurrentSim, me, 15f);
+                lock (roamLookRecent) pois = pois.Where(q => !roamLookRecent.Contains(q.Id)).ToList();
                 var pick = RoamPickLookTarget(pois, RoamAvatarPois(), me, roamRnd, skip: last);
                 if (pick is { } t)
                 {
                     last = t.Id;
                     int hold = RoamLookHoldS(t, len);
-                    looking = (t, DateTime.Now.AddSeconds(hold));
+                    var lookSim = client.Network.CurrentSim;
+                    looking = (t, DateTime.Now.AddSeconds(hold), lookSim?.Handle ?? 0, lookSim == null ? (0, 0) : RoamToGlobal(lookSim.Handle, t.Pos.X, t.Pos.Y));
+                    if (!t.IsAvatar) lock (roamLookRecent) { roamLookRecent.Add(t.Id); while (roamLookRecent.Count > RoamLookRecentN) roamLookRecent.RemoveAt(0); }
                     if (!t.IsAvatar) { try { client.Self.Movement.TurnToward(new Vector3(t.Pos.X, t.Pos.Y, me.Z)); } catch { } }
                     RoamLog($"look: {(t.IsAvatar ? "glance at avatar" : "object")} '{t.Name}' {HDist(t.Pos, me):F0} m away for {hold} s " +
                             $"({(t.IsAvatar ? "brief head turn, no body turn, not tracked" : $"interest {t.Interest:F1}, body turn + head look")}; look {step}/{plan.Count} of a {pause} s pause)");
                     if (t.IsAvatar) HeadTurnTo(t.Id, "roam glance");
                     lastSend = DateTime.Now;
-                    if (!t.IsAvatar) HeadTurnToPoint(t.Pos, "roam look");
+                    if (!t.IsAvatar && looking is { } l0) HeadTurnToGlobal(l0.g.x, l0.g.y, t.Pos.Z, "roam look");
                 }
                 else RoamLog($"look: nothing of interest within 15 m (look {step}/{plan.Count})");
             }
             if (looking is { } lk)
             {
-                if (DateTime.Now >= lk.until) looking = null;
-                else if (!lk.poi.IsAvatar && (DateTime.Now - lastSend).TotalSeconds >= 2) { HeadTurnToPoint(lk.poi.Pos, "roam look"); lastSend = DateTime.Now; }
+                var simNow = client.Network.CurrentSim; var pNow = client.Self.SimPosition;
+                bool valid = simNow != null && RoamLookStillValid(lk.handle, simNow.Handle, lk.g, RoamToGlobal(simNow.Handle, pNow.X, pNow.Y));
+                if (DateTime.Now >= lk.until || !valid)
+                {
+                    looking = null;
+                    if (!lk.poi.IsAvatar) HeadLookClear(valid ? "roam look done" : "roam look ended (region or distance changed)");
+                }
+                else if (!lk.poi.IsAvatar && (DateTime.Now - lastSend).TotalSeconds >= 2) { HeadTurnToGlobal(lk.g.x, lk.g.y, lk.poi.Pos.Z, "roam look"); lastSend = DateTime.Now; }
             }
             await Task.Delay(500, ct);
+        }
+        }
+        finally
+        {   // a pause cut short (chat, sit, cancel) never leaves her eyes on the last target
+            if (looking is { } lf && !lf.poi.IsAvatar) HeadLookClear("roam look stopped");
         }
     }
 

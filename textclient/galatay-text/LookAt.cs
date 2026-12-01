@@ -86,18 +86,53 @@ public static partial class Program
         return $"head turn to {av.Name} (Respond, 4 s)";
     }
 
-    // a position target (an object): clamped to 1.5 m from her head, FreeLook (2 s), no object id
+    // a position target (an object): clamped to 1.5 m from her head, FreeLook (2 s), no object id. regionPos is in the frame of
+    // the region she is in NOW; a target kept across time must be kept global (HeadTurnToGlobal).
     static string HeadTurnToPoint(Vector3 regionPos, string why)
+    {
+        var sim = client.Network.CurrentSim;
+        if (sim == null) return "no region";
+        var g = RoamToGlobal(sim.Handle, regionPos.X, regionPos.Y);
+        return HeadTurnToGlobal(g.x, g.y, regionPos.Z, why);
+    }
+
+    // roam #14 (17:03:44-17:05:57 live, eyes wrong in Bonifacio): the look target travels as a GLOBAL point, as LLHUDEffectLookAt
+    // does (setTargetPosGlobal; receivers use getPosAgentFromGlobal), and the 1.5 m head clamp is done in global metres, so
+    // her region frame can never be mixed with the target's
+    internal static (double x, double y, float z) ClampToHeadGlobal((double x, double y, float z) head, (double x, double y, float z) target, float max)
+    {
+        double dx = target.x - head.x, dy = target.y - head.y, dz = target.z - head.z, len = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        if (len <= max || len < 1e-4) return target;
+        double k = max / len;
+        return (head.x + dx * k, head.y + dy * k, (float)(head.z + dz * k));
+    }
+    internal const float LookHeadAboveM = 0.7f;
+    static string HeadTurnToGlobal(double gx, double gy, float gz, string why)
     {
         if (lookAtMode == "private") { Log("lookat", $"{why}: private mode, nothing sent"); return "private: nothing sent"; }
         if (!LoggedIn) return "not logged in";
-        var head = client.Self.SimPosition + new Vector3(0, 0, 0.7f);
-        var p = ClampToHead(head, regionPos, LookAtMaxFromHead);
+        var sim = client.Network.CurrentSim; if (sim == null) return "no region";
+        var me = client.Self.SimPosition; var mg = RoamToGlobal(sim.Handle, me.X, me.Y);
+        var head = (mg.x, mg.y, me.Z + LookHeadAboveM);
+        var p = ClampToHeadGlobal(head, (gx, gy, gz), LookAtMaxFromHead);
         Interlocked.Increment(ref ourEffectSends);
-        var me = client.Self.SimPosition; var g = client.Self.GlobalPosition;   // region -> global: her global position + the offset
-        client.Self.LookAtEffect(client.Self.AgentID, UUID.Zero, new Vector3d(g.X + p.X - me.X, g.Y + p.Y - me.Y, g.Z + p.Z - me.Z), LookAtType.FreeLook, LookAtEffectId);
-        Log("lookat", $"{why}: head turn toward {Fmt(regionPos)} (sent clamped {Fmt(p)}), FreeLook 2 s");
+        client.Self.LookAtEffect(client.Self.AgentID, UUID.Zero, new Vector3d(p.x, p.y, p.z), LookAtType.FreeLook, LookAtEffectId);
+        var tl = RoamFromGlobal(sim.Handle, gx, gy, gz); var pl = RoamFromGlobal(sim.Handle, p.x, p.y, p.z);
+        Log("lookat", $"{why}: head turn toward {Fmt(tl)} in {sim.Name}'s frame (global {gx:F1},{gy:F1}; sent clamped {Fmt(pl)}), FreeLook 2 s");
         return $"head turn toward the point (clamped to {LookAtMaxFromHead} m from my head)";
+    }
+
+    // the end of a look: a Clear LookAt (the viewers' own idle gaze takes over at once instead of after the 2 s FreeLook)
+    static void HeadLookClear(string why)
+    {
+        if (lookAtMode == "private" || !LoggedIn) return;
+        try
+        {
+            Interlocked.Increment(ref ourEffectSends);
+            client.Self.LookAtEffect(client.Self.AgentID, UUID.Zero, Vector3d.Zero, LookAtType.Clear, LookAtEffectId);
+            Log("lookat", $"{why}: look cleared");
+        }
+        catch { }
     }
 
     // `say` while someone nearby has been talking with her in the last minute: look at them

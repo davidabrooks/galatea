@@ -566,6 +566,15 @@ public static partial class Program
         };
         client.Self.IM += (s, e) => HandleIm(e.IM);
         client.Self.AlertMessage += (s, e) => { NoteAlertForSit(e.Message); Log("alert", e.Message); RoamNoteAlert(e.Message); };
+        // roam #15 (David 17:07: another avatar bumping into her while she walked slowly): the sim's MeanCollisionAlert
+        // (bump / push / physical object / selected object / scripted push) is logged, and noted in the roam log
+        client.Self.MeanCollision += (s, e) =>
+        {
+            var line = CollisionLine(e.Type.ToString(), e.Aggressor == UUID.Zero ? "?" : NameOf(e.Aggressor), e.Aggressor, e.Magnitude,
+                                     client.Network.CurrentSim?.Name, client.Self.SimPosition);
+            Log("collision", line);
+            if (RoamOn) RoamLog("collision: " + line);
+        };
         RlvHook();   // Rlv.cs
         HookRest();
     }
@@ -691,6 +700,10 @@ public static partial class Program
         client.Avatars.UUIDNameReply += (s, e) => { foreach (var kv in e.Names) Remember(kv.Value, kv.Key); };
         client.Friends.FriendshipOffered += (s, e) => { /* ignored on purpose (logged via IM handler) */ };
     }
+
+    // pure (tested): the log line for a MeanCollisionAlert
+    internal static string CollisionLine(string type, string who, UUID id, float magnitude, string region, Vector3 at) =>
+        $"{type} by {who} ({id}), magnitude {magnitude:F1}, at {Fmt(at)} in {region ?? "?"}";
 
     // pure (tests): the SL message when the same account logs in from somewhere else
     internal static bool KickedElsewhere(string msg) =>
@@ -1784,7 +1797,7 @@ public static partial class Program
   displayname get | displayname set <name>
   group list | group info <group uuid>   current groups / group profile (name, open enrollment, fee, members)
   group activate <none|group name|uuid>   set the active group (tag); saved to routes/_active-group.json and re-applied at each login
-  group join <group uuid>     joins ONLY if open enrollment and fee L$0 (profile checked first); reports JoinGroupReply + balance
+  group join <group uuid|parcel>  joins ONLY if open enrollment and fee L$0 (profile checked first); hides it from my profile; never changes my active group
   group invites [all|selftest] pending group invitations (group, inviter, role, fee, session); kept across restarts, urgent webhook; auto-accept ONLY 'Sunrise Suites' at L$0 from shadowknight.falconer/andyandroid (then sethome if in Peronaut)
   group accept <n|group name> [confirm] [force] | group decline <n|group name>   accept only David/Sophie/the Peronaut rental group; others need 'confirm' (David's OK); fee > L$0 or unknown needs 'force'
   pick list | pick info <pick id> | pick delete <pick id>   own profile picks

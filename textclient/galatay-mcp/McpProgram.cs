@@ -310,6 +310,13 @@ public sealed class SlTools
     public static Task<string> GroupsList() => R("group list");
     [McpServerTool(Name = "group_leave"), Description("Leave ONE group I am in, by its exact name or uuid (see groups_list). Logged; verified by a fresh group list. Ambiguous or unknown names send nothing.")]
     public static Task<string> GroupLeave([Description("exact group name or uuid")] string group) => R("group leave " + Clean(group));
+    [McpServerTool(Name = "group_join"), Description("Join ONE Second Life group by uuid, or 'parcel' for the group of the parcel I stand on. Group profile first: REFUSED (nothing sent) unless enrollment is open and the membership fee is at most max_fee (default = hard cap L$99); a fee of L$100+ is refused with the fee reported (ask David). A fee paid is logged. Then the membership is hidden from my profile (list in profile off) and checked on a fresh group list. Never makes it my active group: if the server switches it, the previous active group is restored. Logged.")]
+    public static Task<string> GroupJoin([Description("group uuid, or 'parcel' for the current parcel's group")] string group = "parcel",
+        [Description("most L$ I may pay as the membership fee (default and hard cap 99; more is rejected)")] int max_fee = 99) =>
+        R("group join " + Clean(group) + " max_fee=" + max_fee);
+    [McpServerTool(Name = "group_accept_invite"), Description("Accept ONE pending group invitation (number or group name from 'group invites'). Group profile first: REFUSED unless the profile answers and the fee is at most L$99 (L$100+ is refused with the fee reported, ask David); a fee paid is logged. Inviters other than David / Sophie need confirm=true (David's OK). Hidden from my profile afterwards; my active group is never changed (restored if the server switches it). Logged.")]
+    public static Task<string> GroupAcceptInvite([Description("invite number or exact group name")] string invite, [Description("true only with David's OK for an inviter not on the allow-list")] bool confirm = false) =>
+        R("group accept " + Clean(invite) + " safe" + (confirm ? " confirm" : ""));
     [McpServerTool(Name = "texture_save"), Description("READ-ONLY: download one texture by uuid and save it as a PNG under /workspace/secondlife/textures/ (e.g. to read a HUD's button labels).")]
     public static Task<string> TextureSave(string uuid) => R("texture save " + Clean(uuid));
     [McpServerTool(Name = "collar_stealth"), Description("Make my N° 9 collar invisible: its own menu About -> Stealth, pressed only if not already on. Changes nothing else. Skipped (collar untouched) on a parcel where my scripts cannot run; see collar_scripts.")]

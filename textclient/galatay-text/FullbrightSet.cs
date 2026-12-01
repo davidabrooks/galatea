@@ -47,7 +47,7 @@ public static partial class Program
         var before = FormatFullbright(pr.Textures, n);
         client.Objects.SetTextures(Sim, pr.LocalID, ApplyFullbright(pr.Textures, n, g.Faces, on));
         Log("fullbright", $"set local {pr.LocalID} obj {pr.ID} faces {(g.Faces == null ? "all" : string.Join(',', g.Faces))} -> {(on ? "on" : "off")}; BEFORE {before}");
-        await Task.Delay(Jitter.Of(1200));
+        await SimPace.Until(() => FormatFullbright(pr.Textures, n) != before, 1200);   // ends on the object update that shows it
         return $"fullbright {(on ? "on" : "off")} sent for local {pr.LocalID}\n  before: {before}\n  now:    {FormatFullbright(pr.Textures, n)}";
     }
 }

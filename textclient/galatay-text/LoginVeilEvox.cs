@@ -240,7 +240,7 @@ public static partial class Program
             if (seenAt == null && WornPrims().Any(p => AttachItemId(p) == EvoxHudItem)) seenAt = DateTime.Now;
             int w = VeilRecover.EvoxDetachWaitMs(seenAt is DateTime s0 ? (DateTime.Now - s0).TotalMilliseconds : null, (DateTime.Now - t).TotalMilliseconds);
             if (w <= 0) break;
-            await Task.Delay(Jitter.Of(Math.Min(w, 250)));
+            await SimPace.NextChange();   // wakes on the HUD's attach/detach (KillObject) or the fallback tick
         }
     }
 

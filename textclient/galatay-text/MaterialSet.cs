@@ -132,7 +132,7 @@ public static partial class Program
         using var t = new CancellationTokenSource(Jitter.Of(20000));
         var (resp, _) = await client.HttpCapsClient.PostAsync(cap, OSDFormat.Xml, MaterialRestorePayload(p.ID, before), t.Token);
         Log("material", $"undo local {p.LocalID} obj {p.ID}: HTTP {(int)resp.StatusCode} -> {FormatRenderMaterials(before, FaceCount(p))}");
-        await Task.Delay(Jitter.Of(2500));
+        await SimPace.Settle(2500);
         return $"undo HTTP {(int)resp.StatusCode}; now: {FormatRenderMaterials(p.RenderMaterials, FaceCount(p))}";
     }
 
@@ -167,7 +167,7 @@ public static partial class Program
         string msg = "";
         try { if (OSDParser.Deserialize(body) is OSDMap m) { if (m.ContainsKey("success")) ok = ok && m["success"].AsBoolean(); if (m.ContainsKey("message")) msg = m["message"].AsString(); } } catch { }
         Log("material", $"set local {p.LocalID} obj {p.ID} '{p.Properties?.Name}' faces {string.Join(',', faces)} -> {(a.Asset == UUID.Zero ? "none" : a.Asset)}{(a.BaseTex == UUID.Zero ? "" : " basetex " + a.BaseTex)}{(a.OverrideJson == null ? "" : " override " + a.OverrideJson)}: HTTP {http} ok={ok} {msg}; BEFORE {before}");
-        await Task.Delay(Jitter.Of(2500));
+        await SimPace.Settle(2500);
         return $"{(ok ? "applied" : "FAILED")} {(a.Asset == UUID.Zero ? "none (cleared)" : a.Asset.ToString())} on local {p.LocalID} '{p.Properties?.Name}' faces {string.Join(',', faces)} (HTTP {http}{(msg.Length > 0 ? ", " + msg : "")})\n" +
                $"  before: {before}\n  now:    {FormatRenderMaterials(p.RenderMaterials, n)}\n  undo:   material undo {p.LocalID}";
     }

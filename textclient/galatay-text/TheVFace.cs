@@ -82,7 +82,7 @@ public static partial class Program
             var m = LoadTheVFaceMap();
             theVFaceOn = true; theVFacePose = PoseKeyNow();   // also when unmapped: one log line per adult pose, not one per tick
             if (m.Pleasure == null) { Log("thev", $"face: Pure Pleasure button not mapped in {TheVFaceFile}; skipped ({why})"); return; }
-            foreach (var o in m.Open) { await TheVTouch(o); await Task.Delay(Jitter.Of(700)); }
+            foreach (var o in m.Open) { await TheVTouch(o); await SimPace.Settle(700); }
             Log("thev", $"face: Pure Pleasure {(restart ? "RESTART" : "ON")} ({why}): " + (await TheVTouch(m.Pleasure)).Split('\n')[0]);
         }
         catch (Exception ex) { Log("thev", "face start failed: " + ex.GetBaseException().Message); }

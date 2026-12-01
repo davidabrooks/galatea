@@ -224,11 +224,7 @@ public static partial class Program
     // showed an empty Landmarks folder. Wait (max 15 s) for the cap; null = ok, else an error text instead of a false "0 landmarks".
     static async Task<string> WaitInventoryCap(CancellationToken ct)
     {
-        for (int i = 0; i < 30; i++)
-        {
-            if (client.Network.CurrentSim?.Caps?.CapabilityURI("FetchInventoryDescendents2") != null) return null;
-            await Task.Delay(Jitter.Of(500), ct);
-        }
+        if (await SimPace.Until(() => client.Network.CurrentSim?.Caps?.CapabilityURI("FetchInventoryDescendents2") != null, 15000, ct)) return null;   // ends the moment the cap shows
         return $"inventory not reachable yet: region {client.Network.CurrentSim?.Name ?? "?"} has no FetchInventoryDescendents2 capability (still loading after a teleport?); try again in a few seconds";
     }
 
@@ -295,7 +291,7 @@ public static partial class Program
                   made = await client.Inventory.CreateItemAsync(folder, name, desc, AssetType.Landmark, UUID.Zero, InventoryType.Landmark, PermissionMask.All, t.Token); }
             catch (Exception ex) { err = ex.GetBaseException().Message; }
             if (made == null) { Log("landmark", $"create '{name}' at {region} {P3(pos)} FAILED {err}"); return $"landmark create failed {err}"; }
-            await Task.Delay(Jitter.Of(1500), ct);
+            await SimPace.Settle(1500, ct);
             var lm = await LandmarkAsset(await FetchItemRO(made.UUID, ct) ?? made, ct);
             Log("landmark", $"created '{name}' item {made.UUID} at {region} {P3(pos)}; stored {(lm == null ? "?" : P3(lm.Position))}");
             return $"landmark '{name}' created (item {made.UUID}) at {region} {P3(pos)}; stored position {(lm == null ? "(asset not readable yet)" : P3(lm.Position))}";
@@ -325,7 +321,7 @@ public static partial class Program
             var block = RobeTpBlock(rname, robeOn, force);
             if (block != null) { Log("robe", $"WARNING landmark tp '{it.Name}' -> {rname} {block} ({robeHow})"); return block; }
             followId = UUID.Zero;
-            if (client.Self.SittingOn != 0) { StandFaceFirst(); await Task.Delay(Jitter.Of(1500), ct); }
+            if (client.Self.SittingOn != 0) { StandFaceFirst(); await UntilStood(1500, ct); }
             var from = $"{client.Network.CurrentSim?.Name} {P3(client.Self.SimPosition)}";
             bool ok;
             if (byPos)
@@ -335,7 +331,7 @@ public static partial class Program
                 ok = await client.Self.TeleportAsync(handle, lm.Position, look, ct);
             }
             else ok = await client.Self.TeleportAsync(it.AssetUUID, ct);
-            await Task.Delay(Jitter.Of(2500), ct);
+            await SimPace.Settle(2500, ct);
             var now = client.Self.SimPosition; var nowR = client.Network.CurrentSim?.Name;
             float miss = string.Equals(nowR, rname, StringComparison.OrdinalIgnoreCase) ? Vector3.Distance(now, lm.Position) : float.NaN;
             var res = $"landmark tp ({(byPos ? "exact position" : "landmark")}) '{it.Name}' -> {rname} {P3(lm.Position)}: {(ok ? "ok" : "FAILED " + client.Self.TeleportMessage)}; from {from}; now {nowR} {P3(now)}" +
@@ -510,7 +506,7 @@ public static partial class Program
             using (var t = CancellationTokenSource.CreateLinkedTokenSource(ct)) { t.CancelAfter(Jitter.Of(20000)); made = await client.Inventory.CreateLinkAsync(cof.UUID, shape.UUID, shape.Name, links.FirstOrDefault()?.Description ?? "", shape.InventoryType, UUID.Random(), t.Token); }
             if (made == null) return $"COF link re-create FAILED (COF v{v0}; rebake may not show the change until relog)";
             if (links.Count > 0) await client.Inventory.RemoveItemsAsync(links.Select(l => l.UUID), ct);
-            await Task.Delay(Jitter.Of(1000), ct);
+            await SimPace.Settle(1000, ct);
             await ReadFolderRO(cof.UUID, ct);
             int v1 = CofVersion(cof.UUID);
             Log("shape", $"COF link for '{shape.Name}' re-created {made.UUID} (old {string.Join(",", links.Select(l => l.UUID))}); COF v{v0} -> v{v1}");
@@ -595,8 +591,7 @@ public static partial class Program
                 how = "AIS";
             }
             else { client.Inventory.RequestUpdateItems(new List<InventoryItem> { item }, tid); updated = true; how = "UDP"; }
-            await Task.Delay(Jitter.Of(2000), ct);
-            var check = await FetchItemRO(item.UUID, ct);
+            var check = await SimPace.ReadUntil(() => FetchItemRO(item.UUID, ct), c => c != null && c.AssetUUID != item.AssetUUID && c.AssetUUID != UUID.Zero, 4000, ct);   // ends when the new asset shows
             bool assetChanged = check != null && check.AssetUUID != item.AssetUUID && check.AssetUUID != UUID.Zero;
             if (assetChanged)
             {

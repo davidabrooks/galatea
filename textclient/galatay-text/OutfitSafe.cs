@@ -295,7 +295,7 @@ public static partial class Program
                 var have = WornPrims().Select(AttachItemId).ToHashSet();
                 if (attach.All(have.Contains)) break;
             }
-            await Task.Delay(1500, ct);
+            await SimPace.Settle(1500, ct);
             // verify the layers really came off; retry once (COF link + wearable), then report
             var removedIds = removeCloth.Select(r => r.UUID).ToHashSet();
             for (int k = 0; k < 2 && removedIds.Count > 0; k++)
@@ -307,7 +307,7 @@ public static partial class Program
                 foreach (var it in again) await RemoveCofLinksForItem(it.UUID, "outfit swap (retry)", ct);
                 client.Appearance.RemoveFromOutfit(again);
                 sb.AppendLine($"  layer retry off: {string.Join(", ", again.Select(a => "'" + a.Name + "'"))}");
-                await Task.Delay(3000, ct);
+                await SimPace.Settle(3000, ct);
             }
             // verify the new layers really went on; add once more (2026-10-08: the removal retry re-sent a stale wearables
             // list and dropped the just-added '<Alpha mask> Chill Shorts - Maitreya')
@@ -320,16 +320,16 @@ public static partial class Program
                 if (k == 1) { sb.AppendLine($"  WARNING layers still not worn after retry: {string.Join(", ", again.Select(a => a.Name))}"); break; }
                 client.Appearance.AddToOutfit(again, false);
                 sb.AppendLine($"  layer retry on: {string.Join(", ", again.Select(a => "'" + a.Name + "'"))}");
-                await Task.Delay(3000, ct);
+                await SimPace.Settle(3000, ct);
             }
             var cofSync = await CofSyncAddMissing(ct, removedIds, addCloth.Select(c => c.UUID).Concat(tBody.Select(b => b.UUID)));
             // body parts actually worn? (the library's list after the bake) -> re-send once
             try
             {
-                await Task.Delay(1500, ct);
+                await SimPace.Settle(1500, ct);
                 var haveB = client.Appearance.GetWearables().Select(w => w.ItemID).ToHashSet();
                 var missB = tBody.Where(b => !haveB.Contains(b.UUID)).Cast<InventoryItem>().ToList();
-                if (missB.Count > 0) { client.Appearance.AddToOutfit(missB, true); sb.AppendLine($"  body part retry on: {string.Join(", ", missB.Select(b => "'" + b.Name + "'"))}"); await Task.Delay(2000, ct); await client.Appearance.RequestSetAppearance(true); }
+                if (missB.Count > 0) { client.Appearance.AddToOutfit(missB, true); sb.AppendLine($"  body part retry on: {string.Join(", ", missB.Select(b => "'" + b.Name + "'"))}"); await SimPace.Settle(2000, ct); await client.Appearance.RequestSetAppearance(true); }
             }
             catch (Exception ex) { Log("outfit", "body part check: " + ex.Message); }
             sb.AppendLine("  " + cofSync);
@@ -500,11 +500,11 @@ public static partial class Program
 
     static async Task<Primitive> WaitWornItem(UUID item, int ms, CancellationToken ct)
     {
-        for (int i = 0; i < ms / 250; i++)
+        for (var until = DateTime.UtcNow.AddMilliseconds(SimPace.Ms(ms)); DateTime.UtcNow < until;)   // wakes on attachment updates; deadline stretched
         {
             var p = WornPrims().FirstOrDefault(x => AttachItemId(x) == item);
             if (p != null) return p;
-            await Task.Delay(250, ct);
+            await SimPace.NextChange(ct);
         }
         return null;
     }
@@ -523,7 +523,7 @@ public static partial class Program
         var root = await WaitWornItem(hud.UUID, 15000, ct);
         if (root == null) return $"'{hud.Name}' did not attach within 15 s";
         sb.Append($"'{hud.Name}': attached; ");
-        await Task.Delay(3000, ct); // HUD scripts: 'HUD ready'
+        await SimPace.Settle(3000, ct); // HUD scripts: 'HUD ready'
         // the clothing must be on and rezzed, or a change can never be seen
         for (int i = 0; i < 20 && SnapshotTextures(clothingItems).Count == 0; i++) await Task.Delay(500, ct);
         var prims = LinkPrims(root); await EnsureProperties(Sim, prims);
@@ -551,7 +551,7 @@ public static partial class Program
                     else { client.Self.Grab(target.LocalID, Vector3.Zero, Vector3.Zero, Vector3.Zero, 0, Vector3.Zero, Vector3.Zero, Vector3.Zero); client.Self.DeGrab(target.LocalID); }
                     int changed = 0;
                     for (int i = 0; i < 10 && changed == 0; i++) { await Task.Delay(500, ct); changed = TexIdsChanged(before, SnapshotTextures(clothingItems)).Count; }
-                    if (changed > 0) await Task.Delay(1000, ct);
+                    if (changed > 0) await SimPace.Settle(1000, ct);
                     SaveHudLastItems(hud.UUID, clothingItems, newPick: false); // these items now show it: next re-dress skips the HUD
                     sb.Append($"kept remembered '{last}' ({(changed > 0 ? $"re-applied, {changed} prim(s) changed" : "already showing")}); ");
                     Log("hud", $"'{hud.Name}' keep remembered '{last}': {(changed > 0 ? $"re-applied, {changed} prims changed" : "already showing")}");
@@ -585,7 +585,7 @@ public static partial class Program
                 }
                 applied = changed > 0;
                 { var aft = SnapshotTextures(clothingItems); foreach (var lid in TexIdsChanged(before, aft)) Log("hud", $"'{hud.Name}' prim {lid} faces {before[lid]} -> {aft[lid]}"); }
-                if (applied) { await Task.Delay(1000, ct); SaveHudLastPick(hud.UUID, pick.Label); SaveHudLastItems(hud.UUID, clothingItems, newPick: true); } // let multi-prim pieces finish
+                if (applied) { await SimPace.Settle(1000, ct); SaveHudLastPick(hud.UUID, pick.Label); SaveHudLastItems(hud.UUID, clothingItems, newPick: true); } // let multi-prim pieces finish
                 var how = pick.UsesSt ? $"face {pick.Face} st {pick.S:F3},{pick.T:F3}" : $"link {pick.Link} local {pick.Local}";
                 sb.Append($"picked '{pick.Label}' (of {opts.Count}{(last != null ? $", last was '{last}'" : "")}) -> {(applied ? $"applied ({changed} prim(s) changed texture)" : "no visible change")}; ");
                 Log("hud", $"'{hud.Name}' pick '{pick.Label}' {how}: {(applied ? $"applied, {changed} prims changed" : "no change seen")}");
@@ -596,7 +596,7 @@ public static partial class Program
         {
             if (!WornPrims().Any(p => AttachItemId(p) == hud.UUID)) { if (k == 0) await Task.Delay(500, ct); else break; }
             if (WornPrims().Any(p => AttachItemId(p) == hud.UUID)) await DetachItemAsync(hud.UUID, "wear remove");
-            await Task.Delay(6000, ct);
+            await SimPace.Settle(6000, ct);
         }
         bool still = WornPrims().Any(p => AttachItemId(p) == hud.UUID);
         sb.Append(still ? "HUD STILL ATTACHED" : "HUD detached (verified)");
@@ -725,7 +725,7 @@ public static partial class Program
         var folder = await FindOutfitFolder(name, ct);
         if (folder == null) return $"no outfit '{name}' under My Outfits";
         var r = await OutfitWearSafe(folder, ct);
-        await Task.Delay(2000, ct);
+        await SimPace.Settle(2000, ct);
         var h = await OutfitClothingHuds(folder, ct, keepColor);
         return r + "\n" + h;
     }

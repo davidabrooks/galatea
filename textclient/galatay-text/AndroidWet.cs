@@ -63,7 +63,7 @@ public static partial class Program
             var (pa, known) = await WornBodySignals();
             d = AndroidLoginDecision(pa, known, LastNamedOutfitSignals(), DateTime.UtcNow - t0, max);
             if (d != "wait" || !LoggedIn) break;
-            await Task.Delay(5000);
+            await SimPace.Settle(5000);
         }
         Log("outfit-daily", $"android check at login: {d} (last named '{lastNamedOutfit ?? "-"}', current '{currentOutfit ?? "-"}', waited {(DateTime.UtcNow - t0).TotalSeconds:F0} s)");
         return d == "android";

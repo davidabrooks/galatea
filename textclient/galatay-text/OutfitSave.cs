@@ -245,7 +245,7 @@ public static partial class Program
         if (rootKids.Any(k => k.UUID == fid) || moKids.Any(k => k.UUID == fid)) return sb + $"ABORT: CreateFolder returned an EXISTING folder {fid}; nothing linked";
         Log("outfit", $"created outfit folder '{name}' {fid} under My Outfits {myOutfits.UUID}");
         sb.AppendLine($"created folder '{name}' {fid} (type Outfit) under My Outfits");
-        await Task.Delay(3000, ct);
+        await SimPace.Settle(3000, ct);
         foreach (var p in plan)
         {
             InventoryItem made = null; string err = "";
@@ -254,7 +254,7 @@ public static partial class Program
             sb.AppendLine(made != null ? $"  linked '{p.Name}' -> {p.Target} (link {made.UUID})" : $"  LINK FAILED '{p.Name}' -> {p.Target} {err}");
             Log("outfit", made != null ? $"link '{p.Name}' -> {p.Target} ok ({made.UUID})" : $"link '{p.Name}' -> {p.Target} FAILED {err}");
         }
-        await Task.Delay(3000, ct);
+        await SimPace.Settle(3000, ct);
         var back = (await ReadFolderRO(fid, ct)).Where(k => k.ParentUUID == fid).OfType<InventoryItem>().OrderBy(k => k.Name).ToList();
         sb.AppendLine($"read back '{name}' {fid}: {back.Count} entries");
         foreach (var k in back) sb.AppendLine($"  '{k.Name}' {k.AssetType}/{k.InventoryType} -> {k.AssetUUID} desc '{k.Description}'");

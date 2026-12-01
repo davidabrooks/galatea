@@ -209,7 +209,7 @@ public static partial class Program
                     case LegStep.RebakeNow: await RebakeNow("undress (tub)"); break;
                 }
             if (layers.Count > 0) sb.Append($"layers off: {string.Join(", ", layers.Select(l => "'" + l.Name + "'"))}; bake asked at +{(DateTime.Now - t0).TotalSeconds:F1} s");
-            await Task.Delay(1000, ct);
+            await SimPace.Settle(1000, ct);
             // 2026-10-14 15:07: only the COF links went; the Bimbette alphas stayed worn ("wearables (no COF link)"), likely
             // racing the login outfit. Verify against the wearables actually worn and remove leftovers again (3 tries).
             for (int tryN = 1; tryN <= 3 && layers.Count > 0; tryN++)
@@ -219,7 +219,7 @@ public static partial class Program
                 if (left.Count == 0) { if (tryN > 1) sb.Append("; verified: layers gone"); break; }
                 var li = layers.Where(l => left.Contains(l.UUID)).ToList();
                 WLog($"UNDRESS verify {tryN}/3: still worn {string.Join(", ", li.Select(l => "'" + l.Name + "'"))}; removing again");
-                client.Appearance.RemoveFromOutfit(li); await RebakeNow("undress verify"); await Task.Delay(2000, ct);
+                client.Appearance.RemoveFromOutfit(li); await RebakeNow("undress verify"); await SimPace.Settle(2000, ct);
                 if (tryN == 3)
                 {
                     try { worn = client.Appearance.GetWearables().Select(w => w.ItemID).ToList(); } catch { }
@@ -259,7 +259,7 @@ public static partial class Program
         {
             if (AtChangeSpot(client.Self.SimPosition, spot.Value)) return true;
             try { await WalkLeg(spot.Value, 0.5f, "change spot (" + why + ")", ct, precise: true); } catch (OperationCanceledException) { throw; } catch (Exception ex) { WLog("change spot walk: " + ex.GetBaseException().Message); }
-            await Task.Delay(800, ct);
+            await SimPace.Settle(800, ct);
         }
         var ok = AtChangeSpot(client.Self.SimPosition, spot.Value);
         WLog($"change spot for {why}: {(ok ? "reached" : "NOT reached")} (at {V(client.Self.SimPosition)}, spot {V(spot.Value)})");

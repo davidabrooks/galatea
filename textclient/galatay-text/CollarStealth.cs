@@ -20,11 +20,11 @@ public static partial class Program
     static async Task<ScriptDialogEventArgs> CollarDialogAfter(ScriptDialogEventArgs prev, int ms)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        for (int i = 0; i < ms / 250; i++)
+        for (var until = DateTime.UtcNow.AddMilliseconds(SimPace.Ms(ms)); DateTime.UtcNow < until;)   // wakes on the dialog itself (SimPace.cs)
         {
             var d = lastDialog;
             if (d != null && !ReferenceEquals(d, prev) && d.ObjectName == "Collar" && d.OwnerID == client.Self.AgentID) { CollarLatencyNote((int)sw.ElapsedMilliseconds); return d; }
-            await Task.Delay(250);
+            await SimPace.NextChange();
         }
         return null;
     }
@@ -68,12 +68,12 @@ public static partial class Program
     static async Task<ScriptDialogEventArgs> CollarDialogWhere(ScriptDialogEventArgs prev, Func<ScriptDialogEventArgs, bool> ok, int ms)
     {
         var seen = prev;
-        for (int i = 0; i < ms / 250; i++)
+        for (var until = DateTime.UtcNow.AddMilliseconds(SimPace.Ms(ms)); DateTime.UtcNow < until;)   // wakes on the dialog itself (SimPace.cs)
         {
             var d = lastDialog;
             if (d != null && !ReferenceEquals(d, seen) && d.ObjectName == "Collar" && d.OwnerID == client.Self.AgentID)
             { if (ok(d)) return d; seen = d; }
-            await Task.Delay(250);
+            await SimPace.NextChange();
         }
         return null;
     }
@@ -205,7 +205,7 @@ public static partial class Program
         if (!IsAndroidOutfit(outfit)) { outfitPostSteps = ears; return; }
         outfitPostSteps = Task.WhenAll(ears, Task.Run(async () =>
         {
-            try { await Task.Delay(6000); var r = await CollarStealthOn("outfit " + outfit); if (!CollarSkippedForScripts(r)) Log("collar", $"android outfit '{outfit}': " + r); }
+            try { await SimPace.Settle(6000); var r = await CollarStealthOn("outfit " + outfit); if (!CollarSkippedForScripts(r)) Log("collar", $"android outfit '{outfit}': " + r); }
             catch (Exception ex) { Log("collar", "stealth after outfit failed: " + ex.GetBaseException().Message); }
         }));
     }

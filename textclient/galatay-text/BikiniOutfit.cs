@@ -102,7 +102,7 @@ public static partial class Program
         var prev = src.Name;
         client.Inventory.UpdateFolderProperties(src.UUID, src.ParentUUID, newName, src.PreferredType);
         Log("outfit", $"renamed My Outfits '{prev}' -> '{newName}' ({src.UUID})");
-        await Task.Delay(800, ct);
+        await SimPace.Settle(800, ct);
         var again = (await ReadFolderRO(mo.UUID, ct)).OfType<InventoryFolder>().FirstOrDefault(f => f.UUID == src.UUID);
         return again != null && again.Name == newName
             ? $"renamed outfit '{prev}' -> '{newName}' ({src.UUID}); undo: outfit rename \"{newName}\" \"{prev}\""
@@ -154,7 +154,7 @@ public static partial class Program
         if (folder != null)
         {
             sb.AppendLine(await OutfitWearNamed(folder.Name, replace: true));
-            await Task.Delay(3000, ct);
+            await SimPace.Settle(3000, ct);
         }
         else
         {
@@ -163,7 +163,7 @@ public static partial class Program
             sb.AppendLine(await WearOpsCmd("wear", new[] { "add", BikiniTopItem.ToString() }));
             sb.AppendLine(await WearOpsCmd("wear", new[] { "add", BikiniPantiesItem.ToString() }));
             sb.AppendLine(await ClothedAlphasOff("bikini", ct));
-            await Task.Delay(2000, ct);
+            await SimPace.Settle(2000, ct);
         }
         sb.AppendLine(await BikiniHudRandomize(ct));
         RememberNamedOutfit("Bikini");

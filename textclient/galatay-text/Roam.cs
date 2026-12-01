@@ -823,11 +823,22 @@ public static partial class Program
             startDepth = RoamVoidEdgeDepth(startLocal.X, startLocal.Y, startRegion.Sx, startRegion.Sy, RoamEdgeMarginM, se.w, se.e, se.s, se.n);
         }
         const float step = 6f;
+        var samples = new List<(double gx, double gy)>();
         for (float ox = -radius; ox <= radius; ox += step)
         for (float oy = -radius; oy <= radius; oy += step)
         {
-            double gx = centre.x + ox, gy = centre.y + oy;
             if (MathF.Sqrt(ox * ox + oy * oy) > radius) continue;
+            samples.Add((centre.x + ox, centre.y + oy));
+        }
+        // 1.5-4 m rings around each point of interest: the 6 m grid often misses a 2.5 m-wide ring
+        if (pois != null)
+            foreach (var q in pois)
+                samples.AddRange(RoamPoiStopSamples(q, centre, radius));
+        var seen = new HashSet<(int, int)>();
+        foreach (var (gx, gy) in samples)
+        {
+            int kx = (int)Math.Round(gx * 4), ky = (int)Math.Round(gy * 4);
+            if (!seen.Add((kx, ky))) continue;
             float dist = D2(start, (gx, gy));
             if (dist < RoamMinLegM) continue;   // #12: a stop closer than the minimum leg is never walked to
             rejects.Considered++;
@@ -850,6 +861,7 @@ public static partial class Program
             // null (geometry tests) = no POI rule
             var why = pois == null ? null : RoamBestStopPoi(pois, gx, gy, z);
             if (pois != null && why == null) { rejects.Add(RoamRejNoPoi); continue; }
+            if (RoamStopTooCloseToAvatar(gx, gy, avatars)) { rejects.Add(RoamRejStopAvatar); continue; }
 
             float pathLen = dist;
             (double x, double y) At(float d)

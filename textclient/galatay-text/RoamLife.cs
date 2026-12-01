@@ -20,7 +20,9 @@ public static partial class Program
     // RoamRecentAvoidM of the last RoamRecentStops stops, and not heading back within RoamNoReverseDeg of the way she came.
     internal const int RoamRecentStops = 6;
     internal const float RoamRecentAvoidM = 8f, RoamAvatarClearM = 3f, RoamMinLegM = 12f, RoamNoReverseDeg = 60f;
-    internal const float RoamPoiNearMinM = 2.5f, RoamPoiNearMaxM = 8f, RoamPoiBonus = 6f;
+    // 2026-11-30 evening (David: 8 m is the far end of a visit; 1.5-4 m reads as going to the thing).
+    // A stop uses this range from the object's outside (RadiusM, 0 if unknown) so 1.5 m is never inside a big object.
+    internal const float RoamPoiNearMinM = 1.5f, RoamPoiNearMaxM = 4f, RoamPoiBonus = 6f;
     internal const double RoamSitChance = 0.35, RoamSitCooldownS = 300;
     internal const int RoamSitMinS = 60, RoamSitMaxS = 300;
     internal const float RoamSeatLegM = 8f, RoamSeatOthersM = 4f, RoamLookAvatarChance = 0.15f;
@@ -173,15 +175,20 @@ public static partial class Program
     // stops): unnamed and plain-named builds (interest under 1) are never look targets, and a look at something only
     // mildly interesting (under 2: no feature word) is short
     internal const float RoamLookMinInterest = 1f, RoamLookFeatureInterest = 2f;
+    // 1 m (was 2 m) so a 1.5-4 m stop can still look at what it was for
+    internal const float RoamLookNearMinM = 1f, RoamLookNearMaxM = 15f;
     internal const int RoamLookPlainMaxS = 8;
     // #14: a natural gaze: no look target more than 15 degrees above or 30 degrees below her eye line
     internal const float RoamLookMaxUpDeg = 15f, RoamLookMaxDownDeg = 30f;
+    // close visits (1.5 m): a bench or low sign sits below the eyes; 55° at 1.5 m reaches ~2.1 m down (a seat on the support).
+    // general looks keep 30°. the 15° up limit is unchanged (a tower overhead is still not a reason to stop).
+    internal const float RoamStopLookMaxDownDeg = 55f;
     /// <summary>Pure (tested): is <paramref name="target"/> within a natural up/down gaze from her eyes (me + LookHeadAboveM)?</summary>
-    internal static bool RoamLookPitchOk(Vector3 me, Vector3 target)
+    internal static bool RoamLookPitchOk(Vector3 me, Vector3 target, float maxUpDeg = RoamLookMaxUpDeg, float maxDownDeg = RoamLookMaxDownDeg)
     {
         float h = HDist(me, target), dz = target.Z - (me.Z + LookHeadAboveM);
         float deg = MathF.Atan2(dz, MathF.Max(h, 0.01f)) * 180f / MathF.PI;
-        return deg <= RoamLookMaxUpDeg && deg >= -RoamLookMaxDownDeg;
+        return deg <= maxUpDeg && deg >= -maxDownDeg;
     }
     // #14: a look ends when she is no longer in the region it was picked in (the region frame changed under it) or when the
     // target is out of range (> 20 m) from where she stands now
@@ -201,7 +208,7 @@ public static partial class Program
     {
         var avs = (avatars ?? Array.Empty<RoamPoi>()).Where(a => a.Id != skip && HDist(a.Pos, me) is >= 3f and <= 12f).ToList();
         if (avs.Count > 0 && r.NextDouble() < avatarChance) return avs[r.Next(avs.Count)];
-        var obj = (pois ?? Array.Empty<RoamPoi>()).Where(p => p.Id != skip && p.Interest >= RoamLookMinInterest && HDist(p.Pos, me) is >= 2f and <= 15f
+        var obj = (pois ?? Array.Empty<RoamPoi>()).Where(p => p.Id != skip && p.Interest >= RoamLookMinInterest && HDist(p.Pos, me) is >= RoamLookNearMinM and <= RoamLookNearMaxM
                                                          && RoamLookPitchOk(me, p.Pos)).ToList();
         if (obj.Count == 0) return avs.Count > 0 && r.NextDouble() < 0.5 ? avs[r.Next(avs.Count)] : null;
         var w = obj.Select(p => p.Interest / (1f + HDist(p.Pos, me) / 5f)).ToList();

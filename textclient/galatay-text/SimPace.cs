@@ -99,6 +99,28 @@ internal static class SimPace
         }
     }
 
+    /// <summary>Read-back gap bounds for <see cref="ReadUntil"/>: first re-read after 250 ms, doubling to 2 s (each jittered).</summary>
+    internal const int ReadGapMinMs = 250, ReadGapMaxMs = 2000;
+
+    /// <summary>(a) Read-back after a write: read at once and again (250 ms doubling to 2 s gaps, jittered) until <paramref name="done"/> says
+    /// the change shows, or the nominal deadline (stretched by server speed, jittered) passes. Returns the last read either way.
+    /// Replaces "write, sleep a fixed 1.5-2 s, read once".</summary>
+    internal static async Task<T> ReadUntil<T>(Func<Task<T>> read, Func<T, bool> done, int nominalDeadlineMs, CancellationToken ct = default)
+    {
+        var until = DateTime.UtcNow.AddMilliseconds(Jitter.Of(Ms(nominalDeadlineMs)));
+        int gap = ReadGapMinMs;
+        while (true)
+        {
+            var v = await read();
+            bool ok; try { ok = done(v); } catch { ok = false; }
+            var left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
+            if (ok || left <= 0) return v;
+            int wait = Jitter.Of(Math.Min(gap, left));
+            await Task.Delay(wait, ct);
+            gap = Math.Min(gap * 2, ReadGapMaxMs);
+        }
+    }
+
     /// <summary>When the sim last answered a sit request (AvatarSitResponse), UTC.</summary>
     internal static DateTime LastSitResponseAt = DateTime.MinValue;
 

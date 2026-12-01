@@ -118,7 +118,11 @@ public static partial class Program
             List<GroupInvite> todo; lock (groupInvites) todo = groupInvites.Where(x => x.Restored && !x.Resurfaced && x.State == "pending").ToList();
             int offers; lock (pendingOffers) offers = pendingOffers.Count(x => x.Restored && x.State == "pending");
             if (todo.Count == 0 && offers == 0) return;
-            await Task.Delay(Jitter.Of(45000)); // let the offline IMs (possible re-deliveries) arrive first
+            // let the offline IMs (possible re-deliveries) arrive first: when the cap fetch handed them all over, a short settle for stragglers;
+            // with the UDP fallback (IMs trickle in, no end signal) the nominal 45 s deadline, stretched by server speed
+            var deadline = Task.Delay(Jitter.Of(SimPace.Ms(45000)));
+            if (await Task.WhenAny(offlineImFetch, deadline) == offlineImFetch && offlineImsViaCap) await SimPace.Settle(5000);
+            else await deadline;
             if (!LoggedIn) return;
             var (groups, fresh) = await FetchCurrentGroups();
             foreach (var g in todo)

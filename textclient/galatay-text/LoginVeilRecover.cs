@@ -89,6 +89,7 @@ public static partial class Program
     /// held covered), and the hair / teeth taken off early go back on with the head (it stays on), so they are not left off.</summary>
     static async Task LoginVeilNotOnFallback(string why)
     {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         Log("login-veil", $"veil NOT on for logout: {why}; fallback: run/veil-missed written, the next login puts the veil on first thing and keeps the body covered until the body pieces are on");
         try { File.WriteAllText(LoginVeilMissedPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} veil not on: {why}\n"); } catch (Exception ex) { Log("warn", "veil-missed marker write failed: " + ex.Message); }
         var early = loginVeilEarlyStash ?? new(); if (early.Count == 0 || !LoggedIn) return;
@@ -107,6 +108,7 @@ public static partial class Program
     /// <summary>Login: the veil was not on at logout (or is not in the Current Outfit): put it on now, so the first bake hides the base body.</summary>
     static async Task<bool> LoginVeilOnAtLogin(UUID id, Task<InventoryItem> itemTask, DateTime t0, CancellationToken ct)
     {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         for (int t = 1; t <= VeilRecover.LoginVeilOnTries && LoggedIn; t++)
         {
             try
@@ -141,6 +143,7 @@ public static partial class Program
     /// COF link is gone (an outfit change took them out) are dropped. The stash file is removed once all are back or the restore gives up.</summary>
     static async Task LoginVeilStashRestore(List<LoginVeil.Stashed> stash, DateTime t0)
     {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         if (stash == null || stash.Count == 0) return;
         int gen = Volatile.Read(ref loginVeilGen); bool Current() => LoggedIn && !shuttingDown && gen == Volatile.Read(ref loginVeilGen);
         var veil = LoginVeilItem(); int tries = 0; DateTime lastTry = DateTime.MinValue, start = DateTime.Now; string lastWait = null;

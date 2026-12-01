@@ -48,7 +48,7 @@ public static partial class Program
         if (Interlocked.Exchange(ref expHooked, 1) == 1) return;
         LoadExpLists();
         client.Self.ScriptQuestion += OnScriptQuestionExp;
-        client.Network.SimChanged += (s, e) => { expRegionOk.Clear(); expRegionFetched = DateTime.MinValue; _ = Task.Run(RefreshRegionExperiences); };
+        client.Network.SimChanged += (s, e) => { expRegionOk.Clear(); expRegionFetched = DateTime.MinValue; _ = Task.Run(RegionExperiencesOnSimChange); };   // CapsLanes.cs: cached per region
         _ = Task.Run(async () =>
         {
             try

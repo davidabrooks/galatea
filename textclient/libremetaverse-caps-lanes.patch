@@ -1,0 +1,489 @@
+diff -ru a/LibreMetaverse/Capabilities/CapsRateLimiter.cs b/LibreMetaverse/Capabilities/CapsRateLimiter.cs
+--- a/LibreMetaverse/Capabilities/CapsRateLimiter.cs
++++ b/LibreMetaverse/Capabilities/CapsRateLimiter.cs
+@@ -28,96 +28,66 @@
+ using System.Collections.Concurrent;
+ using System.Collections.Frozen;
+ using System.Collections.Generic;
++using System.Linq;
+ using System.Threading;
+ using System.Threading.RateLimiting;
+ using System.Threading.Tasks;
+ 
+ namespace LibreMetaverse
+ {
+-    /// <summary>
+-    /// Broad categories for caps request rate limiting.
+-    /// Each category maps to an independently tuned token bucket.
+-    /// Add new categories here as new subsystems are integrated.
+-    /// </summary>
+-    /// <remarks>
+-    /// Default limits are derived from the Second Life viewer's HTTP policy classes
+-    /// (llappcorehttp.cpp) and observed server-side throttle behaviour:
+-    /// <list type="bullet">
+-    ///   <item>AP_MATERIALS  – concurrency 2 default, max 8; PUT throttle 1 s</item>
+-    ///   <item>AP_AGENT      – concurrency 2 default, max 32 (name/profile requests)</item>
+-    ///   <item>AP_INVENTORY  – concurrency 4 default, hard max 4</item>
+-    ///   <item>AP_UPLOADS    – concurrency 2 default, max 8</item>
+-    ///   <item>AP_TEXTURE    – concurrency 8 default, max 12</item>
+-    ///   <item>AP_MESH1/2    – concurrency 8–32</item>
+-    /// </list>
+-    /// </remarks>
+     public enum CapsCategory
+     {
+-        /// <summary>General or uncategorized caps endpoints</summary>
+         Default,
+-        /// <summary>RenderMaterials endpoint — AP_MATERIALS in the SL viewer (concurrency 2, max 8)</summary>
+         RenderMaterials,
+-        /// <summary>Asset download endpoints: GetTexture, ViewerAsset, GetMesh, GetMesh2</summary>
+         AssetFetch,
+-        /// <summary>Asset upload endpoints: NewFileAgentInventory, UploadBakedTexture, UpdateAvatarAppearance</summary>
+         AssetUpload,
+-        /// <summary>Inventory fetch endpoints: FetchInventory2, FetchInventoryDescendents2, InventoryAPIv3, etc.</summary>
+         Inventory,
+-        /// <summary>EventQueueGet long-poll endpoint — already time-gated by the EQ client itself</summary>
+         EventQueue,
+-        /// <summary>
+-        /// Avatar name and profile lookups: GetDisplayNames, AvatarPickerSearch, AgentProfile.
+-        /// Maps to AP_AGENT in the SL viewer (concurrency 2 default, max 32).
+-        /// </summary>
+         DisplayName,
+-        /// <summary>
+-        /// WebRTC voice provisioning/signaling: ProvisionVoiceAccountRequest, VoiceSignalingRequest,
+-        /// ParcelVoiceInfoRequest. Isolated from Default so an unrelated caps storm elsewhere
+-        /// (e.g. inventory fetch retries) can't starve voice's own low-volume traffic out of its
+-        /// token bucket — observed live as voice's single provisioning POST queuing indefinitely
+-        /// behind a flood of hundreds of Default-category requests with no bound on how long it
+-        /// would wait its turn.
+-        /// </summary>
+         Voice,
++        /// <summary>The priority lane: appearance (UpdateAvatarAppearance) and any Default / Inventory / AssetUpload request made inside a
++        /// <see cref="CapsRateLimiter.PriorityScope"/> (login, logout, outfit, COF link, attach work). It never waits behind bulk traffic.</summary>
++        Priority,
+     }
+ 
+-    /// <summary>
+-    /// Token bucket configuration for one caps rate limit category.
+-    /// </summary>
+     public sealed class CapsRateLimiterOptions
+     {
+-        /// <summary>Maximum burst size; the bucket starts full at this value</summary>
+         public int TokenLimit { get; set; }
+-        /// <summary>Tokens added per <see cref="ReplenishmentPeriod"/></summary>
+         public int TokensPerPeriod { get; set; }
+-        /// <summary>How often tokens are replenished</summary>
+         public TimeSpan ReplenishmentPeriod { get; set; }
+-        /// <summary>
+-        /// Maximum requests that may queue waiting for tokens.
+-        /// Requests beyond this limit are issued a non-acquired lease immediately.
+-        /// </summary>
+         public int QueueLimit { get; set; }
++        /// <summary>When &gt; 0 the lane is a concurrency limit (requests in flight), not a token bucket: the long-poll lane (Firestorm AP_LONG_POLL).</summary>
++        public int ConcurrencyLimit { get; set; }
++    }
++
++    /// <summary>One lane's numbers: what is queued now, what is free, and the last window's requests by cap name.</summary>
++    public sealed class CapsLaneStats
++    {
++        public CapsCategory Lane { get; set; }
++        public long Queued { get; set; }
++        public long Available { get; set; }
++        public int WindowRequests { get; set; }
++        public int WindowQueueFull { get; set; }
++        public long TotalRequests { get; set; }
++        public long TotalQueueFull { get; set; }
++        public IReadOnlyList<KeyValuePair<string, int>> TopCaps { get; set; } = Array.Empty<KeyValuePair<string, int>>();
++
++        public override string ToString()
++        {
++            var top = TopCaps.Count == 0 ? "-" : string.Join(", ", TopCaps.Select(kv => $"{kv.Key} {kv.Value}"));
++            return $"{Lane}: {Queued} queued, {Available} free; last {CapsRateLimiter.StatsWindow.TotalSeconds:0} s {WindowRequests} req ({top}), {WindowQueueFull} over the queue";
++        }
+     }
+ 
+-    /// <summary>
+-    /// Rate limiter for caps HTTP requests. Maintains per-<see cref="CapsCategory"/> token buckets
+-    /// and a URI-to-category map populated as capabilities are discovered during the seed request.
+-    /// Integrated into the <see cref="HttpCapsClient"/> handler pipeline via
+-    /// <see cref="RateLimitingCapsHandler"/>; callers do not need to interact with this class directly.
+-    /// </summary>
+     public sealed class CapsRateLimiter : IDisposable
+     {
+-        // Maps well-known cap names to their rate limit category.
+-        // Derived from SL viewer HTTP policy class assignments; extend as needed.
+         private static readonly FrozenDictionary<string, CapsCategory> CapNameToCategory =
+             new Dictionary<string, CapsCategory>(StringComparer.OrdinalIgnoreCase)
+             {
+-                // AP_MATERIALS
+                 ["RenderMaterials"]                    = CapsCategory.RenderMaterials,
+                 ["ModifyMaterialParams"]                = CapsCategory.RenderMaterials,
+                 ["ModifyRegion"]                        = CapsCategory.RenderMaterials,
+ 
+-                // AP_TEXTURE / AP_MESH
+                 ["GetTexture"]                         = CapsCategory.AssetFetch,
+                 ["ViewerAsset"]                        = CapsCategory.AssetFetch,
+                 ["GetMesh"]                            = CapsCategory.AssetFetch,
+@@ -125,10 +95,8 @@
+                 ["GetMetadata"]                        = CapsCategory.AssetFetch,
+                 ["RequestTextureDownload"]             = CapsCategory.AssetFetch,
+ 
+-                // EventQueue long-poll
+                 ["EventQueueGet"]                      = CapsCategory.EventQueue,
+ 
+-                // AP_INVENTORY
+                 ["FetchInventory2"]                    = CapsCategory.Inventory,
+                 ["FetchInventoryDescendents2"]         = CapsCategory.Inventory,
+                 ["FetchLib2"]                          = CapsCategory.Inventory,
+@@ -138,47 +106,81 @@
+                 ["RequestTaskInventory"]               = CapsCategory.Inventory,
+                 ["CreateTaskInventoryItem"]            = CapsCategory.Inventory,
+ 
+-                // AP_UPLOADS
+                 ["NewFileAgentInventory"]              = CapsCategory.AssetUpload,
+                 ["NewFileAgentInventoryVariablePrice"] = CapsCategory.AssetUpload,
+                 ["UploadBakedTexture"]                 = CapsCategory.AssetUpload,
+-                ["UpdateAvatarAppearance"]             = CapsCategory.AssetUpload,
++                // Firestorm sends appearance updates on its own agent policy class (llagent.cpp AP_AGENT), never behind uploads
++                ["UpdateAvatarAppearance"]             = CapsCategory.Priority,
+                 ["InventoryThumbnailUpload"]           = CapsCategory.AssetUpload,
+                 ["UpdateMaterialAgentInventory"]       = CapsCategory.AssetUpload,
+                 ["UpdateMaterialTaskInventory"]        = CapsCategory.AssetUpload,
+ 
+-                // AP_AGENT — name/profile lookups
+                 ["GetDisplayNames"]                    = CapsCategory.DisplayName,
+                 ["SetDisplayName"]                     = CapsCategory.DisplayName,
+                 ["AvatarPickerSearch"]                 = CapsCategory.DisplayName,
+                 ["AgentProfile"]                       = CapsCategory.DisplayName,
+ 
+-                // WebRTC voice — see CapsCategory.Voice
+                 ["ProvisionVoiceAccountRequest"]       = CapsCategory.Voice,
+                 ["VoiceSignalingRequest"]              = CapsCategory.Voice,
+                 ["ParcelVoiceInfoRequest"]             = CapsCategory.Voice,
+                 ["SpatialVoiceModerationRequest"]      = CapsCategory.Voice,
+             }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+ 
++        /// <summary>The window of the per-lane request counts in <see cref="Stats"/> and the queue-full warning.</summary>
++        public static readonly TimeSpan StatsWindow = TimeSpan.FromSeconds(10);
++
++        private static readonly AsyncLocal<bool> _priority = new();
++
++        /// <summary>
++        /// Marks every caps request made in this async flow (and the tasks it starts) as priority: Default, Inventory and AssetUpload
++        /// requests use the <see cref="CapsCategory.Priority"/> lane, so login / logout / outfit / COF / attach work never queues
++        /// behind bulk traffic (Firestorm reserves capacity the same way: llinventorymodelbackgroundfetch.cpp keeps one of the
++        /// PoolSizeAIS slots for actions outside the background fetch). Dispose to restore the previous state.
++        /// </summary>
++        public static IDisposable PriorityScope()
++        {
++            var prev = _priority.Value;
++            _priority.Value = true;
++            return new Restore(prev);
++        }
++
++        /// <summary>True inside a <see cref="PriorityScope"/>.</summary>
++        public static bool InPriorityScope => _priority.Value;
++
++        private sealed class Restore : IDisposable
++        {
++            private readonly bool _prev; private bool _done;
++            public Restore(bool prev) { _prev = prev; }
++            public void Dispose() { if (_done) return; _done = true; _priority.Value = _prev; }
++        }
++
++        /// <summary>Pure: the lane a request of this category takes, in or out of a priority scope.</summary>
++        public static CapsCategory LaneFor(CapsCategory category, bool priority)
++            => priority && (category == CapsCategory.Default || category == CapsCategory.Inventory || category == CapsCategory.AssetUpload)
++                ? CapsCategory.Priority : category;
++
+         private readonly IReadOnlyDictionary<CapsCategory, RateLimiter> _limiters;
+ 
+-        // Populated by RegisterCapUri as each simulator's seed response is parsed.
+-        private readonly ConcurrentDictionary<string, CapsCategory> _uriToCategory = new();
++        private readonly ConcurrentDictionary<string, (CapsCategory cat, string name)> _uriToCategory = new();
++        private readonly ConcurrentDictionary<string, (CapsCategory cat, string name)> _resolved = new();
++
++        private sealed class LaneCounters
++        {
++            public readonly ConcurrentQueue<(long ticks, string cap, bool full)> Recent = new();
++            public long Total, Full;
++        }
++        private readonly ConcurrentDictionary<CapsCategory, LaneCounters> _counters = new();
++        private readonly Func<DateTime> _now;
+ 
+         private bool _disposed;
+ 
+-        /// <summary>
+-        /// Creates a <see cref="CapsRateLimiter"/> with conservative default limits
+-        /// tuned for observed Second Life server behaviour.
+-        /// </summary>
+         public CapsRateLimiter() : this(null) { }
+ 
+-        /// <summary>
+-        /// Creates a <see cref="CapsRateLimiter"/> with custom per-category overrides.
+-        /// Any category not present in <paramref name="overrides"/> uses the built-in defaults.
+-        /// </summary>
+-        public CapsRateLimiter(IReadOnlyDictionary<CapsCategory, CapsRateLimiterOptions>? overrides)
++        public CapsRateLimiter(IReadOnlyDictionary<CapsCategory, CapsRateLimiterOptions>? overrides) : this(overrides, null) { }
++
++        public CapsRateLimiter(IReadOnlyDictionary<CapsCategory, CapsRateLimiterOptions>? overrides, Func<DateTime>? now)
+         {
++            _now = now ?? (() => DateTime.UtcNow);
+             var opts = BuildDefaults();
+             if (overrides != null)
+                 foreach (var kv in overrides)
+@@ -196,99 +198,181 @@
+             _limiters = limiters;
+         }
+ 
+-        private static TokenBucketRateLimiter CreateLimiter(CapsRateLimiterOptions o) =>
+-            new TokenBucketRateLimiter(new TokenBucketRateLimiterOptions
+-            {
+-                TokenLimit           = o.TokenLimit,
+-                TokensPerPeriod      = o.TokensPerPeriod,
+-                ReplenishmentPeriod  = o.ReplenishmentPeriod,
+-                QueueLimit           = o.QueueLimit,
+-                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+-                AutoReplenishment    = true,
+-            });
+-
++        private static RateLimiter CreateLimiter(CapsRateLimiterOptions o) =>
++            o.ConcurrencyLimit > 0
++                ? new ConcurrencyLimiter(new ConcurrencyLimiterOptions
++                {
++                    PermitLimit          = o.ConcurrencyLimit,
++                    QueueLimit           = o.QueueLimit,
++                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
++                })
++                : new TokenBucketRateLimiter(new TokenBucketRateLimiterOptions
++                {
++                    TokenLimit           = o.TokenLimit,
++                    TokensPerPeriod      = o.TokensPerPeriod,
++                    ReplenishmentPeriod  = o.ReplenishmentPeriod,
++                    QueueLimit           = o.QueueLimit,
++                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
++                    AutoReplenishment    = true,
++                });
++
++        // Limits (2026-11-30, galatea): Firestorm (indra/newview/llappcorehttp.cpp init_data) gives each request class its own HTTP
++        // policy class with a connection limit and NO request-rate limit (mRate 0): other 8, asset 12, texture 8, mesh2 8, uploads 2,
++        // long poll 32, inventory 4, materials 2, agent 2; its AIS background fetch keeps at most PoolSizeAIS-1 (19) requests out
++        // (llinventorymodelbackgroundfetch.cpp bulkFetchViaAis). The token buckets below keep LibreMetaverse's protection against
++        // bursts but no lane is stricter than that: the event queue is a 32-poll concurrency lane like AP_LONG_POLL (it was 3 tokens
++        // with a queue of 3, and every connected region re-polls at the same ~30 s timeout), inventory may keep ~19 in flight per
++        // couple of seconds, and the priority lane (Firestorm's reserved AIS slot / AP_AGENT) is separate from every bulk lane.
+         private static Dictionary<CapsCategory, CapsRateLimiterOptions> BuildDefaults() =>
+             new Dictionary<CapsCategory, CapsRateLimiterOptions>
+             {
+                 [CapsCategory.Default] = new CapsRateLimiterOptions
+                 {
+-                    // Uncategorized caps: moderate burst, steady drain
+                     TokenLimit = 20, TokensPerPeriod = 10,
+                     ReplenishmentPeriod = TimeSpan.FromSeconds(1), QueueLimit = 30,
+                 },
+                 [CapsCategory.RenderMaterials] = new CapsRateLimiterOptions
+                 {
+-                    // AP_MATERIALS: concurrency 2 default, max 8. Server-enforced PUT throttle
+-                    // of 1 s in llmaterialmgr.cpp; keep both GET and POST equally conservative.
+                     TokenLimit = 4, TokensPerPeriod = 2,
+                     ReplenishmentPeriod = TimeSpan.FromSeconds(1), QueueLimit = 20,
+                 },
+                 [CapsCategory.AssetFetch] = new CapsRateLimiterOptions
+                 {
+-                    // AP_TEXTURE concurrency 8 (max 12); AP_MESH1 concurrency 32.
+-                    // ViewerAsset serves both, so allow generous throughput.
+                     TokenLimit = 24, TokensPerPeriod = 12,
+                     ReplenishmentPeriod = TimeSpan.FromSeconds(1), QueueLimit = 60,
+                 },
+                 [CapsCategory.AssetUpload] = new CapsRateLimiterOptions
+                 {
+-                    // AP_UPLOADS: concurrency 2 default, max 8. Uploads are expensive.
+                     TokenLimit = 4, TokensPerPeriod = 2,
+                     ReplenishmentPeriod = TimeSpan.FromSeconds(1), QueueLimit = 10,
+                 },
+                 [CapsCategory.Inventory] = new CapsRateLimiterOptions
+                 {
+-                    // AP_INVENTORY: concurrency 4, hard max 4.
+-                    TokenLimit = 6, TokensPerPeriod = 3,
+-                    ReplenishmentPeriod = TimeSpan.FromSeconds(1), QueueLimit = 20,
++                    TokenLimit = 19, TokensPerPeriod = 8,
++                    ReplenishmentPeriod = TimeSpan.FromSeconds(1), QueueLimit = 60,
+                 },
+                 [CapsCategory.EventQueue] = new CapsRateLimiterOptions
+                 {
+-                    // EQ long-polls are already time-gated by Repeat.IntervalAsync;
+-                    // this bucket just prevents accidental multi-region pile-ups.
+-                    TokenLimit = 3, TokensPerPeriod = 2,
+-                    ReplenishmentPeriod = TimeSpan.FromSeconds(1), QueueLimit = 3,
++                    ConcurrencyLimit = 32, QueueLimit = 32,
+                 },
+                 [CapsCategory.DisplayName] = new CapsRateLimiterOptions
+                 {
+-                    // AP_AGENT: concurrency 2 default, max 32. GetDisplayNames batches up to
+-                    // 90 IDs per request, so individual request rate matters more than volume.
+                     TokenLimit = 5, TokensPerPeriod = 2,
+                     ReplenishmentPeriod = TimeSpan.FromSeconds(1), QueueLimit = 15,
+                 },
+                 [CapsCategory.Voice] = new CapsRateLimiterOptions
+                 {
+-                    // Low, bursty volume (one provisioning POST per connect/reprovision, a
+-                    // handful of signaling POSTs during ICE trickle) — generous headroom so
+-                    // voice's own traffic is never the thing waiting, and isolated in its own
+-                    // bucket so it can't be starved by an unrelated storm in another category.
+                     TokenLimit = 10, TokensPerPeriod = 5,
+                     ReplenishmentPeriod = TimeSpan.FromSeconds(1), QueueLimit = 20,
+                 },
++                [CapsCategory.Priority] = new CapsRateLimiterOptions
++                {
++                    TokenLimit = 20, TokensPerPeriod = 10,
++                    ReplenishmentPeriod = TimeSpan.FromSeconds(1), QueueLimit = 200,
++                },
+             };
+ 
+-        /// <summary>
+-        /// Associates a capability URI with its rate limit category so that requests
+-        /// to that URI are throttled appropriately. Called automatically when cap URIs
+-        /// are discovered from a simulator's seed response.
+-        /// </summary>
+         public void RegisterCapUri(string capName, Uri uri)
+         {
+             var category = CapNameToCategory.TryGetValue(capName, out var cat)
+                 ? cat : CapsCategory.Default;
+-            _uriToCategory[uri.AbsoluteUri] = category;
++            _uriToCategory[Key(uri)] = (category, capName);
++            _resolved.Clear();
+         }
+ 
++        private static string Key(Uri uri) => uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
++
+         /// <summary>
+-        /// Asynchronously acquires a rate limit lease for a request to <paramref name="uri"/>.
+-        /// Waits if the appropriate bucket is empty and the queue has space.
+-        /// The caller must dispose the returned lease.
++        /// The category and cap name of a request URI. Requests often extend the registered cap URI: AIS adds
++        /// <c>/category/&lt;id&gt;</c> or <c>/item/&lt;id&gt;</c>, ViewerAsset and GetMesh2 add a query. Those used to miss the exact-match
++        /// lookup and fell into the Default lane; the longest registered path prefix now decides.
+         /// </summary>
++        public (CapsCategory category, string? capName) Classify(Uri uri)
++        {
++            var key = Key(uri);
++            if (_resolved.TryGetValue(key, out var hit)) return hit;
++            if (_resolved.Count > 4096) _resolved.Clear();   // AIS paths carry item / folder ids: keep the memo bounded
++            var probe = key;
++            while (true)
++            {
++                if (_uriToCategory.TryGetValue(probe, out var found)) { _resolved[key] = found; return found; }
++                int cut = probe.LastIndexOf('/');
++                if (cut <= probe.IndexOf("//", StringComparison.Ordinal) + 1) break;
++                probe = probe.Substring(0, cut);
++            }
++            var none = (CapsCategory.Default, (string?)null);
++            _resolved[key] = none!;
++            return none!;
++        }
++
+         public ValueTask<RateLimitLease> AcquireAsync(Uri uri, CancellationToken cancellationToken = default)
++            => AcquireAsync(uri, InPriorityScope, cancellationToken);
++
++        public ValueTask<RateLimitLease> AcquireAsync(Uri uri, bool priority, CancellationToken cancellationToken = default)
+         {
+-            var category = _uriToCategory.TryGetValue(uri.AbsoluteUri, out var cat)
+-                ? cat : CapsCategory.Default;
+-            return _limiters[category].AcquireAsync(1, cancellationToken);
++            var (category, _) = Classify(uri);
++            return _limiters[LaneFor(category, priority)].AcquireAsync(1, cancellationToken);
++        }
++
++        /// <summary>The lane and cap name this request would use now (for logs and the queue-full warning).</summary>
++        public (CapsCategory lane, string capName) Describe(Uri uri, bool? priority = null)
++        {
++            var (category, name) = Classify(uri);
++            return (LaneFor(category, priority ?? InPriorityScope), name ?? "(unregistered " + uri.Host + ")");
++        }
++
++        /// <summary>Counts one request (and whether it found its lane's queue full) for <see cref="Stats"/>.</summary>
++        public void Record(CapsCategory lane, string capName, bool queueFull)
++        {
++            var c = _counters.GetOrAdd(lane, _ => new LaneCounters());
++            Interlocked.Increment(ref c.Total);
++            if (queueFull) Interlocked.Increment(ref c.Full);
++            var now = _now().Ticks;
++            c.Recent.Enqueue((now, capName, queueFull));
++            Trim(c, now);
++        }
++
++        private static void Trim(LaneCounters c, long nowTicks)
++        {
++            long cutoff = nowTicks - StatsWindow.Ticks;
++            while (c.Recent.TryPeek(out var head) && (head.ticks < cutoff || c.Recent.Count > 5000)) c.Recent.TryDequeue(out _);
++        }
++
++        /// <summary>A lane's numbers now: queued and free from the limiter, the last <see cref="StatsWindow"/> by cap name.</summary>
++        public CapsLaneStats Stats(CapsCategory lane)
++        {
++            var st = new CapsLaneStats { Lane = lane };
++            try
++            {
++                var s = _limiters[lane].GetStatistics();
++                if (s != null) { st.Queued = s.CurrentQueuedCount; st.Available = s.CurrentAvailablePermits; }
++            }
++            catch (ObjectDisposedException) { }
++            if (_counters.TryGetValue(lane, out var c))
++            {
++                Trim(c, _now().Ticks);
++                var recent = c.Recent.ToArray();
++                st.WindowRequests = recent.Length;
++                st.WindowQueueFull = recent.Count(r => r.full);
++                st.TopCaps = recent.GroupBy(r => r.cap).Select(g => new KeyValuePair<string, int>(g.Key, g.Count()))
++                                   .OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Take(4).ToList();
++                st.TotalRequests = Interlocked.Read(ref c.Total);
++                st.TotalQueueFull = Interlocked.Read(ref c.Full);
++            }
++            return st;
++        }
++
++        /// <summary>Every lane's numbers (for a status line).</summary>
++        public IReadOnlyList<CapsLaneStats> AllStats()
++        {
++            var list = new List<CapsLaneStats>();
++#if NET5_0_OR_GREATER
++            foreach (CapsCategory cat in Enum.GetValues<CapsCategory>())
++#else
++            foreach (CapsCategory cat in Enum.GetValues(typeof(CapsCategory)))
++#endif
++                list.Add(Stats(cat));
++            return list;
+         }
+ 
+         public void Dispose()
+diff -ru a/LibreMetaverse/Capabilities/RateLimitingCapsHandler.cs b/LibreMetaverse/Capabilities/RateLimitingCapsHandler.cs
+--- a/LibreMetaverse/Capabilities/RateLimitingCapsHandler.cs
++++ b/LibreMetaverse/Capabilities/RateLimitingCapsHandler.cs
+@@ -60,19 +60,23 @@
+             if (request.RequestUri == null)
+                 return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+ 
++            bool priority = CapsRateLimiter.InPriorityScope;
++            var (lane, capName) = _rateLimiter.Describe(request.RequestUri, priority);
+             using var lease = await _rateLimiter
+-                .AcquireAsync(request.RequestUri, cancellationToken)
++                .AcquireAsync(request.RequestUri, priority, cancellationToken)
+                 .ConfigureAwait(false);
+ 
++            _rateLimiter.Record(lane, capName, !lease.IsAcquired);
+             if (!lease.IsAcquired)
+             {
+-                // Queue was full — log (rate-limited) and proceed rather than dropping the request
++                // Queue was full: log (rate-limited per lane) with the lane's numbers, and proceed rather than dropping the request
+                 var host = request.RequestUri.Host;
++                var key = host + "|" + lane;
+                 var now = DateTime.UtcNow;
+-                if (!_lastLoggedAt.TryGetValue(host, out var last) || now - last >= LogSuppressionWindow)
++                if (!_lastLoggedAt.TryGetValue(key, out var last) || now - last >= LogSuppressionWindow)
+                 {
+-                    _lastLoggedAt[host] = now;
+-                    Logger.Warn($"Caps rate limiter queue full for {host}; proceeding without throttle (further repeats suppressed for {LogSuppressionWindow.TotalSeconds:0}s)");
++                    _lastLoggedAt[key] = now;
++                    Logger.Warn($"Caps rate limiter queue full for {host}: lane {lane}, this request {capName}; {_rateLimiter.Stats(lane)}; proceeding without throttle (further repeats for this lane suppressed for {LogSuppressionWindow.TotalSeconds:0}s)");
+                 }
+             }
+ 

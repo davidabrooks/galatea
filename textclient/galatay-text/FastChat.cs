@@ -19,6 +19,9 @@
 // 2026-11-11 David: "say / tell / thank" lines from him are instructions to speak (FastIsSpeakCommand). A trailing
 // Galatea/Galatay/Gala is him addressing her. A bare "say thanks" thanks whoever was just being thanked. A reply that
 // addresses or thanks herself is rewritten toward that thankee, or left unclaimed for the routine (FastVetReply).
+// 2026-12-01 David: shared http(s) URLs are read (ChatUrl.cs). A read-ask or a link given to her or David skips the
+// model, sends a short unclaimed "Reading it now" ack, fetches the page, and hands the extract to the routine
+// (webhook read_page / page_text). A model reply that claims she cannot open links is never sent.
 //   - visitors (only when "visitors" is true): the code guards in FastGuard.cs decide first (addressed to her? crowd line? repeat? cap?).
 // While a call is in flight the webhook holds that conversation (Webhook.FastHold), at most timeout_s + 2 s.
 // Key: env XAI_API_KEY, else the box secret store card.XAI_API_KEY; never logged. Token usage per call is appended to
@@ -452,7 +455,7 @@ public static partial class Program
         return "David is asking you to say something in chat (not chatting with you). A trailing Galatea/Galatay/Gala is him addressing you, not the person to thank or talk to. " + who + " Never thank or address yourself. Write the line you would say; set action=false.";
     }
     // apply speak-command action override + self-address vet. Returns a defer reason, or null to proceed with dec/r.
-    internal static string FastPostprocess(ref FastResult r, ref FastOutcome dec, bool david, string text, IReadOnlyList<FastLine> hist, string scope)
+    internal static string FastPostprocess(ref FastResult r, ref FastOutcome dec, bool david, string text, IReadOnlyList<FastLine> hist, string scope, bool im = false)
     {
         if (r == null || r.Error != null) { dec = FastDecide(r, david); return null; }
         if (david && FastIsSpeakCommand(text) && !r.Helper && !string.IsNullOrWhiteSpace(r.Reply))
@@ -462,6 +465,18 @@ public static partial class Program
         var (next, why) = FastVetReply(r.Reply, hist, scope, text, david);
         if (why != null) { dec = FastOutcome.Routine; return why; }
         if (next != r.Reply) r = r with { Reply = next };
+        // 2026-12-01: never send a false "I can't open links" (or similar) reply
+        if (ChatUrlFalseIncapability(r.Reply))
+        {
+            if (ChatUrlShouldRead(text, im, david, FastNamesMe(text), hist, scope))
+            {
+                r = r with { Reply = FastUrlReadAcks[Random.Shared.Next(FastUrlReadAcks.Length)], Action = true, Outfit = null, Kiss = false, Helper = false };
+                dec = FastOutcome.Ack;
+                return null;
+            }
+            dec = FastOutcome.Routine;
+            return "false incapability claim left to the routine";
+        }
         return null;
     }
 
@@ -542,6 +557,11 @@ public static partial class Program
             if (!im && QuietChatGuard() != null) return;
             // same filter as Notify: while nearby-quiet.txt exists, a visitor's nearby line only counts if it names Galatea
             if (!im && !david && File.Exists("/home/box/viewers/textclient/nearby-quiet.txt") && text.IndexOf("galat", StringComparison.OrdinalIgnoreCase) < 0) return;
+            var scopeEarly = im ? "im:" + from : "nearby";
+            var histEarly = FastHistSnapshot();
+            // 2026-12-01 David: a URL she should read (asked to, or given to her or David) — short ack, no model, fetch the page
+            if (ChatUrlShouldRead(text, im, david, FastNamesMe(text), histEarly, scopeEarly))
+            { FastUrlReadAck(cfg, from, name, text, msgId, im, imSession, histEarly, scopeEarly); return; }
             // 2026-10-09 David: "look into" / "look in to" from him ALWAYS goes to the full routine (short ack, never the model)
             if (david && FastLookIntoTrigger(text)) { FastLookIntoAck(cfg, from, name, text, msgId, im, imSession); return; }
             var key = FastKey();
@@ -576,7 +596,7 @@ public static partial class Program
                     Interlocked.Increment(ref fastCalls);
                     (r, ms) = await FastCall(cfg, body, key);
                     var dec = FastDecide(r, david);
-                    var vetWhy = FastPostprocess(ref r, ref dec, david, text, histSnap, scope);
+                    var vetWhy = FastPostprocess(ref r, ref dec, david, text, histSnap, scope, im);
                     string guardWhy = vetWhy;
                     if (dec == FastOutcome.Send && !david && FastGuardFinal(cfg, fastGuard, from.ToString(), r.Reply, im, near, FastLastOwnNearbyLine(), DateTimeOffset.Now) is string fgw)
                     { guardWhy = fgw; Interlocked.Increment(ref fastGuarded); dec = FastOutcome.Routine; }
@@ -605,6 +625,8 @@ public static partial class Program
                     else if (dec == FastOutcome.Send) outcome = FastSend(from, name, r.Reply, msgId, im, imSession, claim: true) ? "sent" : "routine (send refused)";
                     else if (dec == FastOutcome.Ack)
                     {
+                        if (ChatUrlShouldRead(text, im, david, FastNamesMe(text), histSnap, scope) && ChatUrlPageFor(msgId) == null)
+                            _ = ChatUrlBeginFetch(msgId, text, histSnap, scope);
                         if (FastSend(from, name, r.Reply, msgId, im, imSession, claim: false)) { fastAcks[msgId] = r.Reply; outcome = "ack, action left to the routine"; }
                         else outcome = "routine (ack not sent)";
                     }
@@ -700,6 +722,35 @@ public static partial class Program
     static readonly System.Text.RegularExpressions.Regex FastLookIntoRx = new(@"\blook\s+in\s*to\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     internal static bool FastLookIntoTrigger(string text) => !string.IsNullOrEmpty(text) && FastLookIntoRx.IsMatch(text);
     internal static readonly string[] FastLookIntoAcks = { "Okay babe, I'll look into it.", "On it, let me look into that, babe.", "Sure, I'll look into it, love." };
+
+    // short canned ack after a typing pause, unclaimed; the line goes to the routine with fast_ack; the page is fetched in parallel
+    static void FastUrlReadAck(FastCfg cfg, UUID from, string name, string text, long msgId, bool im, UUID imSession, IReadOnlyList<FastLine> hist, string scope)
+    {
+        var ack = FastUrlReadAcks[Random.Shared.Next(FastUrlReadAcks.Length)];
+        int wait = FastTypingDelayMs(cfg, ack, "normal", 0, Random.Shared.NextDouble() * 2 - 1);
+        var fetch = ChatUrlBeginFetch(msgId, text, hist, scope);
+        // hold the webhook until the ack is sent and the fetch has finished (or timed out), so page_text is on the event
+        fastPending[msgId] = DateTime.UtcNow.AddMilliseconds(wait + 3000).AddSeconds(ChatUrlTimeoutS + 2);
+        _ = Task.Run(async () =>
+        {
+            string outcome = "routine (url-read ack not sent)";
+            try
+            {
+                TypingStart(im); await Task.Delay(Jitter.Of(wait));
+                if (RateGuard() is string rg) outcome = "routine (" + rg + ")";
+                else if (FastSend(from, name, ack, msgId, im, imSession, claim: false)) { fastAcks[msgId] = ack; outcome = "url-read: ack, left to the routine"; }
+                try { await fetch; } catch { }
+            }
+            catch (Exception ex) { outcome = "routine (error " + ex.GetType().Name + ")"; }
+            finally
+            {
+                fastPending.TryRemove(msgId, out _);
+                if (outcome.StartsWith("url-read")) Interlocked.Increment(ref fastAcked); else Interlocked.Increment(ref fastFallbacks);
+                fastLast = $"{DateTime.Now:HH:mm:ss} {name} {(im ? "IM" : "nearby")} '{Short(text, 40)}' -> {outcome}";
+                Log("fastchat", fastLast);
+            }
+        });
+    }
 
     // short canned ack after a typing pause, unclaimed; the line goes to the routine with fast_ack (no API call)
     static void FastLookIntoAck(FastCfg cfg, UUID from, string name, string text, long msgId, bool im, UUID imSession)

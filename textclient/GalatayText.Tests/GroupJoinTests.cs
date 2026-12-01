@@ -1,10 +1,11 @@
+using System.Collections.Generic;
 using System.Linq;
 using GalatayText;
 using LibreMetaverse;
 using Xunit;
 
-// 2026-11-30 (David): connector group_join for the Xaara Community land group (f67ddcaa-...), and a safe invite accept.
-// Profile first; free groups only unless max_fee (hard cap L$99); hidden from my profile; my active group never changes.
+// 2026-11-30 (David): connector group_join / group_invites / group_accept / group_decline (Xaara Community land group f67ddcaa-...).
+// Profile first; a fee up to L$99 is paid, L$100+ refused with the fee; hidden from my profile; the saved active group is kept.
 public class GroupJoinTests
 {
     static readonly UUID Xaara = new("f67ddcaa-f402-63ac-d603-bdbf14cb4a1b");
@@ -53,15 +54,15 @@ public class GroupJoinTests
     }
 
     [Fact]
-    public void An_invite_is_accepted_only_with_a_known_fee_within_the_cap()
+    public void The_saved_active_group_wins_after_a_join_else_the_one_before()
     {
-        Assert.Null(Program.GroupFeeBlock(0, 0));
-        Assert.Null(Program.GroupFeeBlock(null, 0));
-        Assert.Null(Program.GroupFeeBlock(25, 25));                       // paid, logged
-        Assert.NotNull(Program.GroupFeeBlock(0, null));                   // profile did not answer
-        Assert.Contains("L$150", Program.GroupFeeBlock(0, 150));
-        Assert.Contains("L$120", Program.GroupFeeBlock(120, 0));
-        Assert.Contains("L$5", Program.GroupFeeBlock(0, 5, maxFee: 0));
+        var groups = new Dictionary<UUID, string> { [Xaara] = "Xaara Community", [MyActive] = "Peronaut Residents" };
+        Assert.Equal(UUID.Zero, Program.GroupActiveWanted("none", groups, MyActive));          // _active-group.json: none (no tag)
+        Assert.Equal(MyActive, Program.GroupActiveWanted(MyActive.ToString(), groups, UUID.Zero));
+        Assert.Equal(MyActive, Program.GroupActiveWanted(null, groups, MyActive));            // no saved file
+        Assert.Equal(MyActive, Program.GroupActiveWanted("Gone Group", groups, MyActive));    // unresolvable: as before
+        // saved 'none', the server made Xaara active on join: restore none
+        Assert.Equal((true, true), Program.GroupAfterJoinPlan(true, true, true, Program.GroupActiveWanted("none", groups, UUID.Zero), Xaara));
     }
 
     [Fact]
@@ -84,10 +85,22 @@ public class GroupJoinTests
         var src = System.IO.File.ReadAllText(System.IO.Path.Combine(System.AppContext.BaseDirectory, "../../../../", "galatay-text/GroupPicks.cs"));
         var join = src[src.IndexOf("// ---- group join (2026-11-30")..src.IndexOf("// ---- picks")];
         var calls = System.Text.RegularExpressions.Regex.Matches(join, @"ActivateGroup\(([^)]*)\)").Select(m => m.Groups[1].Value).ToList();
-        Assert.Equal(new[] { "activeBefore" }, calls);                    // only the restore
+        Assert.Equal(new[] { "want" }, calls);                            // only the restore of the saved / previous group
         Assert.Contains("SetGroupAcceptNotices(id, notices, false)", join);
         var mcp = System.IO.File.ReadAllText(System.IO.Path.Combine(System.AppContext.BaseDirectory, "../../../../", "galatay-mcp/McpProgram.cs"));
-        Assert.Contains("Name = \"group_join\"", mcp); Assert.Contains("Name = \"group_accept_invite\"", mcp);
-        Assert.Contains("\" safe\"", mcp);
+        Assert.Contains("Name = \"group_join\"", mcp);
+        foreach (var t in new[] { "group_invites", "group_accept", "group_decline" }) Assert.Contains($"Name = \"{t}\"", mcp);
+    }
+}
+
+public class GroupInvitesSelfTestRun
+{
+    [Fact]
+    public void The_group_invites_selftest_passes_offline()
+    {
+        var m = typeof(Program).GetMethod("GroupInvitesSelfTest", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var r = (string)m.Invoke(null, null)!;
+        Assert.Contains(" 0 FAIL", r);
+        Assert.Contains("L$100 fee: refused with the fee reported", r);
     }
 }

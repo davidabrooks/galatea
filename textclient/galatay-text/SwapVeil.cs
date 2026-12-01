@@ -176,7 +176,7 @@ public static partial class Program
         while (!run.Done && DateTime.Now < deadline)
         {
             try { var worn = WornPrims().Select(AttachItemId).ToHashSet(); double now = (DateTime.Now - run.T0).TotalSeconds; foreach (var t in run.Targets) if (worn.Contains(t.Item)) run.SeenSec.TryAdd(t.Item, now); } catch { }
-            await Task.Delay(250);
+            await SimPace.NextChange();
         }
     });
 
@@ -207,7 +207,7 @@ public static partial class Program
                 async (why, timedOut) =>
                 {
                     var (ok, msg) = await SwapVeilTakeOff(run.Id, run.Item, run.CofId);
-                    if (!ok) { await Task.Delay(5000); (ok, msg) = await SwapVeilTakeOff(run.Id, run.Item, run.CofId); msg = "retry: " + msg; }
+                    if (!ok) { await SimPace.Settle(5000); (ok, msg) = await SwapVeilTakeOff(run.Id, run.Item, run.CofId); msg = "retry: " + msg; }
                     var line = $"veil {(ok ? "off" : "NOT off")} at +{Now():F1} s after '{run.Outfit}' ({(timedOut ? "WARNING timeout: " : "")}{why}): {msg}";
                     Log("swap-veil", (ok ? "" : "WARNING ") + line);
                     return "swap veil: " + line;
@@ -253,9 +253,9 @@ public static partial class Program
         {
             try
             {
-                await Task.Delay(5000);
+                await SimPace.Settle(5000);
                 await Task.WhenAny(loginVeilRestoreTask ?? Task.CompletedTask, Task.Delay(180000));   // the login veil's own work first
-                await Task.Delay(3000);
+                await SimPace.Settle(3000);
                 if (!LoggedIn || swapVeilRun != null) return;
                 using var cts = new CancellationTokenSource(20000);
                 var cof = await CofFolder(cts.Token); if (cof == null) return;

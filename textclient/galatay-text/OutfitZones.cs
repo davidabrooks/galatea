@@ -196,7 +196,7 @@ public static partial class Program
         if (Interlocked.Exchange(ref dailyOutfitKick, 1) != 0) return;
         try
         {
-            await Task.Delay(20000); // attachments + COF settle after login
+            await SimPace.Settle(20000); // attachments + COF settle after login
             await Task.WhenAny(loginVeilRestoreTask, Task.Delay(120000));   // LoginVeil.cs: the clothes taken off at logout are back first
             if (!LoggedIn) return;
             var today = TodayPt();
@@ -330,7 +330,7 @@ public static partial class Program
             Log("outfit", $"moved outfit folder '{f.Name}' {f.UUID} -> Trash (UDP)");
             sb.AppendLine($"trashed outfit folder '{f.Name}' ({f.UUID})");
         }
-        await Task.Delay(1500, ct);
+        await SimPace.Settle(1500, ct);
         var left = (await ReadFolderRO(mo.UUID, ct)).OfType<InventoryFolder>().Where(f => f.ParentUUID == mo.UUID).OrderBy(f => f.Name).Select(f => f.Name).ToList();
         sb.AppendLine($"remaining My Outfits ({left.Count}): {string.Join(", ", left.Select(n => $"'{n}'"))}");
         return sb.ToString().TrimEnd();

@@ -57,16 +57,14 @@ public static partial class Program
         return (resend, seenAfterRetry == null ? null : resend.Where(u => !seenAfterRetry.Contains(u)).ToList());
     }
 
+    // 2026-11-30 (David: no fixed timers): ends the moment the items rez (SimPace.Until wakes on our attachment updates); the deadline
+    // stretches with the measured server speed, and each answered attach feeds that measure (SimPace.NoteAttach).
     static async Task<bool> WaitWorn(ICollection<UUID> items, int ms, CancellationToken ct)
     {
-        var until = DateTime.UtcNow.AddMilliseconds(ms);
-        while (DateTime.UtcNow < until)
-        {
-            var worn = WornPrims().Select(AttachItemId).ToHashSet();
-            if (items.All(worn.Contains)) return true;
-            await Task.Delay(1000, ct);
-        }
-        return false;
+        var sent = DateTime.Now;
+        bool ok = await UntilWorn(items, ms, ct);
+        if (ok && items.Count > 0) SimPace.NoteAttach(sent, DateTime.Now);
+        return ok;
     }
 
     /// <summary>Attach (ADD) each item, verify it arrives (12 s), re-send once for the missing ones (15 s more).
@@ -81,7 +79,7 @@ public static partial class Program
         HashSet<UUID> seen2 = seen1;
         if (resend.Count > 0)
         {
-            Log("wear", $"attach not seen after 12 s, re-sending once: {string.Join(", ", resend)}");
+            Log("wear", $"attach not seen after 12 s (x server pace), re-sending once: {string.Join(", ", resend)}");
             foreach (var (inv, pt) in items.Where(i => resend.Contains(i.inv.UUID))) client.Appearance.Attach(inv, pt, false);
             await WaitWorn(resend, 15000, ct);
             seen2 = WornPrims().Select(AttachItemId).ToHashSet();

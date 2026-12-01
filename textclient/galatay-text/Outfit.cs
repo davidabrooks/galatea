@@ -57,7 +57,7 @@ public static partial class Program
             int n = TrackedAttachments().Select(r => r.Local).Union(WornPrims().Select(p => p.LocalID)).Count();
             if (n != last) { last = n; stableSince = DateTime.Now; }
             else if ((DateTime.Now - stableSince).TotalSeconds >= 6) break;
-            await Task.Delay(500);
+            await SimPace.NextChange();
         }
         return $"(within 3 min of login: waited {(DateTime.Now - t0).TotalSeconds:F0} s until the attachment count held at {last} for 6 s)";
     }

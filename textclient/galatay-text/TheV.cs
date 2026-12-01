@@ -121,7 +121,7 @@ public static partial class Program
             if (!TheVPierceFace.TryGetValue(a[1], out var pf)) return "usage: thev pierce none|ball|bars|hoop";
             var t = await TouchAttachment($"\"{TheVHudName}\" {TheVPiercePrim} {pf}");
             if (!t.StartsWith("touched")) return t;
-            await Task.Delay(4000);
+            await SimPace.Settle(4000);
             var r = $"piercing face {pf} ({a[1]}) touched; " + await TheVPubesState(); Log("thev", r); return r;
         }
         if (!a[0].Equals("pubes", StringComparison.OrdinalIgnoreCase)) return "usage: thev [status] | thev pubes <shaved | colour [style] | style> | thev pierce none|ball|bars|hoop";
@@ -133,7 +133,7 @@ public static partial class Program
             var t = await TouchAttachment($"\"{TheVHudName}\" {TheVPubesPrim} {f}");
             if (!t.StartsWith("touched")) return t;
             sb.Append($"face {f} ({TheVPubesFace.First(kv => kv.Value == f).Key}) touched; ");
-            await Task.Delay(4000);
+            await SimPace.Settle(4000);
         }
         var s = await TheVPubesState(); Log("thev", sb + s);
         return sb + s;

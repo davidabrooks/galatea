@@ -143,7 +143,7 @@ public static partial class Program
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { w = "outfit change failed: " + ex.GetBaseException().Message; }
                 WLog($"POSE naked-first (seated): {w}");
-                await Task.Delay(3000, ct);
+                await SimPace.Settle(3000, ct);
             }
             if (!NakedWornNow()) return ($"'{seatName}': the Naked outfit is not on ({w.Split('\n')[0]}); not taking the sexual pose", null);
             if (client.Self.SittingOn == 0) return ($"'{seatName}': no longer seated after undressing; not taking the sexual pose", null);

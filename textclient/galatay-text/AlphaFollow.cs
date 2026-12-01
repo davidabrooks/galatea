@@ -51,7 +51,7 @@ public static partial class Program
             try
             {
                 using var cts = new CancellationTokenSource(60000); var ct = cts.Token;
-                await Task.Delay(1500, ct);
+                await SimPace.Settle(1500, ct);
                 var removed = new List<AlphaCand>();
                 foreach (var id in ids) { var it = await FetchItemRO(id, ct); if (it != null) removed.Add(new(it.UUID, it.Name, it.ParentUUID)); }
                 if (removed.Count == 0 || removed.All(r => AlphaWordRx.IsMatch(r.Name))) return;

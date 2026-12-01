@@ -344,7 +344,7 @@ public static partial class Program
         if (poseKeeper && interloper && seatAnims.Count > 0 && (DateTime.Now - lastKeep).TotalSeconds > 2)
         {
             lastKeep = DateTime.Now;
-            await Task.Delay(300);
+            await SimPace.Settle(300);
             foreach (var id in seatAnims) { client.Self.AnimationStart(id, true); keptPose[id] = id; }
             Log("height", $"pose keeper: re-asserted seat pose {string.Join(",", seatAnims.Select(AnimName))} after a non-seat animation started");
         }

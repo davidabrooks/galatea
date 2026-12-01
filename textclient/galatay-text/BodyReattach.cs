@@ -29,14 +29,14 @@ public static partial class Program
         var it = await FetchItemRO(itemId, cts.Token); if (it == null) return $"body item {itemId} not returned by inventory fetch";
         Log("body", $"BODY REATTACH: detaching '{it.Name}' {itemId} @{pt} to reset alpha segments; re-attaching immediately");
         client.Appearance.Detach(itemId);
-        await Task.Delay(1500);
+        await UntilNotWorn(new[] { itemId }, 1500);   // re-attach as soon as the detach is through (SimPace.cs)
         string got = "";
         for (int i = 0; i < 3; i++)
         {
             var r = await AttachVerified(new List<(InventoryItem, AttachmentPoint)> { (it, pt) }, cts.Token);
             got = r[it.UUID];
             if (got.StartsWith("attached", StringComparison.OrdinalIgnoreCase)) break;
-            await Task.Delay(1000);
+            await SimPace.Settle(1000);
         }
         Log("body", $"BODY REATTACH: '{it.Name}' re-attach -> {got}");
         return $"body '{it.Name}' detached and re-attached at {pt}: {got}";

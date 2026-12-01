@@ -106,9 +106,9 @@ public static partial class Program
             if (await FetchItemRO(l.AssetUUID, ct) is InventoryWearable tw && tw.AssetType == AssetType.Bodypart && tw.WearableType == w.WearableType) stale.Add(l);
         if (stale.Count > 0) { await client.Inventory.RemoveItemsAsync(stale.Select(l => l.UUID), ct); note += $"; removed {stale.Count} old {w.WearableType} COF link(s): {string.Join(", ", stale.Select(l => l.Name))}"; }
         client.Appearance.AddToOutfit(new List<InventoryItem> { it }, true);
-        await Task.Delay(3000, ct);
+        await SimPace.Settle(3000, ct);
         try { await client.Appearance.RequestSetAppearance(true); } catch (Exception ex) { note += "; rebake error " + ex.GetBaseException().Message; }
-        await Task.Delay(3000, ct);
+        await SimPace.Settle(3000, ct);
         var now = client.Appearance.GetWearables().FirstOrDefault(x => x.WearableType == w.WearableType);
         Log("wear", $"wear bodypart '{it.Name}' {it.UUID}; worn {w.WearableType} now {now?.ItemID}{note}");
         return (now?.ItemID == it.UUID ? $"wearing {w.WearableType} '{it.Name}'" : $"asked to wear '{it.Name}', worn {w.WearableType} is still {now?.ItemID}") + note;

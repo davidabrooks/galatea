@@ -138,7 +138,7 @@ public static partial class Program
         bool ok = false;
         try { ok = await client.Self.TeleportAsync(sim.Name, new Vector3(dest.X, dest.Y, dest.Z + 0.3f)); }
         catch (Exception ex) when (ex is not OperationCanceledException) { WLog("safe-spot teleport exception: " + ex.GetBaseException().Message); }
-        if (ok) { safeSpotFails = 0; WLog($"safe-spot teleport OK: now {P3(client.Self.SimPosition)}"); await Task.Delay(3000, ct); return true; }
+        if (ok) { safeSpotFails = 0; WLog($"safe-spot teleport OK: now {P3(client.Self.SimPosition)}"); await SimPace.Settle(3000, ct); return true; }
         if (++safeSpotFails >= 3) { WLog($"safe-spot teleport failed {safeSpotFails}x ({client.Self.TeleportMessage}): pausing (user); 'wander resume' once she is safe"); wanderPause = "user"; wPausedAt = DateTime.Now; safeSpotFails = 0; return true; }
         WLog($"safe-spot teleport failed ({client.Self.TeleportMessage}); retrying in 10 s");
         await Task.Delay(10000, ct);

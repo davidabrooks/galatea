@@ -331,7 +331,7 @@ public static partial class Program
     // a walk after a frame change: wait (fast: at most 1.5 s) for the new region to take her, then re-aim at once
     static async Task WaitHandedOver(CancellationToken ct)
     {
-        if (!FastCrossing) { await Task.Delay(1000, ct); return; }
+        if (!FastCrossing) { await SimPace.Settle(1000, ct); return; }
         // the new region's first update of her says where it put her; go at once if that is clear, else hold (ResumeMinMs)
         while (xline.Active && CrossingSettling(DateTime.Now, xline.T0, ResumeMinMs, ArrivalClearForGate)) await Task.Delay(20, ct);
     }

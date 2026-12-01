@@ -240,7 +240,7 @@ public static partial class Program
         wanderPhase = "teleporting off the boat to the pier";
         if (!await BoatTeleportToSpot(s, "leaving the boat: " + why))
         {
-            await Task.Delay(3000);
+            await SimPace.Settle(3000);
             if (!await BoatTeleportToSpot(s, "leaving the boat (retry): " + why)) WLog("BOAT leave: teleport failed twice; she is still at " + P3(client.Self.SimPosition));
         }
         // the seat-off rule re-wears the AO after the teleport unseats her; give it a moment before the next walk

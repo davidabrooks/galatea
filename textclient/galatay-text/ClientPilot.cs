@@ -184,7 +184,7 @@ public static partial class Program
                 if (!AoStateNow().active)
                 {
                     Release();
-                    await Task.Delay(1000, ct);
+                    await SimPace.Until(() => AoStateNow().active, 1000, ct);   // ends when the AO's animations play again (AvatarAnimation wakes it)
                     if (!AoStateNow().active)
                     {
                         AoLog($"pilot {label}: AO DROPPED mid-walk at {V(client.Self.SimPosition)} ({AoStateNow().why}): stopped");

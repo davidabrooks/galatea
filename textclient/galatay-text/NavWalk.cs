@@ -236,7 +236,7 @@ public static partial class Program
             StandFaceFirst();
             Log("walk", "standing up to walk (AO is re-worn by the seat-off rule)");
             for (int i = 0; i < 12 && client.Self.SittingOn != 0; i++) await Task.Delay(250, ct);
-            await Task.Delay(1500, ct);
+            await SimPace.Settle(1500, ct);
         }
         if (client.Self.Movement.AlwaysRun) client.Self.Movement.AlwaysRun = false;
         if (client.Self.Movement.Fly) { client.Self.Movement.Fly = false; client.Self.Movement.SendUpdate(true); }
@@ -588,7 +588,7 @@ public static partial class Program
                     var (sok, r, sp) = await SitNearWithFallback(apos, av.Name, seat, ct);   // SitFixes.cs: next seat on 'No room' / no response
                     if (!sok) return $"could not sit near {av.Name}: {r}";
                     seat = (sp, HDist(sp.Position, apos));
-                    await Task.Delay(1500);
+                    await SimPace.Settle(1500);
                     var aoWorn = SeatOffItems().Keys.Any(k => WornByItem().ContainsKey(k));
                     return $"{r}; seat {seat.Value.p.ID}; distance to {av.Name} {Vector3.Distance(client.Self.SimPosition, FindAvatarPos(rest)?.pos ?? apos):F1} m; seat-off AO worn now: {(aoWorn ? "yes (loop will detach)" : "no")}";
                 }, flyFlag);

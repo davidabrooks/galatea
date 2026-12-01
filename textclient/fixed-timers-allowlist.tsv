@@ -8,7 +8,6 @@ textclient/galatay-text/AlphaFollow.cs	newCancellationTokenSource(60000)	1	keep-
 textclient/galatay-text/AoGuard.cs	Task.Delay(500,ct)	2	keep-poll	AoWaitActive: tick of a loop that ends on the state it checks | AoRestore: tick of a loop that ends on the state it checks
 textclient/galatay-text/AoSit.cs	Task.Delay(250)	1	keep-poll	WaitFor: tick of a loop that ends on the state it checks
 textclient/galatay-text/AoSit.cs	Task.Delay(20000)	1	keep-deadline	AoGroundSitEnsureOff: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/AoSit.cs	Task.Delay(10000)	1	todo-b	AoGroundSitEnsureOff: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/AttachTrack.cs	Task.Delay(200)	1	keep-poll	WornProbe: tick of a loop that ends on the state it checks
 textclient/galatay-text/AttachTrack.cs	Task.Delay(6000)	1	keep-deadline	WornProbe: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/AttachTrack.cs	Task.Delay(250)	1	keep-poll	RecoverAttachments: tick of a loop that ends on the state it checks
@@ -22,7 +21,6 @@ textclient/galatay-text/AttachWatch.cs	Task.Delay(1000,cts.Token)	1	keep-poll	Se
 textclient/galatay-text/AttachWatch.cs	newCancellationTokenSource(10000)	1	keep-deadline	AttachRigSummary: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/AttachWatch.cs	Task.Delay(100)	1	keep-poll	AttachMoveCmd: tick of a loop that ends on the state it checks
 textclient/galatay-text/AutoFollow.cs	Task.Delay(3000)	1	keep-human	ResumeWanderAfterFollow: pause before wandering on after a follow ends (human pacing)
-textclient/galatay-text/BedroomChange.cs	Task.Delay(2500)	1	todo-a	ChangeInBedroomFirst: not yet converted: should end on the actual state/event (SimPace.Until)
 textclient/galatay-text/BedroomChange.cs	newCancellationTokenSource(TimeSpan.FromMinutes(3))	1	keep-deadline	ChangeInBedroomFirst: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/BikiniOutfit.cs	newCancellationTokenSource(30000)	1	keep-deadline	OutfitRename: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/BikiniOutfit.cs	newCancellationTokenSource(150000)	1	keep-deadline	OutfitWearNamed: safety deadline on an awaited answer, lock or request; ends early when it comes
@@ -32,15 +30,12 @@ textclient/galatay-text/Boats.cs	Task.Delay(250)	1	keep-poll	BoatToPierBench: ti
 textclient/galatay-text/BodyReattach.cs	newCancellationTokenSource(30000)	1	keep-deadline	BodyReattachCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/CapsLanes.cs	Task.Delay(60000)	1	keep-poll	StartCapsLaneLog: tick of a loop that ends on the state it checks
 textclient/galatay-text/ChatGuard.cs	Thread.Sleep(40)	1	keep-selftest	ChatGuardSelfTest: widens a race window in an offline self-test
-textclient/galatay-text/ClientPilot.cs	Task.Delay(250,ct)	1	keep-poll	Release: tick of a loop that ends on the state it checks
 textclient/galatay-text/ClothingHuds.cs	newCancellationTokenSource(30000)	1	keep-deadline	ClothingHudMapReport: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/CofPurge.cs	newCancellationTokenSource(90000)	1	keep-deadline	CofPurgeCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/CofUnlink.cs	newCancellationTokenSource(60000)	1	keep-deadline	CofUnlinkCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/CollarStealth.cs	Task.Delay(1500)	1	keep-poll	CollarStealthPrepare: tick of a loop that ends on the state it checks
 textclient/galatay-text/CollarStealth.cs	Task.Delay(2000)	1	keep-poll	W2: tick of a loop that ends on the state it checks
 textclient/galatay-text/ColorSet.cs	Task.Delay(1200)	1	todo-b	ColorCmd: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/CoupleRoles.cs	Task.Delay(1500,ct)	1	todo-b	EnsureCoupleRoles: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/CoupleRoles.cs	Task.Delay(2500,ct)	1	todo-b	Note: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/Crossing.cs	Task.Delay(FastCrossing?50:250)	1	todo-b	HandoffAsync: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/Crossing.cs	Task.Delay(20,ct)	1	keep-poll	WaitHandedOver: tick of a loop that ends on the state it checks
 textclient/galatay-text/Doors.cs	Task.Delay(2500)	1	todo-b	DoorTouch: not yet converted: should stretch with measured server speed (SimPace.Settle)
@@ -90,25 +85,15 @@ textclient/galatay-text/HandPose.cs	Task.Delay(2000)	1	todo-b	HandPoseForPathAsy
 textclient/galatay-text/HeightGuard.cs	newCancellationTokenSource(10000)	2	keep-deadline	PrefsHoverValue: safety deadline on an awaited answer, lock or request; ends early when it comes | PrefsHover: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/HeightGuard.cs	newCancellationTokenSource(15000)	1	keep-deadline	PostHover: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/HeightGuard.cs	Task.Delay(1000)	1	keep-poll	AfterLoginHeight: tick of a loop that ends on the state it checks
-textclient/galatay-text/HeightGuard.cs	Task.Delay(6000)	1	todo-b	SitGuard: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/HeightGuard.cs	Task.Delay(1500)	1	todo-a	SitGuard: not yet converted: should end on the actual state/event (SimPace.Until)
-textclient/galatay-text/HeightGuard.cs	Task.Delay(1200)	1	todo-a	SitGuard: not yet converted: should end on the actual state/event (SimPace.Until)
 textclient/galatay-text/HeightGuard.cs	Task.Delay(120000)	1	keep-deadline	HoverCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/HomeSeats.cs	newCancellationTokenSource(80000)	1	keep-deadline	UndressCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/HomeSeats.cs	newCancellationTokenSource(30000)	1	keep-deadline	DressAfterSeatIfPending: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/HomeSeats.cs	newCancellationTokenSource(45000)	1	keep-deadline	DressAfterSeatIfPending: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/HostTuning.cs	.Wait(1000)	1	keep-deadline	RunQuiet: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/HoverHost.cs	Task.Delay(150)	1	todo-b	TouchPrim: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/IdlePose.cs	Task.Delay(250)	1	todo-b	AoDialogAfter: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/IdlePose.cs	Task.Delay(250)	1	keep-poll	AoGroundSitSwitch: tick of a loop that ends on the state it checks
-textclient/galatay-text/IdlePose.cs	Task.Delay(2500)	1	todo-b	CollarPosePlayLocked: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/IdlePose.cs	Task.Delay(1000)	1	todo-b	CollarPoseStopLocked: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/IdlePose.cs	Task.Delay(500)	1	todo-b	IdleFaceHim: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/IdlePose.cs	Task.Delay(100000)	1	keep-deadline	LoginFaceHim: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/IdlePose.cs	Task.Delay(2000)	1	todo-b	LoginFaceHim: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/IdlePose.cs	Task.Delay(100)	1	keep-poll	SitDown: tick of a loop that ends on the state it checks
 textclient/galatay-text/IdlePose.cs	.Wait(8000)	1	keep-deadline	IdlePoseExitBeforeMove: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/IdlePose.cs	Task.Delay(20000)	1	todo-b	IdlePoseLoginStart: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/IdlePose.cs	Task.Delay(1000)	1	keep-poll	IdlePoseLoopRun: tick of a loop that ends on the state it checks
 textclient/galatay-text/IdlePose.cs	Task.Delay(20000)	1	keep-deadline	IdlePoseCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/ImGuard.cs	Thread.Sleep(50)	3	keep-selftest	ImGuardSelfTest: offline self-test
@@ -267,10 +252,7 @@ textclient/galatay-text/Program.cs	newCancellationTokenSource(80000)	1	keep-dead
 textclient/galatay-text/Program.cs	Task.Delay(Math.Min(15000,2000+20*need.Count))	1	keep-deadline	H: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/Program.cs	Task.Delay(700)	1	todo-b	H: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/Program.cs	Task.Delay(6000)	1	keep-deadline	H: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/Program.cs	Task.Delay(2500)	1	todo-a	H: not yet converted: should end on the actual state/event (SimPace.Until)
 textclient/galatay-text/Program.cs	newCancellationTokenSource(30000)	1	keep-deadline	H: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/Program.cs	Task.Delay(3000)	1	todo-b	H: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/Program.cs	Task.Delay(800)	1	todo-a	H: not yet converted: should end on the actual state/event (SimPace.Until)
 textclient/galatay-text/Program.cs	Task.Delay(200)	1	keep-process	logout command: lets the command reply go out before the shutdown starts (local socket)
 textclient/galatay-text/Program.cs	Task.Delay(15000+LoginVeil.CollarStealthMaxMs+3000)	1	keep-deadline	H: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/Quiet.cs	Task.Delay(QEvalSeconds*1000,cts.Token)	1	keep-poll	QuietLoop: tick of a loop that ends on the state it checks
@@ -287,7 +269,6 @@ textclient/galatay-text/Rlv.cs	Task.Delay(8000)	1	todo-a	RlvForce: not yet conve
 textclient/galatay-text/Rlv.cs	newCancellationTokenSource(20000)	1	keep-deadline	RlvWornLayerNamed: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/Rlv.cs	newCancellationTokenSource(30000)	5	keep-deadline	RlvLayersReport: safety deadline on an awaited answer, lock or request; ends early when it comes | RlvGetPath: safety deadline on an awaited answer, lock or request; ends early when it comes | RlvGetInvWorn: safety deadline on an awaited answer, lock or request; ends early when it comes | RlvFindFolders: safety deadline on an awaited answer, lock or request; ends early when it comes | RlvGetInv: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/RlvPlace.cs	Task.Delay(2000)	1	keep-poll	RlvHoldLoopRun: tick of a loop that ends on the state it checks
-textclient/galatay-text/RlvPlace.cs	Task.Delay(1200)	1	todo-a	RlvHoldLoopRun: not yet converted: should end on the actual state/event (SimPace.Until)
 textclient/galatay-text/RlvPlace.cs	Task.Delay(2000)	1	todo-b	Placement: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/Roam.cs	Task.Delay(1000,ct)	1	keep-poll	PlanNearPoi: tick of a loop that ends on the state it checks
 textclient/galatay-text/RoamLife.cs	Task.Delay(500,ct)	1	todo-b	RoamPauseWithLooks: not yet converted: should stretch with measured server speed (SimPace.Settle)
@@ -310,30 +291,19 @@ textclient/galatay-text/SeatAdjustRun.cs	Task.Delay(1000)	1	keep-poll	SeatAdjust
 textclient/galatay-text/SeatAdjustRun.cs	Thread.Sleep(2000)	1	keep-poll	StartSeatAdjustWatch: 2 s tick of the background seat watch thread (compares SittingOn each tick)
 textclient/galatay-text/SeatAdjustRun.cs	newCancellationTokenSource(TimeSpan.FromSeconds(120))	1	keep-deadline	SeatAdjustOnBugged: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/SeatAdjustRun.cs	newCancellationTokenSource(TimeSpan.FromSeconds(150*Hover.HoverSamples))	1	keep-deadline	SeatAdjustRun: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/SeatAdjustRun.cs	Task.Delay(2500,ct)	2	todo-b	SeatAdjustRun: not yet converted: should stretch with measured server speed (SimPace.Settle) | Press: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/SeatAdjustRun.cs	newCancellationTokenSource(TimeSpan.FromSeconds(90))	2	keep-deadline	SeatAdjustCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/SeatLinger.cs	Task.Delay(3000)	1	todo-a	SeatSessionEnded: not yet converted: should end on the actual state/event (SimPace.Until)
-textclient/galatay-text/SeatPose.cs	Task.Delay(2000)	1	todo-a	NotePoseDavidOnSeat: not yet converted: should end on the actual state/event (SimPace.Until)
-textclient/galatay-text/SeatPose.cs	Task.Delay(200,ct)	1	todo-b	WaitSeatDialog: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/SeatPose.cs	Task.Delay(1500)	1	todo-b	ReactDavidLeftSeat: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/SeatPose.cs	Task.Delay(1200)	1	todo-a	ReactDavidLeftSeat: after standing; should wait until she is standing
+textclient/galatay-text/SeatLinger.cs	Task.Delay(3000)	1	keep-report	sit ended: log-only hand-pose note 3 s after standing; nothing waits on it
 textclient/galatay-text/SeatPose.cs	newCancellationTokenSource(45000)	1	keep-deadline	PoseSwitchToSoloAfterDavidLeft: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/SeatPose.cs	newCancellationTokenSource(30000)	1	keep-deadline	PoseCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/ShapeCopy.cs	newCancellationTokenSource(60000)	2	keep-deadline	InvCopyCmd: safety deadline on an awaited answer, lock or request; ends early when it comes | BodyPartWearCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/ShapeCopy.cs	.CancelAfter(30000)	1	keep-deadline	InvCopyCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/ShapeCopy.cs	.CancelAfter(20000)	1	keep-deadline	BodyPartWearCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/SitFixes.cs	Task.Delay(2500)	1	todo-a	ZoneBikiniViaBedroom: not yet converted: should end on the actual state/event (SimPace.Until)
 textclient/galatay-text/SitFixes.cs	newCancellationTokenSource(TimeSpan.FromMinutes(4))	1	keep-deadline	ZoneBikiniViaBedroom: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/SitFixes.cs	Task.Delay(200)	1	keep-poll	TrySitOn: tick of a loop that ends on the state it checks
-textclient/galatay-text/SitFixes.cs	Task.Delay(2500)	1	todo-b	SitLapCmd: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/StandStepOff.cs	newCancellationTokenSource(30000)	1	keep-deadline	StandCommandAfter: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/StandStepOff.cs	Task.Delay(500)	1	todo-a	StandCommandAfter: not yet converted: should end on the actual state/event (SimPace.Until)
-textclient/galatay-text/StandStepOff.cs	Task.Delay(400,ct)	1	todo-b	SettledStandPosition: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/StandStepOff.cs	Task.Delay(250,ct)	1	todo-b	SettledStandPosition: not yet converted: should stretch with measured server speed (SimPace.Settle)
 textclient/galatay-text/StandStepOff.cs	Task.Delay(100,ct)	1	keep-poll	StandStepOff: tick of a loop that ends on the state it checks
-textclient/galatay-text/StandStepOff.cs	Task.Delay(300,ct)	1	todo-a	StandStepOff: not yet converted: should end on the actual state/event (SimPace.Until)
-textclient/galatay-text/StandStepOff.cs	Task.Delay(350,ct)	1	todo-b	StandStepOff: not yet converted: should stretch with measured server speed (SimPace.Settle)
-textclient/galatay-text/StandStepOff.cs	Task.Delay(150,ct)	1	todo-b	StandStepOff: not yet converted: should stretch with measured server speed (SimPace.Settle)
+textclient/galatay-text/StandStepOff.cs	Task.Delay(350,ct)	1	keep-human	step-off nudge: AtPos held 350 ms (a movement pulse length, not a wait on the server)
+textclient/galatay-text/StandStepOff.cs	Task.Delay(150,ct)	1	keep-human	step-off nudge: 150 ms release between movement pulses
 textclient/galatay-text/StopAnims.cs	Task.Delay(4000)	1	todo-b	StopAnimsCmd: waits for animations to restart after a stop; should end on the AvatarAnimation update
 textclient/galatay-text/SwapVeil.cs	newCancellationTokenSource(15000)	1	keep-deadline	SwapVeilOnIfWanted: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/SwapVeil.cs	Task.Delay(100)	2	keep-poll	SwapVeilOnIfWanted: tick of a loop that ends on the state it checks | SwapVeilTakeOff: tick of a loop that ends on the state it checks

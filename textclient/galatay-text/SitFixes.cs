@@ -42,7 +42,7 @@ public static partial class Program
         if (BikiniSwapSkippedNow()) { Log("outfit-zone", $"{why}: android body: no bikini change"); zoneBedroomRetryAt = DateTime.UtcNow.AddMinutes(10); return; }
         zoneBedroomRetryAt = DateTime.UtcNow.AddMinutes(3);
         Log("outfit-zone", $"{why}: not in the bedroom (at {back.X:F1},{back.Y:F1},{back.Z:F1}): walking to the bedroom to change, never in place");
-        if (client.Self.SittingOn != 0) { StandFaceFirst(); await Task.Delay(2500); }
+        if (client.Self.SittingOn != 0) { StandFaceFirst(); await UntilStood(2500); }
         var g = LoadGraph(sim.Name);
         if (g == null) { Log("outfit-zone", "no path graph: no change"); return; }
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
@@ -219,7 +219,7 @@ public static partial class Program
             }
             var (ok, r) = await TrySitOn(seat);
             if (!ok) return $"could not sit on {av.Name}'s seat '{name}': {r}";
-            await Task.Delay(2500);
+            await SimPace.Settle(2500);
             // roles first (David 2026-10-13): me on his lap, never him on mine; then the lap pose; then verify again
             string pre = av.ID == DavidId ? await EnsureCoupleRoles(seat, name, "sit_lap (before pose)", true, ct) : null;
             var lp = await LapPose(seat, name, ct);

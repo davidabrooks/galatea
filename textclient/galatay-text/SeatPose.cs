@@ -609,7 +609,7 @@ public static partial class Program
             // David 2026-10-13: shared furniture -> check roles (swaps only when clearly reversed: menu says so or he's >= 0.25 m above me)
             var seatNow = Sim?.ObjectsPrimitives.Values.FirstOrDefault(q => q != null && q.LocalID == RootSeatOf(client.Self.SittingOn, id => Sim.ObjectsPrimitives.TryGetValue(id, out var x) && x != null ? x.ParentID : 0));
             if (seatNow != null)
-                _ = Task.Run(async () => { await Task.Delay(2000); await EnsureCoupleRoles(seatNow, seatNow.Properties?.Name ?? seatNow.ID.ToString(), "David joined my seat", false, CancellationToken.None); });
+                _ = Task.Run(async () => { await SimPace.Settle(2000); await EnsureCoupleRoles(seatNow, seatNow.Properties?.Name ?? seatNow.ID.ToString(), "David joined my seat", false, CancellationToken.None); });
         }
         // 2026-10-13 David: react within ~2 s when he stands up from furniture we share (was: only after a couples path
         // she picked herself, else the 15 s grace + 8 s recovery = 24 s on the Reiley chair, 20:08:07 -> 20:08:31)
@@ -713,7 +713,7 @@ public static partial class Program
             if (pose.e != null) return pose.e;
             if (hits.Count > 0 && hits[0].e != null) return hits[0].e;
             if (DateTime.Now >= until) return null;
-            await Task.Delay(200, ct);
+            await SimPace.NextChange(ct);
         }
     }
     static void ClearKeptPoseCopies()
@@ -1126,14 +1126,14 @@ public static partial class Program
         {
             double D() { var h = FindAvatarPos("David Nightingale"); return h == null ? 99 : Vector3.Distance(client.Self.SimPosition, h.Value.pos); }
             double d0 = D();
-            await Task.Delay(1500);   // short guard: AVsitter re-seats on [SWAP]/role changes
+            await SimPace.Settle(1500);   // short guard: AVsitter re-seats on [SWAP]/role changes
             if (gen != System.Threading.Volatile.Read(ref poseDavidLeftSwitchGen) || poseDavidOnSeat || client?.Self?.SittingOn == 0) return;
             var dav = FindAvatarPos("David Nightingale");
             double d1 = D(); bool seated = dav != null && dav.Value.av.ParentID != 0;
             var (act, why) = DavidLeftReaction(d0, d1, seated, Random.Shared.NextDouble());
             Log("height", $"pose: David left our seat: {why} -> {act}");
             if (act == "solo") { await PoseSwitchToSoloAfterDavidLeft(gen, 0); return; }
-            StandFaceFirst(); await Task.Delay(1200);
+            StandFaceFirst(); await UntilStood(1200);
             if (dav != null && !WanderBlocksManualWalk)
                 Log("height", "pose: David left: " + await NavCmds("goto_avatar", dav.Value.av.Name, dav.Value.av.Name.Split(' ')));
         }

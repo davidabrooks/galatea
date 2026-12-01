@@ -87,7 +87,7 @@ public static partial class Program
     {
         try
         {
-            await Task.Delay(1500, ct);   // the seat's anims and sit offsets settle
+            await SimPace.Settle(1500, ct);   // the seat's anims and sit offsets settle
             var t0 = DateTime.Now; client.Self.Touch(seat.LocalID);
             var d = await WaitSeatDialog(seat, t0, 5000, ct);
             var (role, mwhy) = RoleFromMenuText(d?.Message);
@@ -99,7 +99,7 @@ public static partial class Program
             var label = d.ButtonLabels[bi];
             Log("roles", $"{ctx} '{seatName}': reversed ({why}) -> pressing '{label}' ({kind})");
             client.Self.ReplyToScriptDialog(d.Channel, bi, label, d.ObjectID);
-            await Task.Delay(2500, ct);
+            await SimPace.Settle(2500, ct);
             var t1 = DateTime.Now; client.Self.Touch(seat.LocalID);
             var d2 = await WaitSeatDialog(seat, t1, 4000, ct);
             var (role2, mwhy2) = RoleFromMenuText(d2?.Message);

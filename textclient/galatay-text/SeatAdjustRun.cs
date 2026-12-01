@@ -185,7 +185,7 @@ public static partial class Program
             if (dz == 0) break;
             d = await SeatAdjustPressZ(seat, d, dz, ct); if (d == null) { v = SeatAdjust.Verdict.Inconclusive; break; }
             applied += dz;
-            await Task.Delay(2500, ct);
+            await SimPace.Settle(2500, ct);
             if (!SeatAdjustStill(seat, gen)) { v = SeatAdjust.Verdict.Inconclusive; break; }
             var (r, img, _, q, g) = await SeatAdjustGatedRender(water);
             SALog($"'{seatName}' {pose}: nudged Z {dz:+0.00;-0.00} (total {applied:+0.00;-0.00}): {SeatAdjust.Describe(cur)} -> {SeatAdjust.Describe(r)}{(g != null ? $" [gate: {g}]" : "")} ({img})");
@@ -254,7 +254,7 @@ public static partial class Program
             int n = step is double s ? SeatAdjust.GenericPresses(dz, s) : Math.Sign(dz);
             if (n == 0) break;
             if (!await Press(n)) { v = SeatAdjust.Verdict.Inconclusive; break; }
-            await Task.Delay(2500, ct);
+            await SimPace.Settle(2500, ct);
             if (!SeatAdjustStill(seat, gen)) { v = SeatAdjust.Verdict.Inconclusive; break; }
             var (r, img, _, q, g) = await SeatAdjustGatedRender(water);
             if (g != null) { v = SeatAdjust.Verdict.Inconclusive; cur = r; qcur = q; SALog($"'{seatName}' {pose}: pressed {(n > 0 ? up : down)} x{Math.Abs(n)}: re-render untrusted ({g}) ({img})"); break; }

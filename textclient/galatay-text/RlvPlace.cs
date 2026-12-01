@@ -51,7 +51,7 @@ public static partial class Program
                 var seat = rlvHoldSeat;
                 if (!LoggedIn || !RlvHoldResit(seat, client.Self.SittingOn, rlvReleasing)) continue;
                 RlvLog($"hold: something stood me up from '{rlvHoldName}': sitting back down");
-                client.Self.RequestSit(new UUID(seat), Vector3.Zero); await Task.Delay(1200); client.Self.Sit();
+                await RequestSitThenSit(new UUID(seat));
             }
             catch { }
         }

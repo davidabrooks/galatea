@@ -166,7 +166,7 @@ public static partial class Program
     {
         try
         {
-            await Task.Delay(6000);
+            await SimPace.Settle(6000);
             if (gen != sitGen || !LoggedIn) return;
             if (client.Self.SittingOn == 0) { lastHeightCheck = $"{DateTime.Now:HH:mm:ss} not seated after sit"; Log("height", "sit check: not seated"); return; }
             var anims = SelfAnims(); var pose = HasPoseAnim(anims);
@@ -179,9 +179,9 @@ public static partial class Program
             {
                 msg += " -> re-sit once";
                 Log("height", msg); lastHeightCheck = $"{DateTime.Now:HH:mm:ss} {msg}";
-                StandFaceFirst(); await Task.Delay(1500);
+                StandFaceFirst(); await UntilStood(1500);
                 if (gen != sitGen) return;
-                client.Self.RequestSit(seatId, Vector3.Zero); await Task.Delay(1200); client.Self.Sit();
+                await RequestSitThenSit(seatId);
                 _ = SitGuard(seatId, gen, false);
                 return;
             }

@@ -1134,8 +1134,11 @@ public static partial class Program
                 if (pi < 0 && blockedBy.Count > 0 && avatarWaits < RoamAvatarWaitsMax)
                 {
                     avatarWaits++;
-                    RoamLog($"waiting {RoamAvatarWaitS:F0} s for the people in my way to move (wait {avatarWaits}/{RoamAvatarWaitsMax})");
-                    await Task.Delay(TimeSpan.FromSeconds(RoamAvatarWaitS), ct);
+                    // RoamAvatarPath.cs: plan again the moment one of them moves or leaves (at the latest after RoamAvatarWaitS x server pace)
+                    var before = blockedBy.Select(b => b.av).DistinctBy(a => a.Name).ToList(); var wt0 = DateTime.Now;
+                    RoamLog($"waiting for the people in my way to move (up to {RoamAvatarWaitS:F0} s; wait {avatarWaits}/{RoamAvatarWaitsMax})");
+                    bool moved = await SimPace.Until(() => RoamAvatarsMoved(before, RoamAvatarsForPath()), (int)(RoamAvatarWaitS * 1000), ct);
+                    RoamLog(moved ? $"someone in my way moved after {(DateTime.Now - wt0).TotalSeconds:F1} s: planning again" : $"nobody moved in {(DateTime.Now - wt0).TotalSeconds:F1} s: planning again");
                     continue;
                 }
                 if (pi >= 0) avatarWaits = 0;

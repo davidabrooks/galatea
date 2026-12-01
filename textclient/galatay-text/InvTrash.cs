@@ -77,8 +77,7 @@ public static partial class Program
         var from = f.ParentUUID;
         MoveFolderUdp(f, trash);
         Log("inv", $"moved folder '{f.Name}' {f.UUID} ({items.Count} items) from {from} -> Trash (UDP)");
-        await Task.Delay(Jitter.Of(2000), ct);
-        var inTrash = (await ReadFolderRO(trash, ct)).Any(k => k.UUID == f.UUID);
+        var inTrash = (await SimPace.ReadUntil(() => ReadFolderRO(trash, ct), l => l.Any(k => k.UUID == f.UUID), 4000, ct)).Any(k => k.UUID == f.UUID);   // ends when it lists in Trash
         var stillThere = (await ReadFolderRO(from, ct)).Any(k => k.UUID == f.UUID && k.ParentUUID == from);
         return $"{(inTrash && !stillThere ? "moved to Trash (verified)" : stillThere ? "MOVE NOT CONFIRMED (still in its parent)" : "moved (Trash listing not yet updated)")}: folder '{f.Name}' {f.UUID} ({items.Count} items); was in {from}";
     }
@@ -165,8 +164,7 @@ public static partial class Program
         }
         if (moved.Count > 0)
         {
-            await Task.Delay(Jitter.Of(2000), ct2.Token);
-            var inTrash = (await ReadFolderRO(trash, ct2.Token)).Select(k => k.UUID).ToHashSet();
+            var inTrash = (await SimPace.ReadUntil(() => ReadFolderRO(trash, ct2.Token), l => moved.All(m => l.Any(k => k.UUID == m.Id)), 4000, ct2.Token)).Select(k => k.UUID).ToHashSet();   // ends when every moved item lists in Trash
             foreach (var e in moved)
             {
                 var stillThere = (await ReadFolderRO(e.Parent, ct2.Token)).Any(k => k.UUID == e.Id && k.ParentUUID == e.Parent);

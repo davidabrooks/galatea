@@ -107,8 +107,7 @@ public static partial class Program
         else MoveItemUdp((InventoryItem)client.Inventory.Store[id], dest);
         try { File.AppendAllText(InvMoveLog, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\t{tag}\t{id}\t{(src.IsFolder ? "folder" : "item")}\t{from}\t{dest}\t{src.Name}\n"); } catch { }
         Log("inv", $"{tag} {(src.IsFolder ? "folder" : "item")} '{src.Name}' {id}: {from} -> {dest} (UDP)");
-        await Task.Delay(Jitter.Of(1500), ct);
-        bool inDest = (await ReadFolderRO(dest, ct)).Any(k => k.UUID == id);
+        bool inDest = (await SimPace.ReadUntil(() => ReadFolderRO(dest, ct), l => l.Any(k => k.UUID == id), 3000, ct)).Any(k => k.UUID == id);   // ends when it lists in the destination
         bool stillThere = (await ReadFolderRO(from, ct)).Any(k => k.UUID == id && k.ParentUUID == from);
         lock (invIndex) invIndexComplete = false;
         return $"{(inDest && !stillThere ? "moved (verified)" : stillThere ? "MOVE NOT CONFIRMED (still in its old folder)" : "moved (destination listing not yet updated)")}: '{src.Name}' {(src.IsFolder ? "folder" : "item")} {id} from {from} -> '{dn.Name}' {dest}";
@@ -127,8 +126,7 @@ public static partial class Program
         if (v != "create") return $"{v}: '{name}' in {pid}";
         var fid = client.Inventory.CreateFolder(pid, name, FolderType.None);
         Log("inv", $"mkdir '{name}' {fid} in {pid}");
-        await Task.Delay(Jitter.Of(1500), cts.Token);
-        bool ok = (await ReadFolderRO(pid, cts.Token)).Any(k => k.UUID == fid);
+        bool ok = (await SimPace.ReadUntil(() => ReadFolderRO(pid, cts.Token), l => l.Any(k => k.UUID == fid), 3000, cts.Token)).Any(k => k.UUID == fid);   // ends when the new folder lists
         return $"{(ok ? "created (verified)" : "created (listing not yet updated)")}: folder '{name}' {fid} in {pid}";
     }
 }

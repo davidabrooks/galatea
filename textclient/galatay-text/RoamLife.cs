@@ -62,14 +62,16 @@ public static partial class Program
 
     static float D2((double x, double y) a, (double x, double y) b) => (float)Math.Sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
 
-    /// <summary>Pure (tested): index of the next stop, or -1. Skips bad spots, spots under 6 m away and spots within 3 m of an
-    /// avatar now. Strict pass: also at least <paramref name="minLegM"/> away, not near the recent stops, and (when
-    /// <paramref name="cameFrom"/> is known) not heading back within RoamNoReverseDeg of the reverse of the arrival heading.
-    /// The strict rules are relaxed one by one only when nothing is left. Weighted random, only gently by score and distance,
-    /// so the legs criss-cross the area instead of shuttling or circling.</summary>
+    /// <summary>Pure (tested): index of the next stop, or -1. Never a bad spot, a spot under <paramref name="minLegM"/> away
+    /// (#12: the old relaxed passes dropped to 6 m, so 6-7 m legs came back whenever few spots survived) or one within 3 m of
+    /// an avatar now. Strict pass: not near any stop already visited this session (<paramref name="visited"/>), not near the
+    /// recent stops, and (when <paramref name="cameFrom"/> is known) not heading back within RoamNoReverseDeg of the reverse of
+    /// the arrival heading. Then visited stops are allowed again (still not the recent ones), then the recent ones and the
+    /// reversal rule are relaxed, only when nothing else is left. Weighted random, only gently by score and distance, so the
+    /// legs criss-cross the area instead of shuttling or circling.</summary>
     internal static int RoamChooseNext(IReadOnlyList<RoamCandidate> cands, (double x, double y) me,
         IReadOnlyList<(double x, double y)> recent, IReadOnlyList<(double x, double y)> avatarsNow, ICollection<string> bad, Random r,
-        float minLegM = 6f, (double x, double y)? cameFrom = null)
+        float minLegM = 6f, (double x, double y)? cameFrom = null, IReadOnlyList<(double x, double y)> visited = null)
     {
         for (int pass = 0; pass < 3; pass++)
         {
@@ -79,9 +81,9 @@ public static partial class Program
                 var c = cands[i]; var p = (c.X, c.Y);
                 if (bad != null && bad.Contains(RoamKey(c))) continue;
                 float d = D2(p, me);
-                if (d < 6f) continue;
-                if (pass == 0 && d < minLegM) continue;
-                if (pass == 0 && recent != null && recent.Any(s => D2(p, s) < RoamRecentAvoidM)) continue;
+                if (d < MathF.Max(6f, minLegM)) continue;
+                if (pass == 0 && visited != null && visited.Any(s => D2(p, s) < RoamRecentAvoidM)) continue;
+                if (pass <= 1 && recent != null && recent.Any(s => D2(p, s) < RoamRecentAvoidM)) continue;
                 if (pass <= 1 && RoamIsReversal(cameFrom, me, p)) continue;
                 if (avatarsNow != null && avatarsNow.Any(a => D2(p, a) < RoamAvatarClearM)) continue;
                 idx.Add(i);
@@ -154,14 +156,24 @@ public static partial class Program
         return false;
     }
 
-    /// <summary>Pure (tested): what to look at from <paramref name="me"/>. Objects 2-15 m away, weighted by interest and
-    /// nearness; with <paramref name="avatarChance"/> a nearby avatar (3-12 m) instead. Skips the last target.</summary>
+    // 2026-11-30 #10 (16:15:25 and 16:15:41: 'Object' at interest 0.4 looked at for 11 s and 7 s, and 15-32 s at other
+    // stops): unnamed and plain-named builds (interest under 1) are never look targets, and a look at something only
+    // mildly interesting (under 2: no feature word) is short
+    internal const float RoamLookMinInterest = 1f, RoamLookFeatureInterest = 2f;
+    internal const int RoamLookPlainMaxS = 8;
+    /// <summary>Pure (tested): how long to hold a look at <paramref name="t"/> planned for <paramref name="planned"/> s.</summary>
+    internal static int RoamLookHoldS(RoamPoi t, int planned) =>
+        t.IsAvatar ? Math.Min(planned, 5) : t.Interest < RoamLookFeatureInterest ? Math.Min(planned, RoamLookPlainMaxS) : planned;
+
+    /// <summary>Pure (tested): what to look at from <paramref name="me"/>. Objects 2-15 m away with interest of at least
+    /// RoamLookMinInterest, weighted by interest and nearness; with <paramref name="avatarChance"/> a nearby avatar (3-12 m)
+    /// instead. Skips the last target.</summary>
     internal static RoamPoi? RoamPickLookTarget(IReadOnlyList<RoamPoi> pois, IReadOnlyList<RoamPoi> avatars, Vector3 me, Random r,
         float avatarChance = RoamLookAvatarChance, UUID skip = default)
     {
         var avs = (avatars ?? Array.Empty<RoamPoi>()).Where(a => a.Id != skip && HDist(a.Pos, me) is >= 3f and <= 12f).ToList();
         if (avs.Count > 0 && r.NextDouble() < avatarChance) return avs[r.Next(avs.Count)];
-        var obj = (pois ?? Array.Empty<RoamPoi>()).Where(p => p.Id != skip && p.Interest > 0 && HDist(p.Pos, me) is >= 2f and <= 15f).ToList();
+        var obj = (pois ?? Array.Empty<RoamPoi>()).Where(p => p.Id != skip && p.Interest >= RoamLookMinInterest && HDist(p.Pos, me) is >= 2f and <= 15f).ToList();
         if (obj.Count == 0) return avs.Count > 0 && r.NextDouble() < 0.5 ? avs[r.Next(avs.Count)] : null;
         var w = obj.Select(p => p.Interest / (1f + HDist(p.Pos, me) / 5f)).ToList();
         double roll = r.NextDouble() * w.Sum();
@@ -231,7 +243,7 @@ public static partial class Program
                 if (pick is { } t)
                 {
                     last = t.Id;
-                    int hold = t.IsAvatar ? Math.Min(len, 5) : len;
+                    int hold = RoamLookHoldS(t, len);
                     looking = (t, DateTime.Now.AddSeconds(hold));
                     if (!t.IsAvatar) { try { client.Self.Movement.TurnToward(new Vector3(t.Pos.X, t.Pos.Y, me.Z)); } catch { } }
                     RoamLog($"look: {(t.IsAvatar ? "glance at avatar" : "object")} '{t.Name}' {HDist(t.Pos, me):F0} m away for {hold} s " +
@@ -343,7 +355,7 @@ public static partial class Program
         var dir = new Vector3(seat.Pos.X - me.X, seat.Pos.Y - me.Y, 0); dir = dir.Length() > 0.01f ? Vector3.Normalize(dir) : Vector3.UnitX;
         var stop = seat.Pos - dir * 1.2f; stop = new Vector3(stop.X, stop.Y, seat.Pos.Z);
         RoamLog($"sit: walking to '{seat.Name}' {seat.Id} at {V(seat.Pos)} to sit for {stay} s");
-        if (HDist(me, stop) > 1.5f && !await WalkPath(new List<Vector3> { stop }, ct, lastTol: 1.5f))
+        if (HDist(me, stop) > 1.5f && await PilotWalkTo(RoamToGlobal(sim.Handle, stop.X, stop.Y), me.Z, 1.5f, $"roam sit '{seat.Name}'", ct) != PilotResult.Arrived)
         { lock (roamSeatBad) roamSeatBad.Add(seat.Id); RoamLog($"sit: could not reach '{seat.Name}'; skipping it from now on"); return true; }
         if (Sitters(sim).ContainsKey(prim.LocalID)) { RoamLog($"sit: '{seat.Name}' got taken; going on"); return true; }
         roamOwnSit = true;

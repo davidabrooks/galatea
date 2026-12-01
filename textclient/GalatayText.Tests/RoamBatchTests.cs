@@ -81,9 +81,9 @@ public class RoamBatchTests
     {
         Assert.Equal(Program.WalkStop.Chain, Program.WalkPieceStop(lastPiece: false));
         Assert.Equal(Program.WalkStop.Soft, Program.WalkPieceStop(lastPiece: true));
-        Assert.False(Program.WalkStopPressesForward(Program.WalkPieceStop(false)));
-        Assert.False(Program.WalkStopPressesForward(Program.WalkPieceStop(true)));
-        Assert.True(Program.WalkStopPressesForward(Program.WalkStop.Cancel));   // the old AutoPilotCancel: AtPos press + release
+        // the stop itself (roam #8, RoamPilotTests) is AGENT_CONTROL_STOP: the forward key is never part of it
+        uint walking = (uint)(AgentManager.ControlFlags.AGENT_CONTROL_AT_POS | AgentManager.ControlFlags.AGENT_CONTROL_FAST_AT);
+        Assert.Equal(0u, Program.WalkStopFlags(walking, hold: true) & (uint)AgentManager.ControlFlags.AGENT_CONTROL_AT_POS);
     }
 
     // ---- #6 random criss-crossing: no reversal, no loop, spread ---------------------------------------------------------

@@ -58,47 +58,107 @@ public static partial class Program
     internal static Vector3 NextSubLegPoint(Vector3 from, Vector3 to, int piecesLeft) => from + (to - from) * (1f / Math.Max(1, piecesLeft));
 
     // 2026-11-30 roam issue #5: LibreMetaverse's AutoPilotCancel() presses and releases the forward key (AtPos), which is a
-    // real step forward on a slope. WalkPath now chains its pieces (the next autopilot target simply replaces the current one)
-    // and ends the last piece by re-aiming the autopilot at where she stands; the forward-key cancel stays only as a fallback.
+    // real step forward on a slope. WalkPath chains its pieces (the next autopilot target simply replaces the current one).
+    // Roam issue #8 (PR 503 live 16:10: walking in place, then a drift after the "soft" re-aim stop): every stop of the walker
+    // is now the viewer's own stop, AGENT_CONTROL_STOP (LLAgent::stopAutoPilot, llagent.cpp L2275 / L2468): all movement keys
+    // cleared and STOP set in a reliable AgentUpdate, then STOP cleared WalkStopHoldMs later. The legacy sim autopilot
+    // (GenericMessage "autopilot", still used by WalkLeg/WalkPath callers) is first re-aimed at where she stands so it has
+    // nothing left to do; the forward-key cancel is only a logged last resort when she is still moving after that.
     internal enum WalkStop { Cancel, Chain, Soft }
-    // pure (tested): how a WalkPath piece ends: inner pieces chain, the last one stops softly
+    // pure (tested): how a WalkPath piece ends: inner pieces chain, the last one stops and is checked
     internal static WalkStop WalkPieceStop(bool lastPiece) => lastPiece ? WalkStop.Soft : WalkStop.Chain;
-    // pure (tested): only the old Cancel mode sends the forward key
-    internal static bool WalkStopPressesForward(WalkStop mode) => mode == WalkStop.Cancel;
+
+    internal const int WalkStopHoldMs = 150;
+    const uint WalkMoveMask =
+        (uint)(AgentManager.ControlFlags.AGENT_CONTROL_AT_POS | AgentManager.ControlFlags.AGENT_CONTROL_AT_NEG |
+               AgentManager.ControlFlags.AGENT_CONTROL_LEFT_POS | AgentManager.ControlFlags.AGENT_CONTROL_LEFT_NEG |
+               AgentManager.ControlFlags.AGENT_CONTROL_UP_POS | AgentManager.ControlFlags.AGENT_CONTROL_UP_NEG |
+               AgentManager.ControlFlags.AGENT_CONTROL_FAST_AT | AgentManager.ControlFlags.AGENT_CONTROL_FAST_LEFT |
+               AgentManager.ControlFlags.AGENT_CONTROL_FAST_UP |
+               AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_AT_POS | AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_AT_NEG |
+               AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_LEFT_POS | AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_LEFT_NEG |
+               AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_UP_POS | AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_UP_NEG);
+    const uint WalkStopBit = (uint)AgentManager.ControlFlags.AGENT_CONTROL_STOP;
+
+    /// <summary>Pure (tested): the control flags of the two stop updates: <paramref name="hold"/> = the first (every movement
+    /// key off, STOP on), else the release one (STOP off too). Other flags (fly, mouselook, away...) are kept.</summary>
+    internal static uint WalkStopFlags(uint controls, bool hold) => hold ? (controls & ~WalkMoveMask) | WalkStopBit : controls & ~WalkMoveMask & ~WalkStopBit;
+
+    static volatile bool serverPilotOn;   // a legacy sim autopilot target is set (AutoPilotTo)
+    static int walkStopGen;
+
+    static void WalkApplyFlags(uint f)
+    {
+        var m = client.Self.Movement;
+        bool On(AgentManager.ControlFlags c) => (f & (uint)c) != 0;
+        m.AtPos = On(AgentManager.ControlFlags.AGENT_CONTROL_AT_POS); m.AtNeg = On(AgentManager.ControlFlags.AGENT_CONTROL_AT_NEG);
+        m.LeftPos = On(AgentManager.ControlFlags.AGENT_CONTROL_LEFT_POS); m.LeftNeg = On(AgentManager.ControlFlags.AGENT_CONTROL_LEFT_NEG);
+        m.UpPos = On(AgentManager.ControlFlags.AGENT_CONTROL_UP_POS); m.UpNeg = On(AgentManager.ControlFlags.AGENT_CONTROL_UP_NEG);
+        m.FastAt = On(AgentManager.ControlFlags.AGENT_CONTROL_FAST_AT); m.FastLeft = On(AgentManager.ControlFlags.AGENT_CONTROL_FAST_LEFT);
+        m.FastUp = On(AgentManager.ControlFlags.AGENT_CONTROL_FAST_UP);
+        m.NudgeAtPos = On(AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_AT_POS); m.NudgeAtNeg = On(AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_AT_NEG);
+        m.NudgeLeftPos = On(AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_LEFT_POS); m.NudgeLeftNeg = On(AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_LEFT_NEG);
+        m.NudgeUpPos = On(AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_UP_POS); m.NudgeUpNeg = On(AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_UP_NEG);
+        m.Stop = On(AgentManager.ControlFlags.AGENT_CONTROL_STOP);
+    }
+
+    /// <summary>The walker's stop (never blocks): legacy sim autopilot re-aimed at her spot if one is set, then STOP held for
+    /// WalkStopHoldMs and released (a newer stop takes over the release).</summary>
+    static void WalkStopNow(string why)
+    {
+        try
+        {
+            if (serverPilotOn)
+            {
+                serverPilotOn = false;
+                var sim = client.Network.CurrentSim; var here = client.Self.SimPosition;
+                if (sim != null) { Utils.LongToUInts(sim.Handle, out var rx, out var ry); client.Self.AutoPilot(here.X + (double)rx, here.Y + (double)ry, here.Z); }
+            }
+            var m = client.Self.Movement;
+            WalkApplyFlags(WalkStopFlags(m.AgentControls, hold: true)); m.SendUpdate(true);
+            int gen = Interlocked.Increment(ref walkStopGen);
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(WalkStopHoldMs);
+                if (gen != Volatile.Read(ref walkStopGen)) return;
+                var mm = client.Self.Movement;
+                WalkApplyFlags(WalkStopFlags(mm.AgentControls, hold: false)); mm.SendUpdate(true);
+            });
+            walkLastStop = $"{DateTime.Now:HH:mm:ss} {why}";
+        }
+        catch (Exception ex) { Log("walk", $"stop ({why}) failed: {ex.GetBaseException().Message}"); }
+    }
+    static string walkLastStop = "none";
+
+    /// <summary>WalkStopNow and wait until STOP has been released (the next movement must not be swallowed by it).</summary>
+    static async Task WalkStopHard(string why)
+    {
+        WalkStopNow(why);
+        await Task.Delay(WalkStopHoldMs + 30);
+    }
 
     static async Task WalkArriveStop(WalkStop mode, string label, CancellationToken ct)
     {
         if (mode == WalkStop.Chain) return;
-        if (mode == WalkStop.Cancel) { client.Self.AutoPilotCancel(); return; }
-        // #7: no walking in place after the stop: every movement key released in a RELIABLE update (LibreMetaverse's cancel
-        // sends press + release unreliably, and nothing at all while the region is still taking her after a crossing), the
-        // autopilot re-aimed at where she stands, then checked: still drifting -> once more, then the forward-key cancel
-        WalkReleaseControls();
+        WalkStopNow($"leg {label} end");
+        if (mode == WalkStop.Cancel) return;
+        // checked: still drifting after the STOP -> once more, then (last resort, logged) the forward-key cancel + STOP
         var here = client.Self.SimPosition;
-        AutoPilotTo(here);   // re-aim at her own position: the autopilot ends with no control input
         for (int attempt = 1; attempt <= 2; attempt++)
         {
             await Task.Delay(700, ct);
             var now = client.Self.SimPosition; var vel = client.Self.Velocity;
             if (WalkSettled(HDist(here, now), new Vector2(vel.X, vel.Y).Length())) return;
-            Log("walk", $"leg {label}: still moving after the stop ({HDist(here, now):F1} m, {new Vector2(vel.X, vel.Y).Length():F1} m/s), stop {attempt + 1}");
-            WalkReleaseControls();
+            Log("walk", $"leg {label}: still moving after the stop ({HDist(here, now):F1} m, {new Vector2(vel.X, vel.Y).Length():F1} m/s), stop {attempt + 1}{(attempt == 2 ? " with the forward-key autopilot cancel" : "")}");
             here = now;
-            if (attempt == 1) AutoPilotTo(here); else { client.Self.AutoPilotCancel(); WalkReleaseControls(); }
+            if (attempt == 2) { try { client.Self.AutoPilotCancel(); } catch { } }
+            WalkStopNow($"leg {label} end, again");
         }
     }
 
     internal const float WalkSettledMoveM = 0.3f, WalkSettledSpeedMps = 0.25f;
     // pure (tested): stopped = barely moved since the stop and (almost) no horizontal velocity
     internal static bool WalkSettled(float movedM, float horizSpeedMps) => movedM <= WalkSettledMoveM && horizSpeedMps <= WalkSettledSpeedMps;
-
-    static void WalkReleaseControls()
-    {
-        var m = client.Self.Movement;
-        m.AtPos = m.AtNeg = m.LeftPos = m.LeftNeg = false;
-        m.NudgeAtPos = m.NudgeAtNeg = m.NudgeLeftPos = m.NudgeLeftNeg = false;
-        m.SendUpdate(true);
-    }
 
     // pure (tested): a precise leg that stalled short of its tolerance must finish the last metre instead of calling it arrived
     internal static bool ShortLegNeedsFinish(bool precise, float dist, float tol) => precise && dist > tol;
@@ -135,7 +195,7 @@ public static partial class Program
                 now = client.Self.SimPosition;
                 if (FinalApproachReached(from, target, now, tol)) break;
             }
-            client.Self.AutoPilotCancel();
+            WalkStopNow($"leg {label} final approach");
             await Task.Delay(300, ct); now = client.Self.SimPosition;
             Log("walk", $"leg {label}: final approach {attempt} aimed {V(aim)}: {V(from)} -> {V(now)}, {HDist(now, target):F2} m from the spot");
             if (HDist(now, target) <= tol + 0.15f) return true;
@@ -157,6 +217,7 @@ public static partial class Program
         IdlePoseExitBeforeMove("walk");   // IdlePose.cs: STOP the pose / AO ground sit first
         Utils.LongToUInts(client.Network.CurrentSim.Handle, out var rx, out var ry);
         client.Self.AutoPilot(p.X + (double)rx, p.Y + (double)ry, p.Z);
+        serverPilotOn = true;
         if (xline.Active && client.Network.CurrentSim?.Name == xline.To) XMark("autopilot_reissued");   // Crossing.cs timeline
     }
 
@@ -209,7 +270,7 @@ public static partial class Program
             var curH = client.Network.CurrentSim?.Handle ?? 0;
             if (curH != 0 && frame != 0 && curH != frame)
             {
-                if (!SimGeo.Adjacent(frame, curH)) { client.Self.AutoPilotCancel(); Log("walk", $"leg {label}: region changed to non-adjacent {client.Network.CurrentSim?.Name} (teleport?): stopped"); return false; }
+                if (!SimGeo.Adjacent(frame, curH)) { WalkStopNow("walk"); Log("walk", $"leg {label}: region changed to non-adjacent {client.Network.CurrentSim?.Name} (teleport?): stopped"); return false; }
                 var shift = SimGeo.Offset(curH, frame);
                 target += shift; goal += shift; frame = curH; hist.Clear(); legStart = DateTime.Now.AddSeconds(-10);
                 Log("walk", $"leg {label}: crossed into {client.Network.CurrentSim?.Name} at {V(client.Self.SimPosition)}; target now {V(target)}");
@@ -227,7 +288,7 @@ public static partial class Program
             KeepGrounded();
             if (navTrack && (++trackTick % 3) == 0) Log("navpos", V(p));
             walkState = $"leg {label}: at {V(p)}, {HDist(p, target):F1} m to go";
-            if (!AoStateNow().active) { await Task.Delay(1000, ct); if (!AoStateNow().active) { client.Self.AutoPilotCancel(); AoLog($"walk leg {label}: AO DROPPED mid-walk at {V(p)} ({AoStateNow().why}): stopped"); if (!await AoRestore("dropped mid-walk (walk_path)", ct)) { Log("walk", $"leg {label}: stopped, AO not active; staying put"); return false; } AutoPilotTo(goal); hist.Clear(); legStart = legStart.AddSeconds(30); continue; } }
+            if (!AoStateNow().active) { await Task.Delay(1000, ct); if (!AoStateNow().active) { WalkStopNow("walk"); AoLog($"walk leg {label}: AO DROPPED mid-walk at {V(p)} ({AoStateNow().why}): stopped"); if (!await AoRestore("dropped mid-walk (walk_path)", ct)) { Log("walk", $"leg {label}: stopped, AO not active; staying put"); return false; } AutoPilotTo(goal); hist.Clear(); legStart = legStart.AddSeconds(30); continue; } }
             if (WalkCloseEnough(HDist(p, target), MathF.Abs(p.Z - target.Z), tol))
             {
                 await WalkArriveStop(flew ? WalkStop.Cancel : stop, label, ct);
@@ -253,7 +314,7 @@ public static partial class Program
             {
                 if (ShortLegNeedsFinish(precise, HDist(p, target), tol))
                 {
-                    client.Self.AutoPilotCancel();
+                    await WalkStopHard($"leg {label} short");
                     Log("walk", $"leg {label}: still at {V(p)} {HDist(p, target):F1} m short for {stillS:F1} s; finishing the last metre");
                     return await FinishShortLeg(target, tol, label, ct);
                 }
@@ -268,7 +329,7 @@ public static partial class Program
             bool noProgress = !stuck && still4 != null && WalkNoProgress(HDist(still4.Value.pos, goal), HDist(p, goal), (float)(nowH - still4.Value.t).TotalSeconds);
             if (noProgress) Log("walk", $"leg {label}: no progress at {V(p)}: {HDist(still4.Value.pos, goal):F1} -> {HDist(p, goal):F1} m to the goal in {(nowH - still4.Value.t).TotalSeconds:F1} s (moving but not getting closer: slope or obstacle)");
             stuck |= noProgress;
-            if ((DateTime.Now - legStart).TotalSeconds > 90) { client.Self.AutoPilotCancel(); Log("walk", $"leg {label}: timeout at {V(p)}"); return false; }
+            if ((DateTime.Now - legStart).TotalSeconds > 90) { WalkStopNow("walk"); Log("walk", $"leg {label}: timeout at {V(p)}"); return false; }
             if (!stuck) continue;
             hist.Clear();
             // the sim's autopilot stops about 1 m short of its goal when it starts slow and close (live 12:27: twice exactly
@@ -276,7 +337,7 @@ public static partial class Program
             if (goal == target && HDist(p, target) <= AutopilotStopSlack(tol))
             {
                 bool finish = ShortLegNeedsFinish(precise, HDist(p, target), tol);
-                if (finish || flew) client.Self.AutoPilotCancel(); else await WalkArriveStop(stop, label, ct);
+                if (finish || flew) await WalkStopHard($"leg {label} end"); else await WalkArriveStop(stop, label, ct);
                 if (finish)
                 {   // 2026-11-09 14:46 tub: 3 legs each "arrived" 1.0 m short, the change spot check (0.8 m) failed, seat skipped 30 min
                     Log("walk", $"leg {label}: stalled at {V(p)} {HDist(p, target):F1} m short (the autopilot's stop distance); finishing the last metre");
@@ -287,7 +348,7 @@ public static partial class Program
             }
             if (!doorTried && !flew)
             {   // 2026-10-05: stuck near a door/gate -> the door sequence first (Doors.cs DoorUnstick), once per leg
-                doorTried = true; client.Self.AutoPilotCancel();
+                doorTried = true; await WalkStopHard($"leg {label} door");
                 var dr = await DoorUnstick(null, target, 3f, $"walk {label}", ct);
                 if (dr != null)
                 {
@@ -300,7 +361,7 @@ public static partial class Program
             // in any direction, until a teleport or relog): an in-place hop gets the region to take her properly
             if (!unfrozeTried && LooksFrozenAfterCrossing((DateTime.Now - lastCrossingAt).TotalSeconds, firstStuckAt is Vector3 f0 ? Vector3.Distance(f0, p) : float.MaxValue, recoveries))
             {
-                unfrozeTried = true; client.Self.AutoPilotCancel();
+                unfrozeTried = true; await WalkStopHard($"leg {label} unfreeze");
                 Log("walk", $"leg {label}: frozen at {V(p)} since the crossing {(DateTime.Now - lastCrossingAt).TotalSeconds:F0} s ago -> in-place teleport to unfreeze");
                 var un = await UnfreezeHop(p);
                 Log("walk", $"leg {label}: unfreeze hop: {un}; now at {V(client.Self.SimPosition)}");
@@ -310,19 +371,19 @@ public static partial class Program
             recoveries++;
             var dir = new Vector3(target.X - p.X, target.Y - p.Y, 0); if (dir.Length() < 0.01f) dir = Vector3.UnitX; dir = Vector3.Normalize(dir);
             var side = new Vector3(-dir.Y, dir.X, 0);
-            if (navMode && recoveries > 2) { client.Self.AutoPilotCancel(); Log("walk", $"leg {label}: STUCK at {V(p)} after 2 recoveries (nav: re-plan)"); return false; }
+            if (navMode && recoveries > 2) { WalkStopNow("walk"); Log("walk", $"leg {label}: STUCK at {V(p)} after 2 recoveries (nav: re-plan)"); return false; }
             if (recoveries <= 4)
             {
                 float off = (recoveries <= 2 ? 2f : 4f) * (recoveries % 2 == 1 ? 1 : -1);
                 var back = p - dir * 1.5f;
                 Log("walk", $"leg {label}: STUCK at {V(p)} (no progress 3 s) -> back off to {V(back)}, then side offset {off:+0;-0} m");
-                client.Self.AutoPilotCancel(); AutoPilotTo(back);
+                await WalkStopHard($"leg {label} back off"); AutoPilotTo(back);
                 for (int i = 0; i < 6 && Vector3.Distance(client.Self.SimPosition, back) > 0.6f; i++) await Task.Delay(500, ct);
                 var gp = client.Self.SimPosition + side * off + dir * 2f; goal = new Vector3(gp.X, gp.Y, target.Z);
                 AutoPilotTo(goal);
                 continue;
             }
-            if (recoveries == 5 && !flew && !FlyAllowed) { client.Self.AutoPilotCancel(); Log("walk", $"leg {label}: giving up at {V(p)} after {recoveries - 1} recoveries (nofly on: no fly hop)"); return false; }
+            if (recoveries == 5 && !flew && !FlyAllowed) { WalkStopNow("walk"); Log("walk", $"leg {label}: giving up at {V(p)} after {recoveries - 1} recoveries (nofly on: no fly hop)"); return false; }
             if (recoveries == 5 && !flew)
             {
                 flew = true;
@@ -336,7 +397,7 @@ public static partial class Program
                 goal = target; AutoPilotTo(goal);
                 continue;
             }
-            client.Self.AutoPilotCancel();
+            WalkStopNow("walk");
             Log("walk", $"leg {label}: giving up at {V(p)} after {recoveries} recoveries");
             return false;
         }
@@ -421,8 +482,8 @@ public static partial class Program
             moverSelf.Value = MoverKind.Walk;
             walkFlyOverride = fly;
             try { var r = await job(ct); walkState = $"done: {r}"; Log("walk", $"{what} finished: {r}"); }
-            catch (OperationCanceledException) { client.Self.AutoPilotCancel(); walkState = "cancelled"; Log("walk", $"{what} cancelled"); }
-            catch (Exception ex) { client.Self.AutoPilotCancel(); walkState = "error: " + ex.GetBaseException().Message; Log("walk", $"{what} error: {ex.GetBaseException().Message}"); }
+            catch (OperationCanceledException) { WalkStopNow("walk"); walkState = "cancelled"; Log("walk", $"{what} cancelled"); }
+            catch (Exception ex) { WalkStopNow("walk"); walkState = "error: " + ex.GetBaseException().Message; Log("walk", $"{what} error: {ex.GetBaseException().Message}"); }
             finally { walkFlyOverride = null; }
         });
         return $"{what} started (watch [walk] lines; 'walk_status' / 'walk_stop')";
@@ -447,7 +508,7 @@ public static partial class Program
         switch (cmd)
         {
             case "walk_status": return walkState;
-            case "walk_stop": if (WanderOn) StopWander("walk_stop"); walkCts?.Cancel(); client.Self.AutoPilotCancel(); return "stop sent";
+            case "walk_stop": if (WanderOn) StopWander("walk_stop"); walkCts?.Cancel(); WalkStopNow("walk"); return "stop sent";
             case "terrain":
                 if (a.Length == 2 && F(a[0], out var tx) && F(a[1], out var ty)) { var g = Ground(tx, ty); return g.HasValue ? $"ground at {tx},{ty}: {g.Value:F2}" : "no terrain data for that point"; }
                 return "usage: terrain <x> <y>";

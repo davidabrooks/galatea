@@ -29,11 +29,11 @@ public static partial class Program
         int ti = AlphaTabIndex(prims.Select(p => (p.Properties?.Name ?? "", p.Position.Z)).ToList());
         var show = prims.FirstOrDefault(p => p.Properties?.Name == "show");
         if (ti < 0 || show == null) return "alpha tab bar or 'show' button not found on the HUD";
-        void Touch(Primitive p, Vector3 st, int face) { var none = AgentManager.TOUCH_INVALID_VECTOR; client.Self.Grab(p.LocalID, Vector3.Zero, st, st, face, none, none, none); Thread.Sleep(150); client.Self.DeGrab(p.LocalID, st, st, face, none, none, none); }
+        void Touch(Primitive p, Vector3 st, int face) { var none = AgentManager.TOUCH_INVALID_VECTOR; client.Self.Grab(p.LocalID, Vector3.Zero, st, st, face, none, none, none); Thread.Sleep(Jitter.Of(150)); client.Self.DeGrab(p.LocalID, st, st, face, none, none, none); }
         Touch(prims[ti], new Vector3(0.1f, 0.5f, 0), 4);   // open the alpha page
-        await Task.Delay(1500);
+        await Task.Delay(Jitter.Of(1500));
         Touch(show, new Vector3(0.5f, 0.5f, 0), 4);         // Show all
-        await Task.Delay(2500);
+        await Task.Delay(Jitter.Of(2500));
         var after = Hidden();
         var msg = $"maitreya show all: hidden before [{string.Join(",", before)}] -> after [{string.Join(",", after)}]";
         Log("touch", msg); return msg;

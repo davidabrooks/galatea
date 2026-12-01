@@ -216,7 +216,7 @@ public static partial class Program
     // 'outfit hudmap': read-only, what each mapped HUD can pick
     static async Task<string> ClothingHudMapReport()
     {
-        using var cts = new CancellationTokenSource(30000);
+        using var cts = new CancellationTokenSource(Jitter.Of(30000));
         var specs = LoadClothingHudSpecs();
         if (specs.Count == 0) return $"no clothing HUD specs in {ClothingHudMapFile}";
         var sb = new StringBuilder($"{ClothingHudMapFile}: {specs.Count} HUD(s)\n");

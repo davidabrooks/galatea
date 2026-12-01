@@ -57,7 +57,7 @@ public static partial class Program
         if (have != UUID.Zero && !force)
         {
             InventoryItem old = null;
-            try { using var c0 = new CancellationTokenSource(15000); old = await FetchItemRO(have, c0.Token); } catch { }
+            try { using var c0 = new CancellationTokenSource(Jitter.Of(15000)); old = await FetchItemRO(have, c0.Token); } catch { }
             if (old != null && LoginVeilAsset.NeedsMigration(old.Name)) { force = true; Log("veil", $"migrating old veil {have} '{old.Name}' to the full-avatar veil"); }
         }
         if (have != UUID.Zero && !force) return $"veil already set: {have} (routes/_login-veil.txt); 'veil create force' to make another";
@@ -67,7 +67,7 @@ public static partial class Program
         var tx = UUID.Random();
         try
         {
-            using var cts = new CancellationTokenSource(30000);
+            using var cts = new CancellationTokenSource(Jitter.Of(30000));
             await client.Assets.RequestUploadAsync(AssetType.Clothing, asset.AssetData, false, tx, cts.Token);
             var item = await client.Inventory.CreateItemAsync(folder, LoginVeilAsset.Name, asset.Description, AssetType.Clothing, tx,
                 InventoryType.Wearable, WearableType.Alpha, PermissionMask.All, cts.Token);
@@ -89,7 +89,7 @@ public static partial class Program
         var asset = LoginVeilAsset.BuildBody(client.Self.AgentID);
         try
         {
-            using var cts = new CancellationTokenSource(30000);
+            using var cts = new CancellationTokenSource(Jitter.Of(30000));
             var tx = UUID.Random();
             await client.Assets.RequestUploadAsync(AssetType.Clothing, asset.AssetData, false, tx, cts.Token);
             var item = await client.Inventory.CreateItemAsync(folder, LoginVeilAsset.SwapName, asset.Description, AssetType.Clothing, tx,

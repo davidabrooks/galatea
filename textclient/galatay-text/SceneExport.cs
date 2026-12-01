@@ -310,7 +310,7 @@ public static partial class Program
         uint RootParent(Primitive p) { var q = p; for (int i = 0; i < 8 && q.ParentID != 0 && byId.TryGetValue(q.ParentID, out var up); i++) q = up; return q.ParentID; }
         var ids = prims.Where(p => near.Contains(RootParent(p))).Select(p => p.LocalID).ToList();
         for (int k = 0; k < ids.Count; k += 200) try { client.Objects.RequestObjects(sim, ids.Skip(k).Take(200).ToList()); } catch { }
-        if (ids.Count > 0) await Task.Delay(int.TryParse(Env("GT_LOOK_REFRESH_MS", "2000"), out var ms) ? ms : 2000);
+        if (ids.Count > 0) await Task.Delay(Jitter.Of(int.TryParse(Env("GT_LOOK_REFRESH_MS", "2000"), out var ms) ? ms : 2000));
     }
 
     // 2026-11-23: two exports starting in the same second used to share export-yyyyMMdd-HHmmss and collide
@@ -667,7 +667,7 @@ public static partial class Program
                     // ViewerAsset cap directly: LibreMetaverse's RequestAssetAsync has no "material" type name
                     var cap = client.Network.CurrentSim?.Caps?.CapabilityURI("ViewerAsset") ?? throw new InvalidOperationException("no ViewerAsset cap");
                     var dl = client.Assets.HttpDownloadManager.QueueDownloadAsync(new Uri($"{cap}?material_id={id}"));
-                    var (resp, body) = await dl.WaitAsync(TimeSpan.FromSeconds(20));
+                    var (resp, body) = await dl.WaitAsync(Jitter.Of(TimeSpan.FromSeconds(20)));
                     if (resp != null && resp.IsSuccessStatusCode) data = body; else Log("look", $"pbr material {id}: HTTP {(int?)resp?.StatusCode}");
                     if (data is { Length: > 0 }) { var tmp = cached + "." + Guid.NewGuid().ToString("N")[..8]; await File.WriteAllBytesAsync(tmp, data); File.Move(tmp, cached, true); }
                 }

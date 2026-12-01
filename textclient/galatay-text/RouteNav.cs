@@ -455,7 +455,7 @@ public static partial class Program
             {
                 while (!sampCts.IsCancellationRequested)
                 {
-                    await Task.Delay(100, sampCts.Token);
+                    await Task.Delay(Jitter.Of(100), sampCts.Token);
                     var v = client.Self.Velocity; var pos = client.Self.SimPosition;
                     if (new Vector2(v.X, v.Y).Length() < 0.8f) { prev = null; prevPos = pos; continue; }
                     var yaw = YawDeg(client.Self.RelativeRotation);
@@ -472,7 +472,7 @@ public static partial class Program
         {
             while (true)
             {
-                await Task.Delay(400, ct);
+                await Task.Delay(Jitter.Of(400), ct);
                 var now = DateTime.Now; var me = client.Self.SimPosition;
                 if (!string.Equals(client.Network.CurrentSim?.Name, region, StringComparison.OrdinalIgnoreCase)) { client.Self.AutoPilotCancel(); return (false, Summary($"stopped: left region {region}")); }
                 if (client.Self.SittingOn != 0) { client.Self.AutoPilotCancel(); return (false, Summary("stopped: she is seated")); }
@@ -575,11 +575,11 @@ public static partial class Program
                     {
                         var dur = 6 + wRnd.Next(0, 15); // 6-20 s
                         client.Self.AutoPilotCancel();
-                        await Task.Delay(700, ct);
+                        await Task.Delay(Jitter.Of(700), ct);
                         var (look, what) = IdleLook(client.Self.SimPosition, poly.Dir(s));
                         if (look != null) client.Self.Movement.TurnToward(look.Value);
                         Log("wander", $"short pause {dur} s at s={s:F0}/{poly.Len:F0} m{(what != null ? ", looking at " + what : "")}");
-                        await Task.Delay(dur * 1000 - 700, ct);
+                        await Task.Delay(Jitter.Of(dur * 1000 - 700), ct);
                         idleSecs += dur; nextIdle = s + 15f + (float)wRnd.NextDouble() * 30f; needAim = true;
                         lastProgT = DateTime.Now; lastProgS = s;
                     }
@@ -606,7 +606,7 @@ public static partial class Program
                         {
                             client.Self.AutoPilotCancel();
                             RLogR($"{o.Label}: holding {hold} ms before the door (speed {spd:F1} m/s, {da:F1} m) for the leaf to swing");
-                            while ((DateTime.Now - swingT0).TotalMilliseconds < hold && !ahead.Any(nd => DoorState(nd).open)) await Task.Delay(100, ct);
+                            while ((DateTime.Now - swingT0).TotalMilliseconds < hold && !ahead.Any(nd => DoorState(nd).open)) await Task.Delay(Jitter.Of(100), ct);
                         }
                         doorSeqTried = false; // allow unstick again if still blocked
                         now = DateTime.Now; lastProgT = now; lastProgS = s; needAim = true;
@@ -643,7 +643,7 @@ public static partial class Program
                                     continue;
                                 }
                                 if ((DateTime.Now - gT0).TotalSeconds > 6) break;   // never hold longer than this per tick
-                                await Task.Delay(100, ct);
+                                await Task.Delay(Jitter.Of(100), ct);
                             }
                             foreach (var nd in gdoors) doorsOpened.Add(nd.Id);
                             doorSeqTried = gaveUp ? doorSeqTried : false; now = DateTime.Now; lastProgT = now; lastProgS = s;
@@ -670,7 +670,7 @@ public static partial class Program
                     if (recov >= 3)
                     {
                         var back = poly.At(Math.Max(0, s - 1.2f)); client.Self.AutoPilotCancel(); AutoPilotTo(back);
-                        for (int i = 0; i < 5 && HDist(client.Self.SimPosition, back) > 0.5f; i++) await Task.Delay(400, ct);
+                        for (int i = 0; i < 5 && HDist(client.Self.SimPosition, back) > 0.5f; i++) await Task.Delay(Jitter.Of(400), ct);
                     }
                     bool ok = !noLane && (await LaneClear(poly, s, side, o) || await LaneClear(poly, s, side = -side, o));
                     lane = ok ? side : 0; laneUntil = s + 3f;
@@ -785,7 +785,7 @@ public static partial class Program
         if (recTask != null && !recTask.IsCompleted) return "already recording (route record stop first)";
         if (!RouteName.IsMatch(name)) return "route name: lowercase letters, digits, - and _ only";
         var av0 = FindAvatar(who); if (av0 == null) return $"avatar '{who}' not in view";
-        recCts = new CancellationTokenSource(TimeSpan.FromMinutes(20)); var ct = recCts.Token; var avName = av0.Name; var avId = av0.ID;
+        recCts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromMinutes(20))); var ct = recCts.Token; var avName = av0.Name; var avId = av0.ID;
         recTask = Task.Run(async () =>
         {
             var raw = new List<Vector3>(); DateTime lastMove = DateTime.Now, lastSeen = DateTime.Now; bool moved = false; string why = "stopped";
@@ -794,7 +794,7 @@ public static partial class Program
             {
                 while (true)
                 {
-                    await Task.Delay(500, ct);
+                    await Task.Delay(Jitter.Of(500), ct);
                     var sim = client.Network.CurrentSim; var av = sim?.ObjectsAvatars.Values.FirstOrDefault(x => x != null && x.ID == avId);
                     if (av == null || (av.ParentID != 0 && !sim.ObjectsPrimitives.ContainsKey(av.ParentID))) { if ((DateTime.Now - lastSeen).TotalSeconds > 30) { why = "avatar out of view for 30 s"; break; } continue; }
                     lastSeen = DateTime.Now;
@@ -869,7 +869,7 @@ public static partial class Program
             psi.ArgumentList.Add(OverheadPy); psi.ArgumentList.Add(stf); psi.ArgumentList.Add(outp);
             using var pr = Process.Start(psi)!;
             var so = pr.StandardOutput.ReadToEndAsync(); var se = pr.StandardError.ReadToEndAsync();
-            using var tcs = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var tcs = new CancellationTokenSource(Jitter.Of(TimeSpan.FromSeconds(60)));
             try { await pr.WaitForExitAsync(tcs.Token); } catch (OperationCanceledException) { try { pr.Kill(); } catch { } return "overhead: drawing timed out"; }
             var err = (await se).Trim();
             if (pr.ExitCode != 0 || !File.Exists(outp)) { Log("overhead", "failed: " + err[..Math.Min(300, err.Length)]); return "overhead failed: " + err[..Math.Min(300, err.Length)]; }
@@ -941,7 +941,7 @@ public static partial class Program
                 return StartWalk(o.Label, ct => RunRoute(walkPts, o, ct)) + $"; joins at {pj.s:F0} m ({pj.dist:F1} m away), {new Poly(walkPts).Len:F0} m to go";
             }
             case "record":
-                if (a.Length >= 2 && a[1] == "stop") { if (recTask == null || recTask.IsCompleted) return "not recording; " + recState; recCts.Cancel(); await Task.WhenAny(recTask, Task.Delay(3000)); return recState; }
+                if (a.Length >= 2 && a[1] == "stop") { if (recTask == null || recTask.IsCompleted) return "not recording; " + recState; recCts.Cancel(); await Task.WhenAny(recTask, Task.Delay(Jitter.Of(3000))); return recState; }
                 if (a.Length < 3) return "usage: route record <avatar name|uuid> <name> | route record stop";
                 return StartRecord(string.Join(' ', a[1..^1]), a[^1]);
             case "stop":
@@ -949,7 +949,7 @@ public static partial class Program
                 var r = new List<string>();
                 if (WanderOn) r.Add(StopWander("route stop"));
                 if (walkTask != null && !walkTask.IsCompleted) { walkCts?.Cancel(); client.Self.AutoPilotCancel(); r.Add("walk stopped"); }
-                if (recTask != null && !recTask.IsCompleted) { recCts?.Cancel(); await Task.WhenAny(recTask, Task.Delay(3000)); r.Add(recState); }
+                if (recTask != null && !recTask.IsCompleted) { recCts?.Cancel(); await Task.WhenAny(recTask, Task.Delay(Jitter.Of(3000))); r.Add(recState); }
                 return r.Count == 0 ? "nothing running" : string.Join("; ", r);
             }
             case "status":

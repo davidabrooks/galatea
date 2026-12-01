@@ -74,9 +74,14 @@ for d in ps:
     os.kill(d["proxy_pid"], signal.SIGUSR1 if force else signal.SIGHUP)
     print(f"signalled proxy {d['proxy_pid']} ({'SIGUSR1 force' if force else 'SIGHUP'}); old child pid {d['child_pid']} gen {d['child_gen']}")
 
+def jitter(sec):   # fixed waits get +0..25% random variance (David 2026-11-30)
+    import random
+    return sec * (1 + 0.25 * random.random())
+
+
 done = {}
 while time.time() - t0 < timeout and len(done) < len(before):
-    time.sleep(0.5)
+    time.sleep(jitter(0.5))
     for pp, old in before.items():
         if pp in done: continue
         new = load(os.path.join(run_dir, f"connector-proxy-{pp}.json"))
@@ -97,7 +102,7 @@ for pp, old in before.items():
         new = load(os.path.join(run_dir, f"connector-proxy-{pp}.json")) or new
         sha = exe_dll_sha(pid)
         if sha == new.get("child_dll_sha256") and new.get("child_pid") == pid: break
-        time.sleep(0.2)
+        time.sleep(jitter(0.2))
     probs = []
     if not alive(pid): probs.append(f"child pid {pid} not alive")
     if pid == old["child_pid"]: probs.append("child pid unchanged")

@@ -163,7 +163,7 @@ public static partial class Program
             }
             Log("group", $"Sunrise Suites invite #{g.N} from {g.Inviter}: auto-accepting (David's rule: L$0, shadowknight.falconer / andyandroid)");
             var (res, member) = await AcceptGroupInviteCore(g, "auto: Sunrise Suites rule");
-            if (!member) { await Task.Delay(5000); var (again, _) = await FetchCurrentGroups(); member = again.ContainsKey(g.GroupId); if (member) res += "; member confirmed on re-check"; }
+            if (!member) { await Task.Delay(Jitter.Of(5000)); var (again, _) = await FetchCurrentGroups(); member = again.ContainsKey(g.GroupId); if (member) res += "; member confirmed on re-check"; }
             string home;
             var region = client.Network.CurrentSim?.Name;
             if (string.Equals(region, HomeRegion, StringComparison.OrdinalIgnoreCase)) home = await SetHomeCmd();
@@ -253,7 +253,7 @@ public static partial class Program
         var bal0 = await BalanceAsync();
         Log("group", $"accepting group invite #{g.N} '{g.GroupName}' ({g.GroupId}) fee L${g.Fee} {why}{(g.Restored && !g.Redelivered ? " [restored invite: session may be stale]" : "")} balance_before={bal0?.ToString() ?? "?"}");
         client.Self.GroupInviteRespond(g.GroupId, g.Session, true); g.State = "accepted"; SaveOfferStore();
-        await Task.Delay(3000);
+        await Task.Delay(Jitter.Of(3000));
         var (after, fresh) = await FetchCurrentGroups();
         var bal1 = await BalanceAsync();
         bool member = after.ContainsKey(g.GroupId);
@@ -351,7 +351,7 @@ public static partial class Program
         var name = groups[gid].Name;
         Log("group", $"leave: '{name}' ({gid}) by {why}");
         client.Groups.LeaveGroup(gid);
-        await Task.Delay(3000);
+        await Task.Delay(Jitter.Of(3000));
         var (after, fresh) = await FetchCurrentGroups(8000);
         var ok = !after.ContainsKey(gid);
         Log("group", $"leave '{name}' ({gid}): {(ok ? "gone from my groups" : "STILL listed")}{(fresh ? "" : " (no fresh reply)")}");
@@ -450,13 +450,13 @@ public static partial class Program
             bool notices = groups[id].AcceptNotices;
             client.Groups.SetGroupAcceptNotices(id, notices, false);
             Log("group", $"'{name}' ({id}): list_in_profile -> off (accept_notices stays {notices})");
-            await Task.Delay(2000);
+            await Task.Delay(Jitter.Of(2000));
         }
         if (restore)
         {
             Log("group", $"'{name}' ({id}): my active group is {client.Self.ActiveGroup}; re-applying {(want == UUID.Zero ? "none" : want.ToString())} ({(saved != null ? "saved " + ActiveGroupPath : "as before the join")})");
             client.Groups.ActivateGroup(want);
-            for (int i = 0; i < 16 && client.Self.ActiveGroup != want; i++) await Task.Delay(500);
+            for (int i = 0; i < 16 && client.Self.ActiveGroup != want; i++) await Task.Delay(Jitter.Of(500));
         }
         if (hide || restore || member)
         {
@@ -501,10 +501,10 @@ public static partial class Program
         {
             Log("group", $"joining '{gp.Name}' ({id}) open_enrollment=True fee=L${gp.MembershipFee} (max_fee L${maxFee}) balance_before={bal0?.ToString() ?? "?"} active_before={activeBefore}");
             client.Groups.RequestJoinGroup(id);
-            if (await Task.WhenAny(tcs.Task, Task.Delay(20000)) == tcs.Task) ok = tcs.Task.Result;
+            if (await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(20000))) == tcs.Task) ok = tcs.Task.Result;
         }
         finally { client.Groups.GroupJoinedReply -= H; }
-        await Task.Delay(1500);
+        await Task.Delay(Jitter.Of(1500));
         var (after, fresh) = await FetchCurrentGroups();
         var member = after.ContainsKey(id);
         var post = await GroupAfterJoin(id, gp.Name, activeBefore, member, true, after);
@@ -573,7 +573,7 @@ public static partial class Program
         try
         {
             client.Parcels.RequestParcelInfo(parcelId);
-            if (await Task.WhenAny(tcs.Task, Task.Delay(10000)) != tcs.Task)
+            if (await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(10000))) != tcs.Task)
                 return new PickLoc(rname, handle, regionId, local, global, parcelId, null, UUID.Zero, null, "no ParcelInfoReply within 10 s");
             var pi = tcs.Task.Result;
             return new PickLoc(rname, handle, regionId, local, global, parcelId, pi.Name, pi.SnapshotID, pi.SimName, null);
@@ -632,7 +632,7 @@ public static partial class Program
                 var pickId = UUID.Random();
                 Log("pick", $"creating pick {pickId} '{name}' at {l.Region} {Fmt(v)} parcel {l.ParcelId} snapshot {l.SnapshotId}");
                 client.Self.PickInfoUpdate(pickId, false, l.ParcelId, name, l.Global, l.SnapshotId, desc);
-                await Task.Delay(2500);
+                await Task.Delay(Jitter.Of(2500));
                 var picks = await FetchPicks(client.Self.AgentID);
                 var info = await FetchPickInfo(pickId);
                 return $"PickInfoUpdate sent: {PickLocText(l)}\nin pick list: {(picks == null ? "no list reply" : picks.ContainsKey(pickId) ? "yes" : "NO")}" +
@@ -645,7 +645,7 @@ public static partial class Program
                 if (before != null && !before.ContainsKey(id)) return $"pick {id} is not in my pick list; nothing sent";
                 Log("pick", $"deleting pick {id} '{before?.GetValueOrDefault(id)}'");
                 client.Self.PickDelete(id);
-                await Task.Delay(2000);
+                await Task.Delay(Jitter.Of(2000));
                 var after = await FetchPicks(client.Self.AgentID);
                 return $"PickDelete sent for {id}; still in list afterwards: {(after == null ? "unknown (no reply; may be empty now)" : after.ContainsKey(id) ? "YES" : "no")}";
             }

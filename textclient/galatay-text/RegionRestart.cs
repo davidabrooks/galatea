@@ -161,7 +161,7 @@ public static partial class Program
                 }
             }
             catch { }
-            try { await Task.Delay(10000, cts.Token); } catch { }
+            try { await Task.Delay(Jitter.Of(10000), cts.Token); } catch { }
         }
     }
     static (UUID id, string name) CurrentSeat()
@@ -224,7 +224,7 @@ public static partial class Program
         {
             Interlocked.Increment(ref sitGen);
             StandFaceFirst();
-            for (int i = 0; i < 12 && client.Self.SittingOn != 0; i++) await Task.Delay(250, ct);
+            for (int i = 0; i < 12 && client.Self.SittingOn != 0; i++) await Task.Delay(Jitter.Of(250), ct);
             RLog($"stood up ({(client.Self.SittingOn == 0 ? "standing" : "still reported seated")}); seat-off rule re-wears the AO");
             await SimPace.Settle(3000, ct);
         }
@@ -270,7 +270,7 @@ public static partial class Program
         try
         {
             c.Grid.RequestMapBlocks(GridLayerType.Objects, x, y, x, y, true);
-            if (await Task.WhenAny(tcs.Task, Task.Delay(10000)) != tcs.Task) return "no-reply";
+            if (await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(10000))) != tcs.Task) return "no-reply";
             var r = tcs.Task.Result;
             return r.Access switch { SimAccess.Down => "down", SimAccess.NonExistent => "nonexistent", SimAccess.Unknown => "unknown", _ => "up:" + r.Access };
         }
@@ -397,7 +397,7 @@ public static partial class Program
             {
                 var dest = t.p.Position + Vector3.Normalize(new Vector3(me.X - t.p.Position.X, me.Y - t.p.Position.Y, 0) + new Vector3(0.001f, 0, 0)) * 1.2f;
                 bool walked;
-                try { using var wc = CancellationTokenSource.CreateLinkedTokenSource(ct); wc.CancelAfter(TimeSpan.FromMinutes(3)); walked = await WalkPath(new List<Vector3> { dest }, wc.Token, 1.5f); }
+                try { using var wc = CancellationTokenSource.CreateLinkedTokenSource(ct); wc.CancelAfter(Jitter.Of(TimeSpan.FromMinutes(3))); walked = await WalkPath(new List<Vector3> { dest }, wc.Token, 1.5f); }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { walked = false; client.Self.AutoPilotCancel(); }
                 Log("sithome", $"walk to '{t.p.Properties?.Name}' {(walked ? "arrived" : "did not arrive")} at {V(client.Self.SimPosition)}");
                 if (!walked) continue;
@@ -463,7 +463,7 @@ public static partial class Program
                     for (int waited = 0; go.StartsWith("wait", StringComparison.Ordinal) && waited < EmbeddedReloginWaitMaxSec; waited += EmbeddedReloginWaitStepSec)
                     {
                         if (waited == 0) Log("disconnect", $"auto-relogin {n}: {go}; checking again every {EmbeddedReloginWaitStepSec} s");
-                        await Task.Delay(EmbeddedReloginWaitStepSec * 1000);
+                        await Task.Delay(Jitter.Of(EmbeddedReloginWaitStepSec * 1000));
                         go = Decide();
                     }
                     if (go.StartsWith("wait", StringComparison.Ordinal)) { Log("disconnect", $"auto-relogin {n}: still waiting after {EmbeddedReloginWaitMaxSec} s ({go}); next try"); lastResult = "BUSY"; continue; }
@@ -536,7 +536,7 @@ public static partial class Program
             var inStore = client.Inventory.Store != null && client.Inventory.Store.Contains(id);
             var sw = System.Diagnostics.Stopwatch.StartNew();
             InventoryItem it = null; string err = null;
-            try { using var t = new CancellationTokenSource(30000); it = await client.Inventory.FetchItemAsync(id, client.Self.AgentID, t.Token); } catch (Exception ex) { err = ex.GetBaseException().GetType().Name; }
+            try { using var t = new CancellationTokenSource(Jitter.Of(30000)); it = await client.Inventory.FetchItemAsync(id, client.Self.AgentID, t.Token); } catch (Exception ex) { err = ex.GetBaseException().GetType().Name; }
             return it == null ? $"item {id}: NOT returned by FetchItem after {sw.Elapsed.TotalSeconds:F1}s{(err != null ? " (" + err + ")" : "")}; in local store: {inStore}"
                               : $"item {id}: '{it.Name}' type {it.InventoryType}/{it.AssetType} folder {it.ParentUUID} (fetched in {sw.Elapsed.TotalSeconds:F1}s; in local store before fetch: {inStore}); not attached";
         }

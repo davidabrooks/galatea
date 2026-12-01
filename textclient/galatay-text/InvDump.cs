@@ -16,7 +16,7 @@ public static partial class Program
     static async Task<string> InvDumpCmd(string[] a)
     {
         if (a.Length < 1 || !UUID.TryParse(a[0], out var fid)) return "usage: invdump <folder uuid> [outdir]";
-        using var cts = new CancellationTokenSource(240000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(240000)); var ct = cts.Token;
         var root = await ReadFolderRO(fid, ct);
         string outdir = a.Length > 1 ? a[1] : null;
         var sb = new StringBuilder(); int saved = 0;
@@ -37,7 +37,7 @@ public static partial class Program
                     {
                         try
                         {
-                            using var t2 = new CancellationTokenSource(30000);
+                            using var t2 = new CancellationTokenSource(Jitter.Of(30000));
                             var asset = await client.Assets.RequestInventoryAssetAsync(it, true, UUID.Random(), t2.Token);
                             string text = null;
                             if (asset is AssetScriptText st) { st.Decode(); text = st.Source; }

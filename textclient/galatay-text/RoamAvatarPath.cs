@@ -26,12 +26,14 @@ public static partial class Program
     internal readonly record struct RoamAvatarNear(double X, double Y, string Name);
 
     /// <summary>Pure (tested): one step of the wait for a person in my path while walking. Clear the moment the path is clear;
-    /// give the leg up once they have stood still RoamAvatarStillS (x scale) or after RoamAvatarWaitCapS (x scale); else wait.</summary>
-    internal static RoamWaitVerdict RoamAvatarWaitStep(bool clear, double waitedS, double sinceMovedS, double scale = 1)
+    /// give the leg up once they have stood still RoamAvatarStillS (x scale) or after RoamAvatarWaitCapS (x scale); else wait.
+    /// <paramref name="stillS"/> / <paramref name="capS"/>: this wait's thresholds (the caller jitters them once per wait, Jitter.cs).</summary>
+    internal static RoamWaitVerdict RoamAvatarWaitStep(bool clear, double waitedS, double sinceMovedS, double scale = 1,
+        double stillS = RoamAvatarStillS, double capS = RoamAvatarWaitCapS)
     {
         if (clear) return RoamWaitVerdict.Clear;
         scale = double.IsNaN(scale) ? 1 : Math.Clamp(scale, 1, SimPace.MaxScale);
-        return sinceMovedS >= RoamAvatarStillS * scale || waitedS >= RoamAvatarWaitCapS * scale ? RoamWaitVerdict.GiveUp : RoamWaitVerdict.Wait;
+        return sinceMovedS >= stillS * scale || waitedS >= capS * scale ? RoamWaitVerdict.GiveUp : RoamWaitVerdict.Wait;
     }
 
     /// <summary>Pure (tested): has any of the people in my way (by name) moved at least <paramref name="minM"/> or left since

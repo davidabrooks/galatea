@@ -129,10 +129,10 @@ public static partial class Program
         var u = LoadUndo(); if (!u.ContainsKey(p.ID.ToString())) return $"no saved 'before' state for object {p.ID}";
         var before = new Dictionary<int, UUID>(); var um = (OSDMap)u[p.ID.ToString()]; foreach (var k in um.Keys) before[int.Parse(k)] = um[k].AsUUID();
         var cap = client.Network.CurrentSim?.Caps?.CapabilityURI("ModifyMaterialParams"); if (cap == null) return "ModifyMaterialParams capability not available";
-        using var t = new CancellationTokenSource(20000);
+        using var t = new CancellationTokenSource(Jitter.Of(20000));
         var (resp, _) = await client.HttpCapsClient.PostAsync(cap, OSDFormat.Xml, MaterialRestorePayload(p.ID, before), t.Token);
         Log("material", $"undo local {p.LocalID} obj {p.ID}: HTTP {(int)resp.StatusCode} -> {FormatRenderMaterials(before, FaceCount(p))}");
-        await Task.Delay(2500);
+        await Task.Delay(Jitter.Of(2500));
         return $"undo HTTP {(int)resp.StatusCode}; now: {FormatRenderMaterials(p.RenderMaterials, FaceCount(p))}";
     }
 
@@ -158,7 +158,7 @@ public static partial class Program
         int http; string body;
         try
         {
-            using var t = new CancellationTokenSource(20000);
+            using var t = new CancellationTokenSource(Jitter.Of(20000));
             var (resp, data) = await client.HttpCapsClient.PostAsync(cap, OSDFormat.Xml, MaterialSetPayload(p.ID, faces, a.Asset, a.BaseTex, a.OverrideJson), t.Token);
             http = (int)resp.StatusCode; body = data == null ? "" : Encoding.UTF8.GetString(data);
         }
@@ -167,7 +167,7 @@ public static partial class Program
         string msg = "";
         try { if (OSDParser.Deserialize(body) is OSDMap m) { if (m.ContainsKey("success")) ok = ok && m["success"].AsBoolean(); if (m.ContainsKey("message")) msg = m["message"].AsString(); } } catch { }
         Log("material", $"set local {p.LocalID} obj {p.ID} '{p.Properties?.Name}' faces {string.Join(',', faces)} -> {(a.Asset == UUID.Zero ? "none" : a.Asset)}{(a.BaseTex == UUID.Zero ? "" : " basetex " + a.BaseTex)}{(a.OverrideJson == null ? "" : " override " + a.OverrideJson)}: HTTP {http} ok={ok} {msg}; BEFORE {before}");
-        await Task.Delay(2500);
+        await Task.Delay(Jitter.Of(2500));
         return $"{(ok ? "applied" : "FAILED")} {(a.Asset == UUID.Zero ? "none (cleared)" : a.Asset.ToString())} on local {p.LocalID} '{p.Properties?.Name}' faces {string.Join(',', faces)} (HTTP {http}{(msg.Length > 0 ? ", " + msg : "")})\n" +
                $"  before: {before}\n  now:    {FormatRenderMaterials(p.RenderMaterials, n)}\n  undo:   material undo {p.LocalID}";
     }

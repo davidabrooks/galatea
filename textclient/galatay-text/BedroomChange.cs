@@ -32,7 +32,7 @@ public static partial class Program
             if (!NeedsBedroomWalk(sim?.Name, client.Self.SimPosition, force)) return null;
             if (client.Self.SittingOn != 0) { StandFaceFirst(); await UntilStood(2500); }
             var g = LoadGraph(sim.Name);
-            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromMinutes(3)));
             bool ok = await WalkToChangeSpot(g, $"to change ({what})", cts.Token);
             var p = client.Self.SimPosition;
             var msg = $"bedroom first ({what}): {(ok && InBedroom(p) ? "changing in the bedroom" : "walk did not reach the bedroom; changing where she stopped")} at {p.X:F1},{p.Y:F1},{p.Z:F1}";

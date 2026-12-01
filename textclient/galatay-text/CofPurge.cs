@@ -14,7 +14,7 @@ public static partial class Program
 
     static async Task<string> CofPurgeCmd(string outfitName)
     {
-        using var cts = new CancellationTokenSource(90000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(90000)); var ct = cts.Token;
         var name = string.IsNullOrWhiteSpace(outfitName) ? currentOutfit : outfitName.Trim();
         if (string.IsNullOrEmpty(name)) return "cof purge: no current outfit known; give the outfit name";
         var folder = await FindOutfitFolder(name, ct); if (folder == null) return $"cof purge: outfit '{name}' not found";

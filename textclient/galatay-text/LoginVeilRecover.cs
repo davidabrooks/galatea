@@ -104,7 +104,7 @@ public static partial class Program
         {
             foreach (var x in early) loginVeilHeld.TryRemove(x.Item, out _);
             LoginVeilAttachDirect(early, "logout fallback: no veil, so hair and teeth stay with the head");
-            for (int i = 0; i < 80 && LoggedIn; i++) { var w = WornPrims().Select(AttachItemId).ToHashSet(); if (early.All(x => w.Contains(x.Item))) break; await Task.Delay(100); }
+            for (int i = 0; i < 80 && LoggedIn; i++) { var w = WornPrims().Select(AttachItemId).ToHashSet(); if (early.All(x => w.Contains(x.Item))) break; await Task.Delay(Jitter.Of(100)); }
             var worn = WornPrims().Select(AttachItemId).ToHashSet(); var miss = early.Where(x => !worn.Contains(x.Item)).ToList();
             if (miss.Count == 0) { try { File.Delete(LoginVeilStashFile); } catch { } Log("login-veil", $"logout fallback: {early.Count} head part(s) back on, stash file removed"); }
             else Log("login-veil", $"logout fallback: not back on before the logout: {string.Join("; ", miss.Select(x => x.Name))} (stash file kept: the next login restores them)");
@@ -164,7 +164,7 @@ public static partial class Program
             {   // the Current Outfit says what is still ours to put back (an outfit change may have dropped an item) and which real head to wait for
                 try
                 {
-                    using var cts = new CancellationTokenSource(6000); var cof = await CofFolder(cts.Token);
+                    using var cts = new CancellationTokenSource(Jitter.Of(6000)); var cof = await CofFolder(cts.Token);
                     if (cof != null)
                     {
                         var (kids, ok) = await ReadFolderTimed(cof.UUID, cts.Token, 5000);

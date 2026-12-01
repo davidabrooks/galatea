@@ -227,7 +227,7 @@ public static partial class Program
         for (int i = 0; i < 30; i++)
         {
             if (client.Network.CurrentSim?.Caps?.CapabilityURI("FetchInventoryDescendents2") != null) return null;
-            await Task.Delay(500, ct);
+            await Task.Delay(Jitter.Of(500), ct);
         }
         return $"inventory not reachable yet: region {client.Network.CurrentSim?.Name ?? "?"} has no FetchInventoryDescendents2 capability (still loading after a teleport?); try again in a few seconds";
     }
@@ -237,7 +237,7 @@ public static partial class Program
         try
         {
             if (it.IsLink()) it = await FetchItemRO(it.AssetUUID, ct) ?? it;
-            using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(20000);
+            using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(Jitter.Of(20000));
             var asset = await client.Assets.RequestInventoryAssetAsync(it, true, UUID.Random(), t.Token);
             if (asset is AssetLandmark lm) { lm.Decode(); return lm; }
             if (asset != null) { var l2 = new AssetLandmark(asset.AssetID, asset.AssetData); l2.Decode(); return l2; }
@@ -256,18 +256,18 @@ public static partial class Program
         var tcs = new TaskCompletionSource<ulong>(TaskCreationOptions.RunContinuationsAsynchronously);
         void H(object s, RegionHandleReplyEventArgs e) { if (e.RegionID == rid) tcs.TrySetResult(e.RegionHandle); }
         client.Grid.RegionHandleReply += H;
-        try { client.Grid.RequestRegionHandle(rid); await Task.WhenAny(tcs.Task, Task.Delay(6000)); }
+        try { client.Grid.RequestRegionHandle(rid); await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(6000))); }
         finally { client.Grid.RegionHandleReply -= H; }
         if (!tcs.Task.IsCompletedSuccessfully) return (0, rid.ToString());
         ulong h = tcs.Task.Result; string name = rid.ToString();
-        try { using var t = new CancellationTokenSource(8000); var gr = await client.Grid.GetGridRegionAsync(h, GridLayerType.Objects, t.Token); if (gr != null && !string.IsNullOrEmpty(gr.Value.Name)) name = gr.Value.Name; } catch { }
+        try { using var t = new CancellationTokenSource(Jitter.Of(8000)); var gr = await client.Grid.GetGridRegionAsync(h, GridLayerType.Objects, t.Token); if (gr != null && !string.IsNullOrEmpty(gr.Value.Name)) name = gr.Value.Name; } catch { }
         lock (regionNames) regionNames[rid] = (h, name);
         return (h, name);
     }
 
     static async Task<string> LandmarkCmd(string[] a, string rest)
     {
-        using var cts = new CancellationTokenSource(120000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(120000)); var ct = cts.Token;
         string sub = a.Length > 0 ? a[0].ToLowerInvariant() : "list";
         if (sub is "list" or "tp" or "teleport" && await WaitInventoryCap(ct) is string capErr) return capErr;
         if (sub == "list")
@@ -291,11 +291,11 @@ public static partial class Program
             var pos = client.Self.SimPosition; var region = client.Network.CurrentSim?.Name;
             var desc = $"{region} ({pos.X:F0}, {pos.Y:F0}, {pos.Z:F0})";
             InventoryItem made = null; string err = "";
-            try { using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(20000);
+            try { using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(Jitter.Of(20000));
                   made = await client.Inventory.CreateItemAsync(folder, name, desc, AssetType.Landmark, UUID.Zero, InventoryType.Landmark, PermissionMask.All, t.Token); }
             catch (Exception ex) { err = ex.GetBaseException().Message; }
             if (made == null) { Log("landmark", $"create '{name}' at {region} {P3(pos)} FAILED {err}"); return $"landmark create failed {err}"; }
-            await Task.Delay(1500, ct);
+            await Task.Delay(Jitter.Of(1500), ct);
             var lm = await LandmarkAsset(await FetchItemRO(made.UUID, ct) ?? made, ct);
             Log("landmark", $"created '{name}' item {made.UUID} at {region} {P3(pos)}; stored {(lm == null ? "?" : P3(lm.Position))}");
             return $"landmark '{name}' created (item {made.UUID}) at {region} {P3(pos)}; stored position {(lm == null ? "(asset not readable yet)" : P3(lm.Position))}";
@@ -325,7 +325,7 @@ public static partial class Program
             var block = RobeTpBlock(rname, robeOn, force);
             if (block != null) { Log("robe", $"WARNING landmark tp '{it.Name}' -> {rname} {block} ({robeHow})"); return block; }
             followId = UUID.Zero;
-            if (client.Self.SittingOn != 0) { StandFaceFirst(); await Task.Delay(1500, ct); }
+            if (client.Self.SittingOn != 0) { StandFaceFirst(); await Task.Delay(Jitter.Of(1500), ct); }
             var from = $"{client.Network.CurrentSim?.Name} {P3(client.Self.SimPosition)}";
             bool ok;
             if (byPos)
@@ -335,7 +335,7 @@ public static partial class Program
                 ok = await client.Self.TeleportAsync(handle, lm.Position, look, ct);
             }
             else ok = await client.Self.TeleportAsync(it.AssetUUID, ct);
-            await Task.Delay(2500, ct);
+            await Task.Delay(Jitter.Of(2500), ct);
             var now = client.Self.SimPosition; var nowR = client.Network.CurrentSim?.Name;
             float miss = string.Equals(nowR, rname, StringComparison.OrdinalIgnoreCase) ? Vector3.Distance(now, lm.Position) : float.NaN;
             var res = $"landmark tp ({(byPos ? "exact position" : "landmark")}) '{it.Name}' -> {rname} {P3(lm.Position)}: {(ok ? "ok" : "FAILED " + client.Self.TeleportMessage)}; from {from}; now {nowR} {P3(now)}" +
@@ -364,7 +364,7 @@ public static partial class Program
         try
         {
             client.Self.SetHome();
-            await Task.WhenAny(tcs.Task, Task.Delay(10000));
+            await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(10000)));
         }
         finally { client.Self.AlertMessage -= H; }
         string res;
@@ -470,7 +470,7 @@ public static partial class Program
         var uv = haveSt || face >= 0 ? st : AgentManager.TOUCH_INVALID_TEXCOORD;
         var none = AgentManager.TOUCH_INVALID_VECTOR;
         client.Self.Grab(target.LocalID, Vector3.Zero, uv, st, face, none, none, none);
-        await Task.Delay(150);
+        await Task.Delay(Jitter.Of(150));
         client.Self.DeGrab(target.LocalID, uv, st, face, none, none, none);
         var msg = $"touched '{att.Properties?.Name}' link {linkNo} '{target.Properties?.Name}' (local {target.LocalID}) face {face}{(haveSt || face >= 0 ? $" st {st.X:F2},{st.Y:F2}" : "")}";
         Log("touch", msg);
@@ -488,7 +488,7 @@ public static partial class Program
         if (item == null) return (wd, null, null, null, $"shape item {wd.ItemID} not returned by inventory fetch");
         if (item.IsLink()) item = await FetchItemRO(item.AssetUUID, ct) ?? item;
         Asset asset;
-        try { using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(30000); asset = await client.Assets.RequestInventoryAssetAsync(item, true, UUID.Random(), t.Token); }
+        try { using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(Jitter.Of(30000)); asset = await client.Assets.RequestInventoryAssetAsync(item, true, UUID.Random(), t.Token); }
         catch (Exception ex) { return (wd, item, null, null, "download failed: " + ex.GetBaseException().Message); }
         if (asset == null || asset.AssetData == null || asset.AssetData.Length == 0) return (wd, item, null, null, "shape asset download returned nothing");
         var bp = new AssetBodypart(item.AssetUUID, asset.AssetData); bp.Decode();
@@ -507,10 +507,10 @@ public static partial class Program
             int v0 = CofVersion(cof.UUID);
             var links = (await ReadFolderRO(cof.UUID, ct)).OfType<InventoryItem>().Where(l => l.ParentUUID == cof.UUID && l.IsLink() && l.AssetUUID == shape.UUID).ToList();
             InventoryItem made;
-            using (var t = CancellationTokenSource.CreateLinkedTokenSource(ct)) { t.CancelAfter(20000); made = await client.Inventory.CreateLinkAsync(cof.UUID, shape.UUID, shape.Name, links.FirstOrDefault()?.Description ?? "", shape.InventoryType, UUID.Random(), t.Token); }
+            using (var t = CancellationTokenSource.CreateLinkedTokenSource(ct)) { t.CancelAfter(Jitter.Of(20000)); made = await client.Inventory.CreateLinkAsync(cof.UUID, shape.UUID, shape.Name, links.FirstOrDefault()?.Description ?? "", shape.InventoryType, UUID.Random(), t.Token); }
             if (made == null) return $"COF link re-create FAILED (COF v{v0}; rebake may not show the change until relog)";
             if (links.Count > 0) await client.Inventory.RemoveItemsAsync(links.Select(l => l.UUID), ct);
-            await Task.Delay(1000, ct);
+            await Task.Delay(Jitter.Of(1000), ct);
             await ReadFolderRO(cof.UUID, ct);
             int v1 = CofVersion(cof.UUID);
             Log("shape", $"COF link for '{shape.Name}' re-created {made.UUID} (old {string.Join(",", links.Select(l => l.UUID))}); COF v{v0} -> v{v1}");
@@ -530,7 +530,7 @@ public static partial class Program
 
     static async Task<string> ShapeCmd(string[] a)
     {
-        using var cts = new CancellationTokenSource(120000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(120000)); var ct = cts.Token;
         if (a.Length == 0 || a[0] == "get")
         {
             var filter = a.Length > 1 ? string.Join(' ', a.Skip(1)) : "";
@@ -595,7 +595,7 @@ public static partial class Program
                 how = "AIS";
             }
             else { client.Inventory.RequestUpdateItems(new List<InventoryItem> { item }, tid); updated = true; how = "UDP"; }
-            await Task.Delay(2000, ct);
+            await Task.Delay(Jitter.Of(2000), ct);
             var check = await FetchItemRO(item.UUID, ct);
             bool assetChanged = check != null && check.AssetUUID != item.AssetUUID && check.AssetUUID != UUID.Zero;
             if (assetChanged)

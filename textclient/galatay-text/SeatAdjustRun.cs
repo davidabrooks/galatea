@@ -34,7 +34,7 @@ public static partial class Program
             try
             {
                 await Task.Delay(SeatAdjustSettleMs);
-                for (int w = 0; w < 60 && Volatile.Read(ref seatPosePicking) > 0; w++) await Task.Delay(1000);   // a pose pick in progress: its own choice re-starts the check
+                for (int w = 0; w < 60 && Volatile.Read(ref seatPosePicking) > 0; w++) await Task.Delay(Jitter.Of(1000));   // a pose pick in progress: its own choice re-starts the check
                 if (gen != Volatile.Read(ref seatAdjustGen) || Volatile.Read(ref seatPosePicking) > 0) return;
                 await SeatAdjustRun(seat, seatName, pose, gen);
             }
@@ -61,7 +61,7 @@ public static partial class Program
             {
                 try
                 {
-                    Thread.Sleep(2000);
+                    Thread.Sleep(Jitter.Of(2000));
                     uint now = LoggedIn ? client.Self.SittingOn : 0, prev = seatWatchPrev; seatWatchPrev = now;
                     if (now == 0) { seatAdjustCheckedSeat = 0; lock (seatUnmeasNotified) seatUnmeasNotified.Clear(); continue; }   // stood up: the next sit may IM again
                     if (Volatile.Read(ref seatPosePicking) > 0) { seatWatchPrev = prev; continue; }   // mid-pick: wait, the pick starts its own check
@@ -128,7 +128,7 @@ public static partial class Program
         var line = $"BUGGED POSE '{seatName}' {pose}: {reason}; denylisted for this furniture ({img})";
         SALog(line); try { Notify("bugged_pose", "Galatay (seatadjust)", client.Self.AgentID, line, null); } catch { }
         if (++seatBuggedSwitches > 6) { seatBuggedSwitches = 0; StandFaceFirst(); SALog($"'{seatName}': too many bugged poses in a row; stood up"); return seatAdjustLast; }
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromSeconds(120)));
         var res = await SeatPose(seat, seatName, DateTime.Now, true, cts.Token);
         if (res == null || !res.Contains(" chose "))
         {
@@ -174,7 +174,7 @@ public static partial class Program
         if (g0 != null) { SALog($"'{seatName}' {pose}: {SeatAdjust.Describe(r0)} but the render cannot be trusted ({g0}): nothing pressed ({img0})"); SeatUnmeasurable(seat, seatName, pose, g0); return seatAdjustLast; }
         // 2026-11-03: one seat READING is HoverSamples renders now (the median), so the backstop the run had for ONE reading's worth of
         // renders scales with it; it is a guard against a hung menu, never the normal end of a run
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(150 * Hover.HoverSamples)); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromSeconds(150 * Hover.HoverSamples))); var ct = cts.Token;
         var d = await SeatAdjustOpenPersonal(seat, ct);
         if (d == null) { SALog($"'{seatName}' {pose}: {SeatAdjust.Describe(r0)} but this furniture's menus have no adjust controls I can find (no AVsitter personal adjust, no up/down or Z+/Z- buttons): nothing pressed ({img0})"); return seatAdjustLast; }
         if (SeatAdjust.Classify(d.Message, d.ButtonLabels) == SeatAdjust.Menu.Generic) return await SeatAdjustGeneric(seat, seatName, pose, gen, d, r0, q0, ct);
@@ -305,7 +305,7 @@ public static partial class Program
         {
             var (zok, dz, zerr) = SeatAdjust.ParseZ(a);
             if (!zok) return "seatadjust: " + zerr;
-            using var zcts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            using var zcts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromSeconds(90)));
             Interlocked.Increment(ref seatAdjustBusyCount);   // wander holds the sit and its pose change for the whole press sequence
             try
             {
@@ -326,7 +326,7 @@ public static partial class Program
         {
             var (ok, err) = SeatAdjust.ParseRestore(a);
             if (!ok) return "seatadjust: " + err;
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromSeconds(90)));
             Interlocked.Increment(ref seatAdjustBusyCount);   // wander holds the sit and its pose change for the whole press sequence
             try
             {

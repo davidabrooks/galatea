@@ -18,7 +18,7 @@ public static partial class Program
 
     static async Task<string> CofUnlinkCmd(string spec)
     {
-        using var cts = new CancellationTokenSource(60000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(60000)); var ct = cts.Token;
         var cof = await CofFolder(ct); if (cof == null) return "cof unlink: Current Outfit folder not found";
         var links = (await ReadFolderRO(cof.UUID, ct, 30000)).OfType<InventoryItem>().Where(i => i.ParentUUID == cof.UUID && i.IsLink()).ToList();
         var m = CofUnlinkMatches(links.Select(l => (l.UUID, l.Name)), spec);

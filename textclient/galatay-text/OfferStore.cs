@@ -118,7 +118,7 @@ public static partial class Program
             List<GroupInvite> todo; lock (groupInvites) todo = groupInvites.Where(x => x.Restored && !x.Resurfaced && x.State == "pending").ToList();
             int offers; lock (pendingOffers) offers = pendingOffers.Count(x => x.Restored && x.State == "pending");
             if (todo.Count == 0 && offers == 0) return;
-            await Task.Delay(45000); // let the offline IMs (possible re-deliveries) arrive first
+            await Task.Delay(Jitter.Of(45000)); // let the offline IMs (possible re-deliveries) arrive first
             if (!LoggedIn) return;
             var (groups, fresh) = await FetchCurrentGroups();
             foreach (var g in todo)

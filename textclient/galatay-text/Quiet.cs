@@ -178,7 +178,7 @@ public static partial class Program
         while (!cts.IsCancellationRequested)
         {
             try { QuietEval(); } catch (Exception ex) { QLog("eval error: " + ex.GetBaseException().Message); }
-            try { await Task.Delay(QEvalSeconds * 1000, cts.Token); } catch (OperationCanceledException) { break; }
+            try { await Task.Delay(Jitter.Of(QEvalSeconds * 1000), cts.Token); } catch (OperationCanceledException) { break; }
         }
     }
     // a session just started: if the current wander leg/seat walk heads into its keep-out, cancel the leg so the loop replans

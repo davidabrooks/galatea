@@ -316,7 +316,7 @@ public static partial class Program
                 }
                 else if (!lk.poi.IsAvatar && (DateTime.Now - lastSend).TotalSeconds >= 2) { HeadTurnToGlobal(lk.g.x, lk.g.y, lk.poi.Pos.Z, "roam look"); lastSend = DateTime.Now; }
             }
-            await Task.Delay(500, ct);
+            await Task.Delay(Jitter.Of(500), ct);
         }
         }
         finally
@@ -431,16 +431,16 @@ public static partial class Program
             var t0 = DateTime.Now;
             while ((DateTime.Now - t0).TotalSeconds < stay)
             {
-                await Task.Delay(1000, ct);
+                await Task.Delay(Jitter.Of(1000), ct);
                 bool on = LoggedIn;
                 var step = RoamSeatedCheck(on, on && client.Self.SittingOn != 0, (DateTime.Now - t0).TotalSeconds, SexualPoseRunningNow);
                 if (step == RoamSeated.LoggedOut) return true;
                 if (step == RoamSeated.StoodUp) { RoamLog("sit: I'm standing already (someone or something stood me); going on"); return true; }
                 if (step == RoamSeated.AdultPose) { RoamLog("sit: the seat started an adult pose; standing now (never in roam)"); break; }
             }
-            await RoamWaitWhile(() => SeatAdjustBusy, () => Task.Delay(1000, ct), RoamSeatAdjustWaitMaxTicks);   // never stand in the middle of a seat adjust
+            await RoamWaitWhile(() => SeatAdjustBusy, () => Task.Delay(Jitter.Of(1000), ct), RoamSeatAdjustWaitMaxTicks);   // never stand in the middle of a seat adjust
             var sr = await Exec("stand");
-            for (int i = 0; i < 10 && client.Self.SittingOn != 0; i++) await Task.Delay(500, ct);
+            for (int i = 0; i < 10 && client.Self.SittingOn != 0; i++) await Task.Delay(Jitter.Of(500), ct);
             RoamLog($"sit: stood up after {(DateTime.Now - t0).TotalSeconds:F0} s ({sr}); roaming on");
             var dv = Avatars().FirstOrDefault(t => t.av?.ID == DavidId && t.dist >= 0 && t.dist <= 20f);
             if (dv.av != null) try { client.Self.Movement.TurnToward(new Vector3(dv.pos.X, dv.pos.Y, client.Self.SimPosition.Z)); } catch { }

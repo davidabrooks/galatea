@@ -147,13 +147,13 @@ public static partial class Program
 
     static async Task<string> LoginWalkToSpot(Vector3 goal)
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromSeconds(40)));
         var t1 = DateTime.Now; var best = new System.Collections.Generic.List<(DateTime t, float d)>();
         var walk = WalkLeg(goal, 0.6f, "login join", cts.Token, navMode: true);
         string why = null;
         while (!walk.IsCompleted && LoggedIn)
         {
-            await Task.Delay(500);
+            await Task.Delay(Jitter.Of(500));
             best.Add((DateTime.Now, HDist(client.Self.SimPosition, goal)));
             if (LoginJoinStalled(best.Select(b => ((DateTime.Now - b.t).TotalSeconds, b.d)).ToList()))
             { why = $"approach blocked (no progress in {LoginStallS:F0} s): stopping, staying put"; cts.Cancel(); break; }
@@ -171,7 +171,7 @@ public static partial class Program
             Vector3? me = null, him = null; var t0 = DateTime.Now;
             while ((DateTime.Now - t0).TotalSeconds < 12)
             {
-                await Task.Delay(250);
+                await Task.Delay(Jitter.Of(250));
                 if (!LoggedIn) return;
                 var sim = client.Network.CurrentSim;
                 bool selfArrived = sim != null && client.Self.LocalID != 0 && sim.ObjectsAvatars.ContainsKey(client.Self.LocalID);
@@ -217,7 +217,7 @@ public static partial class Program
             var t1 = DateTime.Now; var best = new System.Collections.Generic.List<(DateTime t, float d)>();
             while ((DateTime.Now - t1).TotalSeconds < 40 && LoggedIn)
             {
-                await Task.Delay(500);
+                await Task.Delay(Jitter.Of(500));
                 var dav = Avatars().FirstOrDefault(a => a.av != null && a.av.ID == DavidId);
                 if (dav.av == null) break;
                 d = dav.dist; if (d <= 2f) break;

@@ -42,7 +42,7 @@ public static partial class Program
             if (!JoinDavidNeedsBikini(AndroidWorn(), BikiniWorn(), client.Network.CurrentSim?.Name, dp)) return null;
             if (client.Self.SittingOn != 0) { StandFaceFirst(); await UntilStood(2500); }
             var g = LoadGraph("Peronaut");
-            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+            using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromMinutes(4)));
             Log("outfit", $"join David on the beach ({what}): bedroom + bikini first (David at {dp.Value.X:F0},{dp.Value.Y:F0})");
             await BikiniIndoorsIfBeachBound(g, dp.Value, null, $"join David ({what})", cts.Token, manual: true);
             return BikiniWorn() ? "joined-David prep: bikini on in the bedroom" : "joined-David prep: bikini change did not happen (see log)";
@@ -189,7 +189,7 @@ public static partial class Program
         try
         {
             client.Friends.MapFriend(DavidId);
-            var winner = await Task.WhenAny(tcs.Task, Task.Delay(8000));
+            var winner = await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(8000)));
             if (winner != tcs.Task) return null;
             return await tcs.Task;
         }
@@ -225,7 +225,7 @@ public static partial class Program
             {
                 var poly = new Poly(pts);
                 var o = new RouteOpts { Label = "come to David" };
-                using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+                using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromMinutes(4)));
                 Log("come", $"come-here ({source}): walking the home path {poly.Len:F0} m to David at {pos.Value.X:F0},{pos.Value.Y:F0},{pos.Value.Z:F0}");
                 var (ok, msg) = await FollowPoly(poly, o, cts.Token);
                 Log("come", $"come-here walk {(ok ? "done" : "ended")}: {msg}");
@@ -242,7 +242,7 @@ public static partial class Program
             {
                 var dest = new Vector3(pos.Value.X, pos.Value.Y, ComeSupportZ(pos.Value, me.Z));
                 Log("come", $"come-here ({source}): walking {hd:F0} m to David at {pos.Value.X:F0},{pos.Value.Y:F0},{dest.Z:F0} (same region, within {ComeWalkMaxM:F0} m)");
-                using var wcts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+                using var wcts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromMinutes(3)));
                 bool walked = await WalkPath(new System.Collections.Generic.List<Vector3> { dest }, wcts.Token, 1.5f);
                 Log("come", walked
                     ? $"come-here walk done at {V(client.Self.SimPosition)}"
@@ -324,7 +324,7 @@ public static partial class Program
             if (!TeleportMissedSpot(hd)) return;
             var dest = new Vector3(requested.X, requested.Y, ComeSupportZ(requested, me.Z));
             Log("come", $"{why}: landing point left me {hd:F1} m from the requested spot {V(requested)} (at {V(me)}); walking the rest");
-            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromMinutes(2)));
             bool ok = await WalkPath(new System.Collections.Generic.List<Vector3> { dest }, cts.Token, 1.5f);
             Log("come", ok
                 ? $"{why}: walked the rest, now at {V(client.Self.SimPosition)}"

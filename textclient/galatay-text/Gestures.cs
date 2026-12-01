@@ -316,7 +316,7 @@ public static partial class Program
     {
         if (asset == UUID.Zero) return (null, "the item has no asset id (no permission to read it?)");
         if (gestureDefs.TryGetValue(asset, out var d)) return (d, null);
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(15000);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(Jitter.Of(15000));
         LibreMetaverse.Assets.Asset a;
         try { a = await client.Assets.RequestAssetAsync(asset, AssetType.Gesture, true, cts.Token); }
         catch (OperationCanceledException) { return (null, "the gesture asset download timed out (15 s)"); }
@@ -352,7 +352,7 @@ public static partial class Program
     {
         try
         {
-            await Task.Delay(60000); if (!LoggedIn) return;
+            await Task.Delay(Jitter.Of(60000)); if (!LoggedIn) return;
             var act = client.Self.ActiveGestures.Select(kv => new GestureItem(kv.Key, kv.Value, "", "", true)).ToList();
             var n = await GestureLoadAll(act, TimeSpan.FromSeconds(60), CancellationToken.None);
             Log("gesture", $"login: {n} of {act.Count} active gesture(s) decoded for chat triggers");
@@ -377,7 +377,7 @@ public static partial class Program
     {
         var sub = a.Length == 0 ? "list" : a[0].ToLowerInvariant();
         var arg = a.Length <= 1 ? "" : rest[(rest.IndexOf(a[0], StringComparison.Ordinal) + a[0].Length)..].Trim();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromSeconds(40)));
         switch (sub)
         {
             case "list":
@@ -407,7 +407,7 @@ public static partial class Program
                 var (it, err) = await GestureFind(arg, cts.Token); if (it == null) return err;
                 var (def, e2) = await GestureLoad(it.Asset, cts.Token); if (def == null) return $"error: gesture '{it.Name}': {e2}";
                 var task = GesturePlayStart(it.Name, def, "command", sound, chat);
-                if (await Task.WhenAny(task, Task.Delay(40000)) == task) return await task;
+                if (await Task.WhenAny(task, Task.Delay(Jitter.Of(40000))) == task) return await task;
                 return $"playing '{it.Name}' (still running after 40 s; the result is logged as [gesture])";
             }
             case "stop":
@@ -415,7 +415,7 @@ public static partial class Program
                 var p = gesturePlaying; CancellationTokenSource c; lock (gestureLock) c = gestureCts;
                 if (p == null || c == null) return "no gesture is playing";
                 try { c.Cancel(); } catch { }
-                var t = gestureTask; if (t != null) await Task.WhenAny(t, Task.Delay(5000));
+                var t = gestureTask; if (t != null) await Task.WhenAny(t, Task.Delay(Jitter.Of(5000)));
                 return $"stopped '{p}'";
             }
             default: return "usage: gesture list | gesture show <name|trigger> | gesture play <name|trigger> | gesture stop";
@@ -440,7 +440,7 @@ public static partial class Program
         lock (gestureLock) { prev = gestureCts; prevTask = gestureTask; gestureCts = mine; }
         var t = Task.Run(async () =>
         {
-            if (prev != null) { try { prev.Cancel(); } catch { } if (prevTask != null) await Task.WhenAny(prevTask, Task.Delay(5000)); }
+            if (prev != null) { try { prev.Cancel(); } catch { } if (prevTask != null) await Task.WhenAny(prevTask, Task.Delay(Jitter.Of(5000))); }
             return await GesturePlay(name, def, why, mine, sound, chat);
         });
         lock (gestureLock) if (gestureCts == mine) gestureTask = t;
@@ -450,7 +450,7 @@ public static partial class Program
     static async Task<string> GesturePlay(string name, GestureDef def, string why, CancellationTokenSource cts, bool sound, bool chat)
     {
         var lim = new GestureLimits();
-        cts.CancelAfter(TimeSpan.FromSeconds(lim.MaxSec + 10));
+        cts.CancelAfter(Jitter.Of(TimeSpan.FromSeconds(lim.MaxSec + 10)));
         string pre = "";
         if (idlePosed != null) { var r = await IdlePoseExit("gesture " + name); pre = $"stood up from the idle pose first ({r}); "; }
         bool standingBefore = client.Self.SittingOn == 0 && !AoSitReallyOn();
@@ -465,7 +465,7 @@ public static partial class Program
             foreach (var kv in gestureAnimUntil) if (kv.Value == DateTime.MaxValue) gestureAnimUntil[kv.Key] = DateTime.Now.AddSeconds(10);   // grace: a late stop packet is still hers
             lock (gestureLock) if (gestureCts == cts) { gestureCts = null; gestureTask = null; }
         }
-        string vis = ""; try { vis = await visTask.WaitAsync(TimeSpan.FromSeconds(8)); } catch { }
+        string vis = ""; try { vis = await visTask.WaitAsync(Jitter.Of(TimeSpan.FromSeconds(8))); } catch { }
         string after;
         if (client.Self.SittingOn != 0) after = "seated (as before)";
         else if (standingBefore && AoSitReallyOn()) { after = "an AO sit plays after the gesture: " + await AoGroundSitEnsureOff("after gesture " + name); }

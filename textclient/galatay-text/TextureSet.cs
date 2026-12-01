@@ -48,7 +48,7 @@ public static partial class Program
         var before = FormatTextures(pr.Textures, n);
         client.Objects.SetTextures(Sim, pr.LocalID, ApplyTexture(pr.Textures, n, g.Faces, tex));
         Log("texture", $"set local {pr.LocalID} obj {pr.ID} faces {(g.Faces == null ? "all" : string.Join(',', g.Faces))} -> {tex}; BEFORE {before}");
-        await Task.Delay(1200);
+        await Task.Delay(Jitter.Of(1200));
         return $"texture {tex} sent for local {pr.LocalID}\n  before: {before}\n  now:    {FormatTextures(pr.Textures, n)}";
     }
 }

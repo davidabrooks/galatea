@@ -145,7 +145,7 @@ public static partial class Program
             Targets = plan.Items.Where(i => i is InventoryObject || i is InventoryAttachment).Select(i => (i.UUID, i.Name)).ToList(), Attach = plan.Attach.ToList(), Detach = plan.Detach.ToList() };
         try
         {
-            using var cts = new CancellationTokenSource(15000);
+            using var cts = new CancellationTokenSource(Jitter.Of(15000));
             var it = await FetchItemRO(id, cts.Token);
             if (it is not InventoryWearable w || w.WearableType != WearableType.Alpha || !SwapVeil.IsBodyVeilName(it.Name))
             { Log("swap-veil", $"WARNING outfit '{outfit}': swap veil {id} not usable ({(it == null ? "not found" : $"'{it.Name}'")}; 'veil create swap' makes a body-only one): changing without a veil"); return null; }
@@ -157,7 +157,7 @@ public static partial class Program
             var add = await CofLinksOnBatch(new List<InventoryItem> { it }, null, "swap veil on", cts.Token);
             var bake = await RebakeNow("swap veil on");
             bool conf = false;
-            for (int i = 0; i < SwapVeil.OnConfirmMaxSec * 10; i++) { if (LoginVeil.BakeConfirmed(run.SimAtOn, simAttCof)) { conf = true; break; } await Task.Delay(100); }
+            for (int i = 0; i < SwapVeil.OnConfirmMaxSec * 10; i++) { if (LoginVeil.BakeConfirmed(run.SimAtOn, simAttCof)) { conf = true; break; } await Task.Delay(Jitter.Of(100)); }
             Log("swap-veil", $"veil '{it.Name}' on before the change ({why}): {add}; {bake}; " + (conf ? $"sim appearance COF v{run.SimAtOn} -> v{simAttCof} at +{(DateTime.Now - run.T0).TotalSeconds:F1} s"
                 : $"no sim appearance for a newer COF than v{run.SimAtOn} in {SwapVeil.OnConfirmMaxSec:F0} s (changing anyway)"));
         }
@@ -223,7 +223,7 @@ public static partial class Program
         int simBefore = simAttCof;
         try
         {
-            using var cts = new CancellationTokenSource(30000); var ct = cts.Token;
+            using var cts = new CancellationTokenSource(Jitter.Of(30000)); var ct = cts.Token;
             if (cofId == UUID.Zero) cofId = (await CofFolder(ct))?.UUID ?? UUID.Zero;
             if (cofId == UUID.Zero) return (false, "Current Outfit not found");
             int before = CofVersionNow(cofId);
@@ -239,7 +239,7 @@ public static partial class Program
             var (_, v) = LoginVeil.OffVerdict(false, before, CofVersionNow(cofId));
             var bake = await RebakeNow("swap veil off");
             bool conf = false;
-            for (int i = 0; i < LoginVeil.ConfirmMaxSec * 10; i++) { if (LoginVeil.BakeConfirmed(simBefore, simAttCof)) { conf = true; break; } await Task.Delay(100); }
+            for (int i = 0; i < LoginVeil.ConfirmMaxSec * 10; i++) { if (LoginVeil.BakeConfirmed(simBefore, simAttCof)) { conf = true; break; } await Task.Delay(Jitter.Of(100)); }
             return (true, $"{v}; {rm}; {bake}; " + (conf ? $"sim appearance COF v{simBefore} -> v{simAttCof}" : $"no sim appearance for a newer COF than v{simBefore} in {LoginVeil.ConfirmMaxSec:F0} s"));
         }
         catch (Exception ex) { return (false, "veil off failed: " + ex.GetBaseException().Message); }
@@ -254,10 +254,10 @@ public static partial class Program
             try
             {
                 await SimPace.Settle(5000);
-                await Task.WhenAny(loginVeilRestoreTask ?? Task.CompletedTask, Task.Delay(180000));   // the login veil's own work first
+                await Task.WhenAny(loginVeilRestoreTask ?? Task.CompletedTask, Task.Delay(Jitter.Of(180000)));   // the login veil's own work first
                 await SimPace.Settle(3000);
                 if (!LoggedIn || swapVeilRun != null) return;
-                using var cts = new CancellationTokenSource(20000);
+                using var cts = new CancellationTokenSource(Jitter.Of(20000));
                 var cof = await CofFolder(cts.Token); if (cof == null) return;
                 var (kids, ok) = await ReadFolderTimed(cof.UUID, cts.Token, 8000);
                 bool linked = ok && kids.OfType<InventoryItem>().Any(l => l.ParentUUID == cof.UUID && l.IsLink() && l.AssetUUID == id);

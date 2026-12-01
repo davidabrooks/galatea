@@ -189,7 +189,7 @@ internal sealed partial class Hover
             h.SuppressAutoSit(Program.IdleStandCooldownSec);   // she stays standing: no automatic re-sit
             if (h.AoSitReallyOn()) return Unres("could not stand up from the ground sit to step off the furniture");
         }
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromSeconds(40)));
         await h.StandOutLock.WaitAsync(cts.Token);
         try { await h.StandOutMoveTo("hover clear floor", h.Client.Self.SimPosition, dest, false, Program.InFurniture(me, boxes), cts.Token); }
         catch (OperationCanceledException) { h.Log("posehover", "hover clear floor: walk timed out"); }
@@ -396,7 +396,7 @@ internal sealed partial class Hover
                     { var (_, info) = await h.PostHover(v, $"pose switch ({why}): {key} verified hover applied before the check"); h.Log("posehover", $"{key}: switch: verified hover {v:0.000} applied at once (was {(eff is double e ? e.ToString("0.000") : "?")}): {info}"); }
                     return;
                 }
-                await Task.Delay(250);
+                await Task.Delay(Jitter.Of(250));
             }
         }
         catch (Exception ex) { h.Log("posehover", "early hover on switch: " + ex.GetBaseException().Message); }

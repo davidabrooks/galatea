@@ -110,7 +110,7 @@ public static partial class Program
         {
             for (int i = 0; i < FreezeProbeSec; i++)
             {
-                await Task.Delay(1000);
+                await Task.Delay(Jitter.Of(1000));
                 if (!LoggedIn || shuttingDown) { Log("watchdog", "freeze probe: session already gone; the auto-relogin handles it"); return; }
                 if (FreezeSessionAlive(client?.Network?.Connected == true, Interlocked.Read(ref lastRecvTicks), seen))
                 { Log("watchdog", $"freeze probe: session alive after {i + 1} s (sim packets handled again): not dropping it; {PacketAgesSummary()}"); return; }
@@ -141,7 +141,7 @@ public static partial class Program
         if (ok) { safeSpotFails = 0; WLog($"safe-spot teleport OK: now {P3(client.Self.SimPosition)}"); await SimPace.Settle(3000, ct); return true; }
         if (++safeSpotFails >= 3) { WLog($"safe-spot teleport failed {safeSpotFails}x ({client.Self.TeleportMessage}): pausing (user); 'wander resume' once she is safe"); wanderPause = "user"; wPausedAt = DateTime.Now; safeSpotFails = 0; return true; }
         WLog($"safe-spot teleport failed ({client.Self.TeleportMessage}); retrying in 10 s");
-        await Task.Delay(10000, ct);
+        await Task.Delay(Jitter.Of(10000), ct);
         return true;
     }
 }

@@ -48,7 +48,7 @@ public static partial class Program
             CapsRateLimiter seen = null; var before = new Dictionary<CapsCategory, (long, long)>(); var at = DateTime.Now;
             while (true)
             {
-                await Task.Delay(60000);
+                await Task.Delay(Jitter.Of(60000));
                 try
                 {
                     var lim = client?.CapsRateLimiter; if (lim == null || !LoggedIn) continue;

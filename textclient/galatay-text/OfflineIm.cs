@@ -49,7 +49,7 @@ public static partial class Program
             {
                 cap = client.Network.CurrentSim?.Caps?.CapabilityURI("ReadOfflineMsgs");
                 if (cap != null) break;
-                await Task.Delay(1000);
+                await Task.Delay(Jitter.Of(1000));
             }
             if (!LoggedIn) return;
             int before = offlineImCount;
@@ -58,7 +58,7 @@ public static partial class Program
                 SendRetrieveImsPacket();
                 offlineImLast = $"{DateTime.Now:HH:mm:ss} legacy RetrieveInstantMessages sent (no ReadOfflineMsgs cap after 30 s)";
                 Log("offline-im", "no ReadOfflineMsgs capability: sent the UDP RetrieveInstantMessages request (stored IMs arrive as normal IMs flagged offline)");
-                _ = Task.Run(async () => { await Task.Delay(30000); Log("offline-im", $"legacy fetch: {offlineImCount - before} offline IM(s) arrived in 30 s"); });
+                _ = Task.Run(async () => { await Task.Delay(Jitter.Of(30000)); Log("offline-im", $"legacy fetch: {offlineImCount - before} offline IM(s) arrived in 30 s"); });
                 return;
             }
             var (resp, data) = await client.HttpCapsClient.GetAsync(cap, CancellationToken.None);

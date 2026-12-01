@@ -132,9 +132,9 @@ public static partial class Program
                 {
                     try
                     {
-                        await System.Threading.Tasks.Task.Delay(2000 + Random.Shared.Next(3000));
+                        await System.Threading.Tasks.Task.Delay(Jitter.Of(2000 + Random.Shared.Next(3000)));
                         if (resp is "kiss" or "both") Log("kiss", "auto kiss back: " + KissCmd("david"));
-                        if (resp == "both") await System.Threading.Tasks.Task.Delay(1500 + Random.Shared.Next(1500));
+                        if (resp == "both") await System.Threading.Tasks.Task.Delay(Jitter.Of(1500 + Random.Shared.Next(1500)));
                         if (resp is "im" or "both")
                         {
                             var (sent, skip) = ImGuardedSend(DavidId.ToString(), NameOf(DavidId), true, false, () => client.Self.InstantMessage(DavidId, line), null, false, null, line);

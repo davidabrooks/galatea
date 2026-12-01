@@ -31,7 +31,7 @@ public static partial class Program
     // 2026-11-03, David: STOP the face before anything else when the adult pose ends: every stand-up goes through here
     static void StandFaceFirst(string why = "standing up")
     {
-        if (theVFaceOn) { try { TheVFaceStop(why).Wait(4000); } catch { } }
+        if (theVFaceOn) { try { TheVFaceStop(why).Wait(Jitter.Of(4000)); } catch { } }
         client.Self.Stand();
     }
 
@@ -82,7 +82,7 @@ public static partial class Program
             var m = LoadTheVFaceMap();
             theVFaceOn = true; theVFacePose = PoseKeyNow();   // also when unmapped: one log line per adult pose, not one per tick
             if (m.Pleasure == null) { Log("thev", $"face: Pure Pleasure button not mapped in {TheVFaceFile}; skipped ({why})"); return; }
-            foreach (var o in m.Open) { await TheVTouch(o); await Task.Delay(700); }
+            foreach (var o in m.Open) { await TheVTouch(o); await Task.Delay(Jitter.Of(700)); }
             Log("thev", $"face: Pure Pleasure {(restart ? "RESTART" : "ON")} ({why}): " + (await TheVTouch(m.Pleasure)).Split('\n')[0]);
         }
         catch (Exception ex) { Log("thev", "face start failed: " + ex.GetBaseException().Message); }
@@ -92,7 +92,7 @@ public static partial class Program
     static async Task TheVFaceStop(string why)
     {
         if (!theVFaceOn) return;
-        for (int k = 0; k < 40 && Volatile.Read(ref theVFaceBusy) == 1; k++) await Task.Delay(250);
+        for (int k = 0; k < 40 && Volatile.Read(ref theVFaceBusy) == 1; k++) await Task.Delay(Jitter.Of(250));
         if (Interlocked.Exchange(ref theVFaceBusy, 1) == 1) return;
         try
         {

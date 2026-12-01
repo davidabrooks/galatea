@@ -91,7 +91,7 @@ public static partial class Program
     static async Task<string> WearOpsCmd(string cmd, string[] a)
     {
         if (!LoggedIn) return "not logged in";
-        using var cts = new CancellationTokenSource(120000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(120000)); var ct = cts.Token;
         switch (cmd)
         {
             case "invls":
@@ -137,7 +137,7 @@ public static partial class Program
                         // numbered from the wearables in memory (2026-10-08: fetching every COF link took ~22 s per layer)
                         if (it is InventoryWearable w) desc = LayerLinkDescs(new[] { (w.UUID, w.WearableType) }, WornLayerTypes())[w.UUID];
                         InventoryItem made = null; string err = "";
-                        try { using var lt = CancellationTokenSource.CreateLinkedTokenSource(ct); lt.CancelAfter(20000); made = await client.Inventory.CreateLinkAsync(cof.UUID, it.UUID, it.Name, desc, it.InventoryType, UUID.Random(), lt.Token); }
+                        try { using var lt = CancellationTokenSource.CreateLinkedTokenSource(ct); lt.CancelAfter(Jitter.Of(20000)); made = await client.Inventory.CreateLinkAsync(cof.UUID, it.UUID, it.Name, desc, it.InventoryType, UUID.Random(), lt.Token); }
                         catch (Exception ex) { err = ex.GetBaseException().Message; }
                         sb.AppendLine(made != null ? $"COF link added {made.UUID} desc '{desc}'" : $"COF LINK FAILED: {err}");
                     }
@@ -181,7 +181,7 @@ public static partial class Program
                 Primitive got = null;
                 for (int i = 0; i < 20 && got == null; i++)
                 {
-                    await Task.Delay(500, ct);
+                    await Task.Delay(Jitter.Of(500), ct);
                     got = client.Network.CurrentSim.ObjectsPrimitives.Values.FirstOrDefault(p => p.ParentID == 0 && !before.Contains(p.ID) && Vector3.Distance(p.Position, pos) < 3f && p.OwnerID == client.Self.AgentID);
                 }
                 return $"rez sent for '{it.Name}' at {P3(pos)}" + (got != null ? $"; new object {got.ID} local {got.LocalID} at {P3(got.Position)}" : "; no new object of hers seen within 10 s (check 'objects 10')");
@@ -191,7 +191,7 @@ public static partial class Program
                 if (a.Length < 1 || !UUID.TryParse(a[0], out var oid)) return $"usage: {cmd} <object uuid>";
                 var p = client.Network.CurrentSim.ObjectsPrimitives.Values.FirstOrDefault(x => x.ID == oid);
                 if (p == null) return "object not found in this region's object list";
-                if (p.Properties == null) { client.Objects.SelectObject(client.Network.CurrentSim, p.LocalID); for (int i = 0; i < 10 && p.Properties == null; i++) await Task.Delay(300, ct); }
+                if (p.Properties == null) { client.Objects.SelectObject(client.Network.CurrentSim, p.LocalID); for (int i = 0; i < 10 && p.Properties == null; i++) await Task.Delay(Jitter.Of(300), ct); }
                 var why = DerezOwnerCheck(client.Self.AgentID, p.OwnerID, p.Properties?.OwnerID, p.Properties?.GroupID, p.Properties?.LastOwnerID, p.Properties?.CreatorID);
                 if (why != null) return $"object {oid}: {why}; refused";
                 var dest = DerezDest(cmd);
@@ -199,7 +199,7 @@ public static partial class Program
                 client.Inventory.RequestDeRezToInventory(p.LocalID, dest, folder, UUID.Random());
                 Log("wear", $"{cmd} {oid} local {p.LocalID} '{p.Properties?.Name}' dest {dest}");
                 bool gone = false;
-                for (int i = 0; i < 16 && !gone; i++) { await Task.Delay(500, ct); gone = !client.Network.CurrentSim.ObjectsPrimitives.Values.Any(x => x.ID == oid); }
+                for (int i = 0; i < 16 && !gone; i++) { await Task.Delay(Jitter.Of(500), ct); gone = !client.Network.CurrentSim.ObjectsPrimitives.Values.Any(x => x.ID == oid); }
                 return $"{cmd} sent for {oid} ('{p.Properties?.Name ?? "?"}', {dest}); " + (gone ? "object is gone from the region" : "object still in the region after 8 s");
             }
             case "offer":

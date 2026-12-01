@@ -484,7 +484,7 @@ public static partial class Program
     {
         try
         {
-            await Task.WhenAny(loginJoinDone.Task, Task.Delay(100000));
+            await Task.WhenAny(loginJoinDone.Task, Task.Delay(Jitter.Of(100000)));
             await SimPace.Settle(2000);
             if (!LoggedIn || idlePosed != null || client.Self.SittingOn != 0) return;
             await IdleFaceHim("after login");
@@ -514,7 +514,7 @@ public static partial class Program
             aoSitTransitionUntil = DateTime.Now.AddSeconds(60);
             try { client.Self.SitOnGround(); } catch { }
             var sw = System.Diagnostics.Stopwatch.StartNew(); bool seen = false;
-            while (!GroundSitPressReady(seen, sw.Elapsed.TotalMilliseconds)) { await Task.Delay(100); seen = AoForceSitOn(SelfAnims(), client.Self.SittingOn != 0); }
+            while (!GroundSitPressReady(seen, sw.Elapsed.TotalMilliseconds)) { await Task.Delay(Jitter.Of(100)); seen = AoForceSitOn(SelfAnims(), client.Self.SittingOn != 0); }
             return seen ? $"sim ground sit playing after {sw.ElapsedMilliseconds} ms" : "sim ground sit not seen after 2.5 s";
         }
         List<UUID> beforePress = new(); bool simSitSeen;
@@ -602,7 +602,7 @@ public static partial class Program
     static void IdlePoseExitBeforeMove(string why)
     {
         if (idlePosed == null) return;
-        try { Task.Run(() => IdlePoseExit(why)).Wait(8000); } catch { }
+        try { Task.Run(() => IdlePoseExit(why)).Wait(Jitter.Of(8000)); } catch { }
     }
     static Task IdlePoseExitAsync(string why) => idlePosed == null ? Task.CompletedTask : IdlePoseExit(why);
 
@@ -655,7 +655,7 @@ public static partial class Program
         {
             while (true)
             {
-                await Task.Delay(1000);
+                await Task.Delay(Jitter.Of(1000));
                 try { if (LoggedIn && (DateTime.Now - idleLoginAt).TotalSeconds > 40) await IdlePoseTick(); } catch { }
             }
         });
@@ -735,7 +735,7 @@ public static partial class Program
             default:
             {
                 var p = idlePosed;
-                if (hoverSvc.RenderEvidenceNow().call == null && sub == "status") try { await Task.WhenAny(hoverSvc.PoseProbe(), Task.Delay(20000)); } catch { }   // status wants a render, not only the animation list
+                if (hoverSvc.RenderEvidenceNow().call == null && sub == "status") try { await Task.WhenAny(hoverSvc.PoseProbe(), Task.Delay(Jitter.Of(20000))); } catch { }   // status wants a render, not only the animation list
                 var real = IdleRealPose();
                 string gu = hoverSvc.HoverGaveUp is string g && (DateTime.Now - hoverSvc.HoverGaveUpAt).TotalMinutes < 30 ? $"; {g}" : "";
                 return $"idle pose {(idlePoseOn ? "ON" : "OFF")}; REAL STATE: {real.Text}; {(p == null ? IdleStandingWord(real.State) : $"posed: {p.kind} '{p.pose}' since {p.since:HH:mm:ss}")}; idle {(DateTime.Now - idleActivityAt).TotalSeconds:F0}/{idleThreshold:F0} s; {(IdleCooldownActive(DateTime.Now, idleNoSitUntil) ? $"stand cooldown until {idleNoSitUntil:HH:mm}; " : "")}AO force sit {(AoForceSitOn(SelfAnims(), client.Self.SittingOn != 0) ? "ON" : AoUnclassifiedNow().Count > 0 ? "UNKNOWN (unclassified AO animation)" : "off")} (from the animations, not a stored flag){(aoLastPressReport != null ? $"; last press {aoLastPressAt:HH:mm:ss}: {aoLastPressReport}" : "")}; {IdleRealStateText()}{gu}; " +

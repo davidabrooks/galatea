@@ -115,7 +115,7 @@ public static partial class Program
         afWanderWasOn = false; afWanderPause = null;
         _ = Task.Run(async () =>
         {
-            await Task.Delay(3000);
+            await Task.Delay(Jitter.Of(3000));
             if (WanderOn || afEngaged) return;
             if (!InNaberrie) { AfLog("not restoring the wander (not in Naberrie)"); return; }
             bool seated = client.Self.SittingOn != 0;

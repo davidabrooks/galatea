@@ -116,7 +116,7 @@ public static partial class Program
             }
             if (wanderPause != null) return;
             WLog("KISS: " + KissCmd("David"));
-            await Task.Delay(4000, ct);   // linger a moment for the kiss animation
+            await Task.Delay(Jitter.Of(4000), ct);   // linger a moment for the kiss animation
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { WLog("KISS failed: " + ex.GetBaseException().Message); }

@@ -235,7 +235,7 @@ public static partial class Program
         int sends = 0;
         NoteImFrom(id, DateTimeOffset.Now.AddSeconds(-30)); // their IM 30 s ago
         var go = new ManualResetEventSlim(false);
-        var tasks = Enumerable.Range(0, 2).Select(_ => Task.Run(() => { go.Wait(); return ImGuardedSend(id, "Selftest Person", false, false, () => { Interlocked.Increment(ref sends); Thread.Sleep(50); }); })).ToArray();
+        var tasks = Enumerable.Range(0, 2).Select(_ => Task.Run(() => { go.Wait(); return ImGuardedSend(id, "Selftest Person", false, false, () => { Interlocked.Increment(ref sends); Thread.Sleep(Jitter.Of(50)); }); })).ToArray();
         go.Set(); var res = await Task.WhenAll(tasks);
         C(sends == 1 && res.Count(x => x.sent) == 1, $"race: 2 concurrent 'im' to one person -> {sends} sent");
         var skip = res.FirstOrDefault(x => !x.sent).reply ?? "";
@@ -259,7 +259,7 @@ public static partial class Program
         NoteImFrom(id2, DateTimeOffset.Now.AddSeconds(-60)); NoteMyIm(id2, DateTimeOffset.Now.AddSeconds(-30)); // answered 30 s ago
         int hs = 0;
         var go2 = new ManualResetEventSlim(false);
-        var ht = Enumerable.Range(0, 3).Select(_ => Task.Run(() => { go2.Wait(); return ImGuardedSend(id2, "Selftest Person", false, false, () => { Interlocked.Increment(ref hs); Thread.Sleep(50); }, null, true); })).ToArray();
+        var ht = Enumerable.Range(0, 3).Select(_ => Task.Run(() => { go2.Wait(); return ImGuardedSend(id2, "Selftest Person", false, false, () => { Interlocked.Increment(ref hs); Thread.Sleep(Jitter.Of(50)); }, null, true); })).ToArray();
         go2.Set(); var hr = await Task.WhenAll(ht);
         C(hs == 1 && hr.Count(x => x.sent) == 1, $"race: 3 concurrent 'im --headsup' -> {hs} sent");
         var plain = ImGuardedSend(id2, "Selftest Person", false, false, () => Interlocked.Increment(ref hs), () => DateTimeOffset.Now.AddSeconds(10));
@@ -287,7 +287,7 @@ public static partial class Program
         C(!ImGuardedSend(id3, "Selftest Person", false, false, () => s3++, null, false, new long[] { 12345 }, "x").sent, "unknown message id -> refused");
         var w = NoteInbound(id3, "late line"); int s4 = 0;
         var go3 = new ManualResetEventSlim(false);
-        var rt = Enumerable.Range(0, 3).Select(_ => Task.Run(() => { go3.Wait(); return ImGuardedSend(id3, "Selftest Person", false, false, () => { Interlocked.Increment(ref s4); Thread.Sleep(50); }, null, false, new long[] { w }, "reply"); })).ToArray();
+        var rt = Enumerable.Range(0, 3).Select(_ => Task.Run(() => { go3.Wait(); return ImGuardedSend(id3, "Selftest Person", false, false, () => { Interlocked.Increment(ref s4); Thread.Sleep(Jitter.Of(50)); }, null, false, new long[] { w }, "reply"); })).ToArray();
         go3.Set(); var rr = await Task.WhenAll(rt);
         C(s4 == 1 && rr.Count(x => x.sent) == 1, $"race: 3 concurrent 'im --re {w}' -> {s4} sent");
         var p1 = NoteInbound(id3, "plain one"); NoteImFrom(id3, DateTimeOffset.Now.AddSeconds(1)); var pr = ImGuardedSend(id3, "Selftest Person", false, false, () => { }, () => DateTimeOffset.Now.AddSeconds(30), false, null, "plain reply");

@@ -83,7 +83,7 @@ public static partial class Program
                 if (OutfitJobFailed(r)) { OutfitJobSet(j with { State = "failed", Finished = DateTime.Now, Summary = OutfitJobSummary(report) }); return; }
                 OutfitJobSet(j = j with { State = "post-steps", Summary = OutfitJobSummary(report) });
                 var post = outfitPostSteps;
-                bool settled = await Task.WhenAny(post, Task.Delay(OutfitPostStepsCapS * 1000)) == post;
+                bool settled = await Task.WhenAny(post, Task.Delay(Jitter.Of(OutfitPostStepsCapS * 1000))) == post;
                 OutfitJobSet(j with { State = "done", Finished = DateTime.Now,
                     Summary = OutfitJobSummary(report) + (settled ? "; ears/collar steps finished" : $"; ears/collar steps still running after {OutfitPostStepsCapS} s (see [collar] / [login-veil] lines)") });
             }

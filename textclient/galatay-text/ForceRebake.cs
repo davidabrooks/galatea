@@ -22,7 +22,7 @@ public static partial class Program
 
     static async Task<string> ForceRebakeCmd()
     {
-        using var cts = new CancellationTokenSource(90000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(90000)); var ct = cts.Token;
         var cap = client.Network.CurrentSim?.Caps?.CapabilityURI("UpdateAvatarAppearance");
         if (cap == null) return "force rebake: no UpdateAvatarAppearance cap";
         var cof = await CofFolder(ct); if (cof == null) return "force rebake: Current Outfit folder not found";

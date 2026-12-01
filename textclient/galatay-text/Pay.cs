@@ -31,7 +31,7 @@ public static partial class Program
         try
         {
             client.Objects.RequestPayPrice(Sim, p.ID);
-            if (await Task.WhenAny(tcs.Task, Task.Delay(8000)) != tcs.Task) return $"no PayPriceReply for '{p.Properties?.Name}' {p.ID} in 8 s (not payable, or no money() event)";
+            if (await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(8000))) != tcs.Task) return $"no PayPriceReply for '{p.Properties?.Name}' {p.ID} in 8 s (not payable, or no money() event)";
             var r = tcs.Task.Result;
             return $"payprice '{p.Properties?.Name}' {p.ID}: default (custom amount field) {PayPriceText(r.DefaultPrice)}; buttons [{string.Join(", ", r.ButtonPrices.Select(PayPriceText))}]";
         }
@@ -81,7 +81,7 @@ public static partial class Program
         {
             Log("pay", $"PAYING '{name}' {p.ID} L${amount} (balance before L${before})");
             client.Self.GiveObjectMoney(p.ID, amount, name);
-            await Task.Delay(10000);
+            await Task.Delay(Jitter.Of(10000));
         }
         finally { client.Self.ChatFromSimulator -= Ch; client.Self.IM -= Im; client.Self.MoneyBalanceReply -= Mb; }
         var after = await BalanceAsync();

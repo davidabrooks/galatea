@@ -86,8 +86,8 @@ public static partial class Program
             if (plan.StopWalk) { try { walkCts?.Cancel(); } catch { } stopped.Add("walk (" + walkState + ")"); }
             if (plan.CancelAutoPilot) try { client.Self.AutoPilotCancel(); } catch { }
             // let the stopped tasks finish their cleanup before the new mover takes the legs (bounded)
-            if (plan.StopWalk) try { walkTask?.Wait(3000); } catch { }
-            if (plan.StopWanderSit) try { wSitTask?.Wait(3000); } catch { }
+            if (plan.StopWalk) try { walkTask?.Wait(Jitter.Of(3000)); } catch { }
+            if (plan.StopWanderSit) try { wSitTask?.Wait(Jitter.Of(3000)); } catch { }
             if (stopped.Count > 0) Log("mover", $"{kind} ({why}): one mover at a time, stopped {string.Join(", ", stopped)}");
             return null;
         }

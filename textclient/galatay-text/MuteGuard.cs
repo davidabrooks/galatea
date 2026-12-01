@@ -66,7 +66,7 @@ public static partial class Program
             var got = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)) == tcs.Task;
             if (got)
             {
-                await Task.Delay(300);
+                await Task.Delay(Jitter.Of(300));
                 var server = client.Self.MuteList.Values.Where(m => m.Type == MuteType.Resident && m.ID != UUID.Zero).ToList();
                 foreach (var k in muted.Keys.Where(k => !server.Any(m => m.ID == k)).ToList()) muted.TryRemove(k, out _);
                 foreach (var m in server) muted[m.ID] = m.Name;
@@ -85,7 +85,7 @@ public static partial class Program
         var n = NameOf(id);
         if (n != id.ToString()) return n;
         client.Avatars.RequestAvatarName(id);
-        for (int i = 0; i < 20; i++) { await Task.Delay(250); n = NameOf(id); if (n != id.ToString()) return n; }
+        for (int i = 0; i < 20; i++) { await Task.Delay(Jitter.Of(250)); n = NameOf(id); if (n != id.ToString()) return n; }
         return null;
     }
 
@@ -112,7 +112,7 @@ public static partial class Program
             muted[id] = name; SaveLocalMutes();            // drop immediately, even before the server confirms
             client.Self.UpdateMuteListEntry(MuteType.Resident, id, name);
             Log("mute", $"muted {name} ({id}) (server UpdateMuteListEntry sent, local drop active)");
-            await Task.Delay(1500);
+            await Task.Delay(Jitter.Of(1500));
             await RefreshMutes();
             muted[id] = name; SaveLocalMutes();            // keep even if the refresh raced the server update
             var onServer = client.Self.MuteList.Values.Any(m => m.ID == id);
@@ -125,7 +125,7 @@ public static partial class Program
             client.Self.RemoveMuteListEntry(id, name);
             muted.TryRemove(id, out _); SaveLocalMutes();
             Log("mute", $"unmuted {name} ({id})");
-            await Task.Delay(1500);
+            await Task.Delay(Jitter.Of(1500));
             await RefreshMutes();
             if (client.Self.MuteList.Values.Any(m => m.ID == id)) { muted[id] = name; SaveLocalMutes(); return $"unmute sent for {name} ({id}) but the server list still has it; local drop kept"; }
             return $"unmuted {name} ({id}); not on server list after refresh; local drop removed";

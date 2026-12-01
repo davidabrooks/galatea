@@ -41,14 +41,14 @@ public static partial class Program
         if (!await handGate.WaitAsync(0)) return "hand pose: busy";
         try
         {
-            using var fc = new CancellationTokenSource(20000); var item = await FetchItemRO(MaitreyaHud, fc.Token);
+            using var fc = new CancellationTokenSource(Jitter.Of(20000)); var item = await FetchItemRO(MaitreyaHud, fc.Token);
             if (item == null) return "hand pose: Maitreya HUD not in inventory";
             bool wasOn = WornPrims().Any(p => AttachItemId(p) == MaitreyaHud);
             if (!wasOn) client.Appearance.Attach(item, AttachmentPoint.Default, false);
-            using var cts = new CancellationTokenSource(20000);
+            using var cts = new CancellationTokenSource(Jitter.Of(20000));
             var root = await WaitWornItem(MaitreyaHud, 15000, cts.Token);
             if (root == null) return "hand pose: HUD did not attach";
-            await Task.Delay(2500);
+            await Task.Delay(Jitter.Of(2500));
             var prims = LinkPrims(root); await EnsureProperties(Sim, prims);
             var grid = prims.FirstOrDefault(p => p.Properties?.Name == "poses");
             string res;
@@ -56,10 +56,10 @@ public static partial class Program
             else
             {
                 foreach (var left in new[] { true, false })
-                { var (s, t) = HandPoseSt(col, left); GrabAt(grid, 4, s, t); await Task.Delay(1200); }
+                { var (s, t) = HandPoseSt(col, left); GrabAt(grid, 4, s, t); await Task.Delay(Jitter.Of(1200)); }
                 res = $"hand pose {name} (column {col}, both hands) for {why}";
             }
-            if (!wasOn) { await Task.Delay(1500); client.Appearance.Detach(item); }
+            if (!wasOn) { await Task.Delay(Jitter.Of(1500)); client.Appearance.Detach(item); }
             handLast = $"{DateTime.Now:HH:mm:ss} {res}"; Log("hands", res); return res;
         }
         catch (Exception ex) { var m = "hand pose: " + ex.GetBaseException().Message; Log("hands", m); return m; }
@@ -77,7 +77,7 @@ public static partial class Program
     {
         var (col, name) = HandPoseFor(path);
         // 2026-10-13 David: hands are changed only for poses he flagged as broken; everything else is log-only
-        if (HandFixFlagged(why, path)) _ = Task.Run(async () => { await Task.Delay(2000); await SetHandPose(col, name, why); HandsVerifyAfterPose(why); });
+        if (HandFixFlagged(why, path)) _ = Task.Run(async () => { await Task.Delay(Jitter.Of(2000)); await SetHandPose(col, name, why); HandsVerifyAfterPose(why); });
         else { Log("hands", $"would set {name} (column {col}) for {why}: log-only (not a flagged broken pose)"); HandsVerifyAfterPose(why); }
     }
 

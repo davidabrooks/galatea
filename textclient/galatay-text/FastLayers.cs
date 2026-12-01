@@ -81,7 +81,7 @@ public static partial class Program
             var cof = await CofFolder(ct); if (cof == null) return "Current Outfit folder not found";
             var have = (await ReadFolderRO(cof.UUID, ct)).OfType<InventoryItem>().Where(l => l.ParentUUID == cof.UUID && l.IsLink()).Select(l => l.AssetUUID).ToHashSet();
             var todo = items.Where(i => !have.Contains(i.UUID)).ToList();
-            using var lt = CancellationTokenSource.CreateLinkedTokenSource(ct); lt.CancelAfter(20000);
+            using var lt = CancellationTokenSource.CreateLinkedTokenSource(ct); lt.CancelAfter(Jitter.Of(20000));
             var made = await Task.WhenAll(todo.Select(async it =>
             {
                 try { return await client.Inventory.CreateLinkAsync(cof.UUID, it.UUID, it.Name, descs != null && descs.TryGetValue(it.UUID, out var d) ? d : "", it.InventoryType, UUID.Random(), lt.Token) != null; }

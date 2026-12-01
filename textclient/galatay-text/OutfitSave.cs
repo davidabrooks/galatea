@@ -63,11 +63,11 @@ public static partial class Program
     static async Task<string> InvFind(string text)
     {
         if (!LoggedIn) return "not logged in";
-        if (!await invGate.WaitAsync(TimeSpan.FromSeconds(5))) return "another 'inv find' is still reading the inventory; try again in ~30 s";
+        if (!await invGate.WaitAsync(Jitter.Of(TimeSpan.FromSeconds(5)))) return "another 'inv find' is still reading the inventory; try again in ~30 s";
         int read = 0; bool building = false;
         try
         {
-            using var cts = new CancellationTokenSource(InvFindBudget + TimeSpan.FromSeconds(5));
+            using var cts = new CancellationTokenSource(Jitter.Of(InvFindBudget + TimeSpan.FromSeconds(5)));
             if (!invIndexComplete || (DateTime.Now - invIndexTime).TotalMinutes > 10) { building = true; (read, _) = await BuildInvIndex(InvFindBudget, cts.Token); }
         }
         finally { invGate.Release(); }
@@ -140,7 +140,7 @@ public static partial class Program
     static async Task<string> OutfitCheck()
     {
         if (!LoggedIn) return "not logged in";
-        using var cts0 = new CancellationTokenSource(60000); var ct = cts0.Token;
+        using var cts0 = new CancellationTokenSource(Jitter.Of(60000)); var ct = cts0.Token;
         var root = client.Inventory.Store?.RootFolder;
         if (root == null) return "inventory root not known yet";
         var rootKids = await ReadFolderRO(root.UUID, ct);
@@ -194,11 +194,11 @@ public static partial class Program
             return await OutfitRename(oldName, newName);
         }
         if (a.Length >= 1 && a[0] == "hudmap") return await ClothingHudMapReport();
-        if (a.Length >= 1 && a[0] == "coffix") { using var cc = new CancellationTokenSource(60000); return await CofSyncAddMissing(cc.Token); }
+        if (a.Length >= 1 && a[0] == "coffix") { using var cc = new CancellationTokenSource(Jitter.Of(60000)); return await CofSyncAddMissing(cc.Token); }
         if (a.Length >= 1 && (a[0] == "link-remove" || a[0] == "link-add")) return await OutfitLinkEdit(a);
         if (a.Length >= 2 && a[0] == "huds")
         {
-            using var hc = new CancellationTokenSource(150000);
+            using var hc = new CancellationTokenSource(Jitter.Of(150000));
             var hf = await FindOutfitFolder(string.Join(' ', a[1..]), hc.Token);
             return hf == null ? "no such outfit" : await OutfitClothingHuds(hf, hc.Token);
         }
@@ -222,7 +222,7 @@ public static partial class Program
         if (a.Length < 2 || (a[0] != "plan" && a[0] != "create")) return "usage: outfit plan|create <name> [extra ids] | outfit check | outfit rename <old> <new> | outfit wear <name> [replace|add] | outfit trash <name…>|defaults | outfit zone status|selftest | outfit daily status";
         var (name, extra) = ParseOutfitCreateArgs(a);
         if (name.Length == 0) return "usage: outfit plan|create <name> [extra ids]";
-        using var cts = new CancellationTokenSource(180000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(180000)); var ct = cts.Token;
         var (plan, problems, myOutfits, moKids) = await PlanOutfit(extra, ct);
         if (PlanNeedsCollar(plan.Select(p => p.Target)))   // 2026-10-21 David: every saved outfit links the N° 9 collar
         {
@@ -249,7 +249,7 @@ public static partial class Program
         foreach (var p in plan)
         {
             InventoryItem made = null; string err = "";
-            try { using var lt = CancellationTokenSource.CreateLinkedTokenSource(ct); lt.CancelAfter(20000); made = await client.Inventory.CreateLinkAsync(fid, p.Target, p.Name, p.Desc, p.Inv, UUID.Random(), lt.Token); }
+            try { using var lt = CancellationTokenSource.CreateLinkedTokenSource(ct); lt.CancelAfter(Jitter.Of(20000)); made = await client.Inventory.CreateLinkAsync(fid, p.Target, p.Name, p.Desc, p.Inv, UUID.Random(), lt.Token); }
             catch (Exception ex) { err = ex.GetBaseException().Message; }
             sb.AppendLine(made != null ? $"  linked '{p.Name}' -> {p.Target} (link {made.UUID})" : $"  LINK FAILED '{p.Name}' -> {p.Target} {err}");
             Log("outfit", made != null ? $"link '{p.Name}' -> {p.Target} ok ({made.UUID})" : $"link '{p.Name}' -> {p.Target} FAILED {err}");

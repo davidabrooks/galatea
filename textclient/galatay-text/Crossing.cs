@@ -209,7 +209,7 @@ public static partial class Program
                 bool done = crossing.State != CrossingWatch.Phase.Settling && (xline.Has("moving") || xline.LastMoveOld == null || (now - t0).TotalSeconds > 4)
                             && (!walking || (now - x0).TotalSeconds > 3);
                 if (done && (now - t0).TotalSeconds > 0.5) break;
-                await Task.Delay(FastCrossing ? 50 : 250);
+                await Task.Delay(Jitter.Of(FastCrossing ? 50 : 250));
             }
         }
         catch (Exception ex) { Log("crossing", "hand-over watch error: " + ex.GetBaseException().Message); }
@@ -333,7 +333,7 @@ public static partial class Program
     {
         if (!FastCrossing) { await SimPace.Settle(1000, ct); return; }
         // the new region's first update of her says where it put her; go at once if that is clear, else hold (ResumeMinMs)
-        while (xline.Active && CrossingSettling(DateTime.Now, xline.T0, ResumeMinMs, ArrivalClearForGate)) await Task.Delay(20, ct);
+        while (xline.Active && CrossingSettling(DateTime.Now, xline.T0, ResumeMinMs, ArrivalClearForGate)) await Task.Delay(Jitter.Of(20), ct);
     }
 
     // `crossing` / `crossing fast on|off` / `crossing log`

@@ -207,6 +207,7 @@ public static partial class Program
                     Release();
                     Log("walk", $"pilot {label}: '{hit.av.Name}' {hit.ahead:F1} m ahead in my path ({hit.side:F1} m off the line) at {V(p)}: stopped, waiting while they move (give up once still {RoamAvatarStillS:F0} s)");
                     var w0 = DateTime.Now; bool clear = false; var anchor = hit.av; var movedAt = DateTime.Now;
+                    double stillJ = Jitter.Of(RoamAvatarStillS), capJ = Jitter.Of(RoamAvatarWaitCapS);   // Jitter.cs: never the exact same thresholds
                     while (true)
                     {
                         await SimPace.NextChange(ct);
@@ -215,7 +216,7 @@ public static partial class Program
                         var them = avs.FirstOrDefault(a => a.Name == anchor.Name);
                         if (them.Name == null || RoamAvatarsMoved(new[] { anchor }, new[] { them })) { movedAt = DateTime.Now; if (them.Name != null) anchor = them; }
                         clear = RoamAvatarInWay(PilotMeGlobal(simW, client.Self.SimPosition), target, avs, aheadM: RoamAvatarAheadM) == null;
-                        var v = RoamAvatarWaitStep(clear, (DateTime.Now - w0).TotalSeconds, (DateTime.Now - movedAt).TotalSeconds, SimPace.Now());
+                        var v = RoamAvatarWaitStep(clear, (DateTime.Now - w0).TotalSeconds, (DateTime.Now - movedAt).TotalSeconds, SimPace.Now(), stillJ, capJ);
                         if (v != RoamWaitVerdict.Wait) break;
                     }
                     if (!clear) { Log("walk", $"pilot {label}: '{hit.av.Name}' still in my path after {(DateTime.Now - w0).TotalSeconds:F1} s (still for {(DateTime.Now - movedAt).TotalSeconds:F1} s): giving up this leg"); return PilotResult.Blocked; }

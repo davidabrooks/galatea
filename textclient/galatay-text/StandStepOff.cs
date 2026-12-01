@@ -31,7 +31,7 @@ public static partial class Program
             {
                 if (step == "step off")
                 {
-                    using var cc = new CancellationTokenSource(30000);
+                    using var cc = new CancellationTokenSource(Jitter.Of(30000));
                     await StandStepOff(cc.Token);
                 }
                 else if (client.Self.SittingOn == 0)
@@ -117,7 +117,7 @@ public static partial class Program
                 var t0 = DateTime.Now; Vector3 now = from;
                 while ((DateTime.Now - t0).TotalSeconds < 6)
                 {
-                    await Task.Delay(100, ct);
+                    await Task.Delay(Jitter.Of(100), ct);
                     now = client.Self.SimPosition;
                     if (StandOffReached(from, to, now)) break;
                 }
@@ -132,8 +132,8 @@ public static partial class Program
             for (int i = 0; i < 8 && !StandOffClear(client.Self.SimPosition, boxes); i++)
             {
                 try { m.TurnToward(new Vector3(to.X, to.Y, client.Self.SimPosition.Z)); } catch { }
-                m.AtPos = true; m.SendUpdate(true); await Task.Delay(350, ct);
-                m.AtPos = false; m.SendUpdate(true); await Task.Delay(150, ct);
+                m.AtPos = true; m.SendUpdate(true); await Task.Delay(Jitter.Of(350), ct);
+                m.AtPos = false; m.SendUpdate(true); await Task.Delay(Jitter.Of(150), ct);
             }
             var end = client.Self.SimPosition;
             WLog($"stand step-off: after nudging at {P3(end)} ({(StandOffClear(end, boxes) ? "clear" : "STILL within 0.6 m of furniture")})");

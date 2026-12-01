@@ -65,7 +65,7 @@ public static partial class Program
         var (id, name, err) = ResolveActiveGroup(want, groups.ToDictionary(g => g.Key, g => g.Value.Name));
         if (err != null) return (false, $"{err}{(fresh ? "" : " (group list not refreshed)")}; nothing sent");
         client.Groups.ActivateGroup(id);
-        for (int i = 0; i < 16 && client.Self.ActiveGroup != id; i++) await Task.Delay(500);
+        for (int i = 0; i < 16 && client.Self.ActiveGroup != id; i++) await Task.Delay(Jitter.Of(500));
         var line = ActiveGroupLine(groups);
         Log("group", $"activate '{name}' ({id}) [{why}] -> {line}");
         return (client.Self.ActiveGroup == id, line);

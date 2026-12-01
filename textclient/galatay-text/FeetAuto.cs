@@ -252,7 +252,7 @@ internal sealed class FeetAuto
     internal async Task FeetLoop()
     {
         if (!ClaimLoop()) { h.Log("feet", "feet loop already running: this start is ignored"); return; }
-        await Task.Delay(3000);  // FeetTick waits for the attachments itself; the login wait is FeetPressReady's (veil off or 40 s)
+        await Task.Delay(Jitter.Of(3000));  // FeetTick waits for the attachments itself; the login wait is FeetPressReady's (veil off or 40 s)
         ClearFeetState();        // a fresh process is a fresh login: the stored pose is not trusted
         while (true)
         {

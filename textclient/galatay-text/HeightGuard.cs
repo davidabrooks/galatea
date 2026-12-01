@@ -71,7 +71,7 @@ public static partial class Program
     static double? EffectiveHoverNow() => EffectiveHoverPick(null, hoverInForce, SimHover()).v;
     static async Task<double?> PrefsHoverValue()
     {
-        try { using var t = new CancellationTokenSource(10000); var m = await client.Self.GetAgentPreferencesAsync(t.Token); return m == null ? null : (double?)m.HoverHeight; }
+        try { using var t = new CancellationTokenSource(Jitter.Of(10000)); var m = await client.Self.GetAgentPreferencesAsync(t.Token); return m == null ? null : (double?)m.HoverHeight; }
         catch { return null; }
     }
     // the hover a seated render draws (the viewer applies hover on furniture too): in force, else the pin
@@ -87,7 +87,7 @@ public static partial class Program
     {
         var cap = client?.Network?.CurrentSim?.Caps?.CapabilityURI("AgentPreferences");
         if (cap == null) return (false, "AgentPreferences cap not available");
-        using var t = new CancellationTokenSource(15000);
+        using var t = new CancellationTokenSource(Jitter.Of(15000));
         try
         {
             var (resp, data) = await client.HttpCapsClient.PostAsync(cap, OSDFormat.Xml, new OSDMap { ["hover_height"] = OSD.FromReal(v) }, t.Token);
@@ -105,7 +105,7 @@ public static partial class Program
     {
         try
         {
-            using var t = new CancellationTokenSource(10000);
+            using var t = new CancellationTokenSource(Jitter.Of(10000));
             var m = await client.Self.GetAgentPreferencesAsync(t.Token);
             return m == null ? "n/a (GET not answered)" : I(m.HoverHeight);
         }
@@ -148,7 +148,7 @@ public static partial class Program
         try
         {
             // wait for our own AvatarAppearance so the pre-existing hover value is recorded before anything is changed
-            for (int i = 0; i < 30 && SelfAv()?.VisualParameters.Length is null or 0; i++) await Task.Delay(1000);
+            for (int i = 0; i < 30 && SelfAv()?.VisualParameters.Length is null or 0; i++) await Task.Delay(Jitter.Of(1000));
             var av = SelfAv(); var pin = PinnedHover();
             var old = av != null && av.VisualParameters.Length > 0 ? I(av.HoverHeight.Z) : "unknown (no appearance yet)";
             try { File.AppendAllText(HoverHistory, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} login: sim hover before pin {old}, pinned {I(pin)}\n"); } catch { }
@@ -223,7 +223,7 @@ public static partial class Program
         {
             // waits for the check and returns its one line: the render count and the path of the contact close-up (feet standing, hips sitting) to show David
             var t = hoverSvc.HoverCheckRequest("manual", 500);
-            return await Task.WhenAny(t, Task.Delay(120000)) == t ? await t : "visual hover check requested but still running after 120 s (see the posehover log for its close-up path)";
+            return await Task.WhenAny(t, Task.Delay(Jitter.Of(120000))) == t ? await t : "visual hover check requested but still running after 120 s (see the posehover log for its close-up path)";
         }
         return "usage: hover [get] | hover set <meters -2..2> (pins it in hover.txt) | hover apply <meters> (not saved) | hover repin | hover check|sit|here <cm> | show | reset stand|sit|here";
     }

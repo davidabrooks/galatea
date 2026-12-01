@@ -66,7 +66,7 @@ public static partial class Program
             var seat = QuickReloginSeatNear(me, LoadHomeSeats());
             if (seat == null) { Log("login", $"quick relog at {me.X:F1},{me.Y:F1}: no furniture right here; standing where she is (no re-sit)"); return; }
             Log("login", $"quick relog beside '{seat.Name}': stepping to its floor spot, no re-sit");
-            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromMinutes(1)));
             await StandOutAfterSeat(seat with { StandSpot = seat.StandSpot ?? seat.Approach ?? seat.ChangeSpot }, cts.Token);
         }
         catch (Exception ex) { Log("login", "quick relog step-out: " + ex.GetBaseException().Message); }

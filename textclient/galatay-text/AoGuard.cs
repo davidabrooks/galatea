@@ -99,7 +99,7 @@ public static partial class Program
     static async Task<bool> AoWaitActive(int ms, CancellationToken ct)
     {
         var until = DateTime.Now.AddMilliseconds(ms);
-        while (DateTime.Now < until) { if (AoStateNow().active) return true; await Task.Delay(500, ct); }
+        while (DateTime.Now < until) { if (AoStateNow().active) return true; await Task.Delay(Jitter.Of(500), ct); }
         return AoStateNow().active;
     }
     // Martha keeps its power/settings only while worn, so a WORN Martha is never detached/re-attached here;
@@ -108,7 +108,7 @@ public static partial class Program
     {
         client.Self.AutoPilotCancel();
         // never decide "HUD missing" while a crossing is settling: the new region re-sends her attachments (Neighbors.cs)
-        for (int i = 0; i < 60 && crossing.Grace; i++) await Task.Delay(500, ct);
+        for (int i = 0; i < 60 && crossing.Grace; i++) await Task.Delay(Jitter.Of(500), ct);
         if (client.Self.SittingOn != 0) { AoLog("restore skipped: she is seated"); return false; }
         if (AoHudWorn())
         {

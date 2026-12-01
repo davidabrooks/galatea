@@ -362,7 +362,7 @@ public static partial class Program
         {
             int u0; lock (ctl) u0 = ctl.Updates;
             client.Objects.RequestObjects(sim, new List<uint> { ctl.Local });
-            var t0 = DateTime.Now; while ((DateTime.Now - t0).TotalSeconds < 5) { lock (ctl) if (ctl.Updates > u0) break; await Task.Delay(200); }
+            var t0 = DateTime.Now; while ((DateTime.Now - t0).TotalSeconds < 5) { lock (ctl) if (ctl.Updates > u0) break; await Task.Delay(Jitter.Of(200)); }
             int u1; lock (ctl) u1 = ctl.Updates;
             sb.AppendLine($"control re-request of known attachment local {ctl.Local}: {(u1 > u0 ? $"ANSWERED (updates {u0} -> {u1}) in {(DateTime.Now - t0).TotalSeconds:F1} s" : "no answer in 5 s")}");
         }
@@ -377,7 +377,7 @@ public static partial class Program
             try
             {
                 client.Objects.RequestObjectPropertiesFamily(sim, kv.Key);
-                var done = await Task.WhenAny(got.Task, Task.Delay(6000));
+                var done = await Task.WhenAny(got.Task, Task.Delay(Jitter.Of(6000)));
                 bool inRaw = attSeenAll.Values.Any(r => r.Full == kv.Key);
                 sb.AppendLine(done == got.Task
                     ? $"object {kv.Key} '{kv.Value.name}': sim says it EXISTS (name '{got.Task.Result.Name}', owner {got.Task.Result.OwnerID}); object update received: {inRaw}"
@@ -399,7 +399,7 @@ public static partial class Program
         var ids = UnknownLocalIds(me, span, id => sim.ObjectsPrimitives.ContainsKey(id) || attTable.ContainsKey(id));
         for (int k = 0; k < ids.Count; k += 200) client.Objects.RequestObjects(sim, ids.Skip(k).Take(200).ToList());
         var t0 = DateTime.Now;
-        while ((DateTime.Now - t0).TotalMilliseconds < waitMs && TrackedAttachments().Count - before < wanted) await Task.Delay(250);
+        while ((DateTime.Now - t0).TotalMilliseconds < waitMs && TrackedAttachments().Count - before < wanted) await Task.Delay(Jitter.Of(250));
         int got = TrackedAttachments().Count - before;
         attLastRecovery = $"{DateTime.Now:HH:mm:ss} re-requested {ids.Count} unknown LocalIDs {me + 1}..{me + (uint)span}, recovered {got} of {wanted} missing attachment(s)";
         Log("attach", attLastRecovery);
@@ -437,7 +437,7 @@ public static partial class Program
         lastSimChange = DateTime.Now;
         for (int round = 0; round < 4; round++)
         {
-            await Task.Delay(round == 0 ? 2500 : 4000);
+            await Task.Delay(Jitter.Of(round == 0 ? 2500 : 4000));
             if (!LoggedIn || client.Network.CurrentSim == null) return;
             int miss = AttachmentsMissingNow();
             if (round > 0 && miss == 0) break;

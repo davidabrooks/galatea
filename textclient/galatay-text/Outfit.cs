@@ -19,7 +19,7 @@ public static partial class Program
     static async Task<List<InventoryBase>> ReadFolderRO(UUID folder, CancellationToken ct, int timeoutMs = 20000) => (await ReadFolderTimed(folder, ct, timeoutMs)).kids;
     static async Task<(List<InventoryBase> kids, bool ok)> ReadFolderTimed(UUID folder, CancellationToken ct, int timeoutMs = 20000)
     {
-        using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(Math.Max(500, timeoutMs));
+        using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(Jitter.Of(Math.Max(500, timeoutMs)));
         Task<List<InventoryBase>> task;
         try { task = client.Inventory.RequestFolderContentsAsync(folder, client.Self.AgentID, true, true, InventorySortOrder.ByName, t.Token); }
         catch (Exception ex) { Log("outfit", $"folder read {folder} failed: {ex.GetBaseException().Message}"); return (new(), false); }
@@ -38,7 +38,7 @@ public static partial class Program
         using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         try
         {
-            using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(15000);
+            using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(Jitter.Of(15000));
             var task = client.Inventory.FetchItemAsync(id, client.Self.AgentID, t.Token);
             var gate = Task.Delay(Timeout.Infinite, t.Token).ContinueWith(_ => { }, TaskScheduler.Default);
             if (await Task.WhenAny(task, gate) != task) { _ = task.ContinueWith(x => _ = x.Exception, TaskContinuationOptions.OnlyOnFaulted); return null; }
@@ -65,7 +65,7 @@ public static partial class Program
     static async Task<string> WornAll()
     {
         if (!LoggedIn) return "not logged in";
-        using var cts0 = new CancellationTokenSource(90000); var ct = cts0.Token;
+        using var cts0 = new CancellationTokenSource(Jitter.Of(90000)); var ct = cts0.Token;
         var sb = new StringBuilder();
         var root = client.Inventory.Store?.RootFolder;
         if (root == null) return "inventory root not known yet";

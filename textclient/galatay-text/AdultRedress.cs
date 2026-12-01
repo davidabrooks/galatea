@@ -108,7 +108,7 @@ public static partial class Program
     {
         switch (AdultExitStep(nextSexual, nakedRedressOutfit != null && !nakedFlowBusy, theVFaceOn))
         {
-            case "redress": await NakedRedressRun("switching to a non-adult pose"); for (int k = 0; k < 240 && Volatile.Read(ref nakedRedressBusy) == 1; k++) await Task.Delay(250); break;
+            case "redress": await NakedRedressRun("switching to a non-adult pose"); for (int k = 0; k < 240 && Volatile.Read(ref nakedRedressBusy) == 1; k++) await Task.Delay(Jitter.Of(250)); break;
             case "face-stop": await TheVFaceStop("switching to a non-adult pose"); break;
         }
     }

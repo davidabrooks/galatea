@@ -248,7 +248,7 @@ public static partial class Program
                 switch (step)
                 {
                     case SwapStep.DetachAll: // old attachments off AFTER the new ones went on (never undressed if interrupted)
-                        if (attach.Count > 0) { for (int w = 0; w < 16 && !attach.All(a => WornPrims().Any(p => AttachItemId(p) == a)); w++) await Task.Delay(500, ct); }
+                        if (attach.Count > 0) { for (int w = 0; w < 16 && !attach.All(a => WornPrims().Any(p => AttachItemId(p) == a)); w++) await Task.Delay(Jitter.Of(500), ct); }
                         foreach (var id in detach)
                         {
                             var nm = worn.FirstOrDefault(w => w.Item == id)?.Name ?? id.ToString();
@@ -291,7 +291,7 @@ public static partial class Program
             // wait for them to show up (max 20 s)
             for (int i = 0; i < 40 && attach.Count > 0; i++)
             {
-                await Task.Delay(500, ct);
+                await Task.Delay(Jitter.Of(500), ct);
                 var have = WornPrims().Select(AttachItemId).ToHashSet();
                 if (attach.All(have.Contains)) break;
             }
@@ -450,7 +450,7 @@ public static partial class Program
             if (ClothingHudNameRx.IsMatch(it.Name)) continue; // clothing HUDs are transient
             try
             {
-                using var lt = CancellationTokenSource.CreateLinkedTokenSource(ct); lt.CancelAfter(20000);
+                using var lt = CancellationTokenSource.CreateLinkedTokenSource(ct); lt.CancelAfter(Jitter.Of(20000));
                 var made = await client.Inventory.CreateLinkAsync(cof.UUID, it.UUID, it.Name, "", it.InventoryType, UUID.Random(), lt.Token);
                 if (made != null) added.Add($"'{it.Name}'");
             }
@@ -525,7 +525,7 @@ public static partial class Program
         sb.Append($"'{hud.Name}': attached; ");
         await SimPace.Settle(3000, ct); // HUD scripts: 'HUD ready'
         // the clothing must be on and rezzed, or a change can never be seen
-        for (int i = 0; i < 20 && SnapshotTextures(clothingItems).Count == 0; i++) await Task.Delay(500, ct);
+        for (int i = 0; i < 20 && SnapshotTextures(clothingItems).Count == 0; i++) await Task.Delay(Jitter.Of(500), ct);
         var prims = LinkPrims(root); await EnsureProperties(Sim, prims);
         var list = prims.Select((p, i) => (i + 1, p.LocalID, p.Properties?.Name ?? "?", p.Properties?.Description ?? "")).ToList();
         var opts = HudOptionsFor(list, spec);
@@ -550,7 +550,7 @@ public static partial class Program
                     if (keep.UsesSt) GrabAt(target, keep.Face, keep.S, keep.T);
                     else { client.Self.Grab(target.LocalID, Vector3.Zero, Vector3.Zero, Vector3.Zero, 0, Vector3.Zero, Vector3.Zero, Vector3.Zero); client.Self.DeGrab(target.LocalID); }
                     int changed = 0;
-                    for (int i = 0; i < 10 && changed == 0; i++) { await Task.Delay(500, ct); changed = TexIdsChanged(before, SnapshotTextures(clothingItems)).Count; }
+                    for (int i = 0; i < 10 && changed == 0; i++) { await Task.Delay(Jitter.Of(500), ct); changed = TexIdsChanged(before, SnapshotTextures(clothingItems)).Count; }
                     if (changed > 0) await SimPace.Settle(1000, ct);
                     SaveHudLastItems(hud.UUID, clothingItems, newPick: false); // these items now show it: next re-dress skips the HUD
                     sb.Append($"kept remembered '{last}' ({(changed > 0 ? $"re-applied, {changed} prim(s) changed" : "already showing")}); ");
@@ -579,7 +579,7 @@ public static partial class Program
                 int changed = 0;
                 for (int i = 0; i < 20 && changed == 0; i++) // wait for it to apply (max 10 s)
                 {
-                    await Task.Delay(500, ct);
+                    await Task.Delay(Jitter.Of(500), ct);
                     var after = SnapshotTextures(clothingItems);
                     changed = TexIdsChanged(before, after).Count;
                 }
@@ -594,7 +594,7 @@ public static partial class Program
         // detach + re-check
         for (int k = 0; k < 3; k++)
         {
-            if (!WornPrims().Any(p => AttachItemId(p) == hud.UUID)) { if (k == 0) await Task.Delay(500, ct); else break; }
+            if (!WornPrims().Any(p => AttachItemId(p) == hud.UUID)) { if (k == 0) await Task.Delay(Jitter.Of(500), ct); else break; }
             if (WornPrims().Any(p => AttachItemId(p) == hud.UUID)) await DetachItemAsync(hud.UUID, "wear remove");
             await SimPace.Settle(6000, ct);
         }
@@ -621,7 +621,7 @@ public static partial class Program
     {
         async Task<int> Changed(Dictionary<uint, string> before)
         {
-            for (int i = 0; i < 12; i++) { await Task.Delay(500, ct); var after = SnapshotTextures(clothingItems); int n = TexIdsChanged(before, after).Count; if (n > 0) return n; }
+            for (int i = 0; i < 12; i++) { await Task.Delay(Jitter.Of(500), ct); var after = SnapshotTextures(clothingItems); int n = TexIdsChanged(before, after).Count; if (n > 0) return n; }
             return 0;
         }
         var notes = new List<string>();
@@ -721,7 +721,7 @@ public static partial class Program
     {
         using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         if (!LoggedIn) return "not logged in";
-        using var cts = new CancellationTokenSource(180000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(180000)); var ct = cts.Token;
         var folder = await FindOutfitFolder(name, ct);
         if (folder == null) return $"no outfit '{name}' under My Outfits";
         var r = await OutfitWearSafe(folder, ct);
@@ -733,7 +733,7 @@ public static partial class Program
     // outfit link-remove <outfit> <name part>  (link -> Trash; the item itself untouched)  | outfit link-add <outfit> <original item uuid>
     static async Task<string> OutfitLinkEdit(string[] a)
     {
-        using var cts = new CancellationTokenSource(60000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(60000)); var ct = cts.Token;
         if (a.Length < 3) return "usage: outfit link-remove <outfit> <name part> | outfit link-add <outfit> <original item uuid>";
         // multi-word outfit name: outfit link-remove <outfit words> | <name part>
         var bar = Array.IndexOf(a, "|");

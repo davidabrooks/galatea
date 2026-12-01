@@ -140,7 +140,7 @@ public class LoginVeilTests
             () => { steps.Add("veil"); return Task.FromResult(true); }, () => { steps.Add("stash"); return Task.CompletedTask; });
         Assert.True(ok); Assert.Equal(new[] { "collar", "veil", "stash" }, steps);
         steps.Clear();
-        await LoginVeil.LogoutCore(() => new TaskCompletionSource().Task, 100, () => { steps.Add("veil"); return Task.FromResult(false); }, () => { steps.Add("stash"); return Task.CompletedTask; });
+        await LoginVeil.LogoutCore(() => new TaskCompletionSource().Task, 100, () => { steps.Add("veil"); return Task.FromResult(false); }, () => { steps.Add("stash"); return Task.CompletedTask; }, veilRetryBudgetMs: 0);
         Assert.Equal(new[] { "veil" }, steps);   // a hung collar menu is capped; veil not verified: nothing comes off
     }
 }

@@ -1,0 +1,189 @@
+// LoginVeilRecover.cs (2026-11-30, David at the 16:03:31 login: "you are flashing us").
+// Evidence (textclient.log 16:02:30-16:09:10 PT): the logout started 16:02:30; at 16:02:31 the caps rate limiter queue was full (roaming over four
+// regions had kept it full on and off since 15:39). The EvoX ear/lash step attached its HUD, which took ~25 s to arrive, hit its own 25 s cap
+// ("evox for logout: failed: A task was canceled") and detached the HUD 0.3 s after it rezzed: the sim answered "Cannot create requested inventory"
+// (the HUD's save-back; both times this alert was ever logged, Nov 16 16:11:38 and Nov 30 16:02:56, it came in the same second as that HUD detach).
+// The veil's COF link then waited 20 s on the same saturated inventory traffic and timed out (0/1 added, "Failed to fetch inventory descendants:
+// A task was canceled" = our own 20 s deadline), and the logout went ahead with NO veil and no marker for the next login. At login the sim was just
+// as slow: the Kay body pieces were not seen 30 s after login-cover sent them (only a manual outfit_wear 'Android' fixed it), the real head arrived
+// at +174 s, and the hair and teeth stashed at logout were held for a veil-off that never came, then never re-sent (worn by hand at 16:08-16:09).
+// Now: (1) the veil step is retried with backoff for a bounded time; if it still fails, the fallback writes run/veil-missed and puts the early-stashed
+// hair and teeth back with the head; (2) a login that finds no veil (marker, or the Current Outfit has no veil link) puts the veil on first thing
+// and holds it until the body pieces are attached; (3) login-cover re-sends missing body pieces at +30 s and re-wears the outfit at +50 s;
+// (4) stashed items are restored after login with retries and verified; (5) the EvoX HUD is never detached in the second it rezzes.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using LibreMetaverse;
+namespace GalatayText;
+
+internal static class VeilRecover
+{
+    // logout veil retries: 2 s, 4 s, 8 s, 8 s ... while the next wait still fits in the budget (counted from the first failure)
+    internal const int LogoutRetryBudgetMs = 40000, LogoutRetryBaseMs = 2000, LogoutRetryMaxDelayMs = 8000;
+    /// <summary>Pure (tested): the wait before veil try number failedTries+1 (exponential backoff, capped).</summary>
+    internal static int RetryDelayMs(int failedTries, int baseMs = LogoutRetryBaseMs, int maxMs = LogoutRetryMaxDelayMs)
+        => (int)Math.Min(maxMs, (long)Math.Max(0, baseMs) << Math.Clamp(failedTries - 1, 0, 16));
+    /// <summary>Pure (tested): is another retry allowed? Its wait must end inside the budget.</summary>
+    internal static bool RetryDue(long elapsedMs, int nextDelayMs, int budgetMs) => budgetMs > 0 && elapsedMs + nextDelayMs <= budgetMs;
+
+    internal const int LoginVeilOnTries = 3;
+    /// <summary>Pure (tested): put the veil on at login? The last logout missed it (marker), or the Current Outfit was really read (it has object
+    /// links: an empty first read means "not loaded yet") and holds no veil link. Once per login, and only while the veil is not worn.</summary>
+    internal static bool PutVeilOnAtLogin(bool missedMarker, int? cofObjectLinks, bool veilLinkFound, bool veilWorn, bool started)
+        => !started && !veilWorn && !veilLinkFound && (missedMarker || cofObjectLinks > 0);
+
+    /// <summary>Pure (tested): the body pieces (cover set: mesh body, add-on, hands, feet, hips, skeleton, Kisser) of the Current Outfit that are not
+    /// worn yet. Not the real head (HeadsNotAttached waits for it), not the Lelutka head parts (eyes, teeth: they go with the head), not held items.</summary>
+    internal static List<string> BodyNotAttached(IEnumerable<(UUID Item, string Name)> cof, ISet<UUID> worn, Func<string, int> rank, Func<UUID, bool> held = null)
+        => (cof ?? Enumerable.Empty<(UUID, string)>())
+            .Where(x => x.Item != UUID.Zero && LoginCover.IsCover(x.Name, rank) && !LoginOrder.IsRealHead(x.Name)
+                        && (x.Name ?? "").IndexOf("lel evox", StringComparison.OrdinalIgnoreCase) < 0
+                        && !(held?.Invoke(x.Item) ?? false) && !(worn?.Contains(x.Item) ?? false))
+            .Select(x => x.Name).Distinct().ToList();
+
+    internal enum CoverStep { Wait, Reattach, WearOutfit, GiveUp }
+    internal const double CoverReattachSec = 30, CoverWearOutfitSec = 50, CoverGiveUpSec = 150;
+    /// <summary>Pure (tested): login-cover's next step while body pieces it sent are still not seen. At +30 s send them again; at +50 s wear the
+    /// current outfit again (the 16:04:06 manual outfit_wear is what fixed it), unless the login veil is worn (an outfit wear swaps layers and
+    /// could take the veil off over a missing body): then send them a second time instead. A manual outfit change during login counts as the
+    /// re-wear; any running outfit change is waited for; past +150 s stop and say so.</summary>
+    internal static CoverStep CoverResendStep(double sinceLoginSec, int missing, int reattaches, bool reworn, bool outfitChangeBusy, bool manualOutfitDuringLogin, bool haveOutfitName, bool loginVeilWorn)
+    {
+        if (missing <= 0 || sinceLoginSec < CoverReattachSec) return CoverStep.Wait;
+        if (sinceLoginSec >= CoverGiveUpSec) return CoverStep.GiveUp;
+        if (reattaches == 0) return CoverStep.Reattach;
+        if (outfitChangeBusy || sinceLoginSec < CoverWearOutfitSec) return CoverStep.Wait;
+        if (loginVeilWorn) return reattaches < 2 ? CoverStep.Reattach : CoverStep.Wait;
+        if (!reworn && !manualOutfitDuringLogin && haveOutfitName) return CoverStep.WearOutfit;
+        return CoverStep.Wait;
+    }
+
+    internal const double StashRestoreRetrySec = 12, StashRestoreMaxSec = 300; internal const int StashRestoreMaxTries = 6;
+    /// <summary>Pure (tested): may the stash restore (after the login veil step ends) attach the missing stashed items now? Not while the veil is
+    /// still worn (they would float on an invisible body), not before the real head is on when a head part is missing (hair and teeth go with
+    /// the head), not during an outfit change (it may put them on itself; it is re-checked after); at most one try per StashRestoreRetrySec.</summary>
+    internal static (bool attach, string wait) StashRestoreStep(int missing, bool headPartMissing, bool headWorn, bool veilWorn, bool outfitChangeBusy, int tries, double sinceLastTrySec)
+    {
+        if (missing <= 0) return (false, "done");
+        if (tries >= StashRestoreMaxTries) return (false, "GIVE UP");
+        if (veilWorn) return (false, "the veil is still on");
+        if (headPartMissing && !headWorn) return (false, "waiting for the real head (hair and teeth go with it)");
+        if (outfitChangeBusy) return (false, "an outfit change is running");
+        if (tries > 0 && sinceLastTrySec < StashRestoreRetrySec) return (false, "waiting for the last attach");
+        return (true, null);
+    }
+
+    internal const int EvoxHudSettleMs = 2000, EvoxHudSeenWaitMs = 3000;
+    /// <summary>Pure (tested): how long to wait before detaching the EvoX HUD we attached. Seen: until it has been worn EvoxHudSettleMs (the sim saves
+    /// it back on detach; detaching it in the second it rezzed gave "Cannot create requested inventory"). Not seen yet: poll up to EvoxHudSeenWaitMs.</summary>
+    internal static int EvoxDetachWaitMs(double? msSinceSeen, double msWaitedForSeen)
+        => msSinceSeen is double s ? (int)Math.Max(0, EvoxHudSettleMs - s) : (msWaitedForSeen < EvoxHudSeenWaitMs ? 100 : 0);
+}
+
+public static partial class Program
+{
+    /// <summary>Logout fallback when the veil still is not on after the retries: run/veil-missed for the next login (veil on first thing, body
+    /// held covered), and the hair / teeth taken off early go back on with the head (it stays on), so they are not left off.</summary>
+    static async Task LoginVeilNotOnFallback(string why)
+    {
+        Log("login-veil", $"veil NOT on for logout: {why}; fallback: run/veil-missed written, the next login puts the veil on first thing and keeps the body covered until the body pieces are on");
+        try { File.WriteAllText(LoginVeilMissedPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} veil not on: {why}\n"); } catch (Exception ex) { Log("warn", "veil-missed marker write failed: " + ex.Message); }
+        var early = loginVeilEarlyStash ?? new(); if (early.Count == 0 || !LoggedIn) return;
+        try
+        {
+            foreach (var x in early) loginVeilHeld.TryRemove(x.Item, out _);
+            LoginVeilAttachDirect(early, "logout fallback: no veil, so hair and teeth stay with the head");
+            for (int i = 0; i < 80 && LoggedIn; i++) { var w = WornPrims().Select(AttachItemId).ToHashSet(); if (early.All(x => w.Contains(x.Item))) break; await Task.Delay(100); }
+            var worn = WornPrims().Select(AttachItemId).ToHashSet(); var miss = early.Where(x => !worn.Contains(x.Item)).ToList();
+            if (miss.Count == 0) { try { File.Delete(LoginVeilStashFile); } catch { } Log("login-veil", $"logout fallback: {early.Count} head part(s) back on, stash file removed"); }
+            else Log("login-veil", $"logout fallback: not back on before the logout: {string.Join("; ", miss.Select(x => x.Name))} (stash file kept: the next login restores them)");
+        }
+        catch (Exception ex) { Log("login-veil", "logout fallback re-attach failed: " + ex.GetBaseException().Message); }
+    }
+
+    /// <summary>Login: the veil was not on at logout (or is not in the Current Outfit): put it on now, so the first bake hides the base body.</summary>
+    static async Task<bool> LoginVeilOnAtLogin(UUID id, Task<InventoryItem> itemTask, DateTime t0, CancellationToken ct)
+    {
+        for (int t = 1; t <= VeilRecover.LoginVeilOnTries && LoggedIn; t++)
+        {
+            try
+            {
+                InventoryItem it = null; try { it = itemTask != null ? await itemTask : null; } catch { }
+                it ??= await FetchItemRO(id, ct);
+                if (it == null) { Log("login-veil", $"veil on at login, try {t}: veil item {id} not returned by the inventory fetch"); }
+                else
+                {
+                    if (!LoginVeilWorn(id)) client.Appearance.AddToOutfit(new List<InventoryItem> { it }, false);
+                    var add = await CofLinksOnBatch(new List<InventoryItem> { it }, null, "login veil on at login", ct);
+                    var cof = await CofFolder(ct); bool linked = false;
+                    if (cof != null) { var (kids, ok) = await ReadFolderTimed(cof.UUID, ct, 6000); linked = ok && kids.OfType<InventoryItem>().Any(l => l.IsLink() && l.AssetUUID == id); }
+                    if (linked || LoginVeilWorn(id))
+                    {
+                        await RebakeNow("login veil on at login");
+                        Log("login-veil", $"veil put ON at login at +{(DateTime.Now - t0).TotalSeconds:F1} s (try {t}; {add}): the body stays covered until the body pieces and garments are on");
+                        return true;
+                    }
+                    Log("login-veil", $"veil on at login, try {t}: not linked yet ({add})");
+                }
+            }
+            catch (OperationCanceledException) { break; }
+            catch (Exception ex) { Log("login-veil", $"veil on at login, try {t} failed: " + ex.GetBaseException().Message); }
+            try { await Task.Delay(VeilRecover.RetryDelayMs(t), ct); } catch { break; }
+        }
+        Log("login-veil", $"veil NOT on at login after {VeilRecover.LoginVeilOnTries} tries: the body pieces are re-sent by login-cover");
+        return false;
+    }
+
+    /// <summary>After the login veil step (any outcome): put the stashed items back that are still missing, with retries, and verify. Items whose
+    /// COF link is gone (an outfit change took them out) are dropped. The stash file is removed once all are back or the restore gives up.</summary>
+    static async Task LoginVeilStashRestore(List<LoginVeil.Stashed> stash, DateTime t0)
+    {
+        if (stash == null || stash.Count == 0) return;
+        int gen = Volatile.Read(ref loginVeilGen); bool Current() => LoggedIn && !shuttingDown && gen == Volatile.Read(ref loginVeilGen);
+        var veil = LoginVeilItem(); int tries = 0; DateTime lastTry = DateTime.MinValue, start = DateTime.Now; string lastWait = null;
+        var todo = stash.GroupBy(x => x.Item).Select(g => g.First()).ToList();
+        while (Current() && (DateTime.Now - start).TotalSeconds < VeilRecover.StashRestoreMaxSec)
+        {
+            var worn = WornPrims().Select(AttachItemId).ToHashSet();
+            var miss = todo.Where(x => !worn.Contains(x.Item)).ToList();
+            bool headWorn = true;
+            if (miss.Count > 0)
+            {   // the Current Outfit says what is still ours to put back (an outfit change may have dropped an item) and which real head to wait for
+                try
+                {
+                    using var cts = new CancellationTokenSource(6000); var cof = await CofFolder(cts.Token);
+                    if (cof != null)
+                    {
+                        var (kids, ok) = await ReadFolderTimed(cof.UUID, cts.Token, 5000);
+                        var links = kids.OfType<InventoryItem>().Where(l => l.IsLink()).ToList();
+                        if (ok && links.Count > 0)
+                        {
+                            var linked = links.Select(l => l.AssetUUID).ToHashSet();
+                            var gone = miss.Where(x => !linked.Contains(x.Item)).ToList();
+                            if (gone.Count > 0) { Log("login-veil", $"stash restore: no longer in the outfit, not put back: {string.Join("; ", gone.Select(x => x.Name))}"); todo = todo.Except(gone).ToList(); miss = miss.Except(gone).ToList(); }
+                            headWorn = LoginVeil.HeadsNotAttached(links.Select(l => (l.AssetUUID, l.Name)), worn).Count == 0;
+                        }
+                    }
+                }
+                catch { }
+            }
+            bool headPart = miss.Any(x => LoginVeil.IsLooseHeadPart(x.Name));
+            var (attach, wait) = VeilRecover.StashRestoreStep(miss.Count, headPart, headWorn, veil != UUID.Zero && LoginVeilWorn(veil), OutfitChangeActive || outfitJob is { Running: true }, tries, (DateTime.Now - lastTry).TotalSeconds);
+            if (wait == "done") { Log("login-veil", tries == 0 ? $"stash: all {todo.Count} back on by +{(DateTime.Now - t0).TotalSeconds:F1} s" : $"stash restore: all {todo.Count} back on at +{(DateTime.Now - t0).TotalSeconds:F1} s after {tries} attach tr{(tries == 1 ? "y" : "ies")} (verified worn)"); break; }
+            if (wait == "GIVE UP") { Log("warn", $"stash restore: NOT back on after {tries} tries: {string.Join("; ", miss.Select(x => x.Name))}"); break; }
+            if (attach)
+            {
+                tries++; lastTry = DateTime.Now; lastWait = null;
+                Log("login-veil", $"stash restore try {tries} at +{(DateTime.Now - t0).TotalSeconds:F1} s: attaching {string.Join("; ", miss.Select(x => x.Name))}");
+                try { using var cts = new CancellationTokenSource(20000); await LoginVeilAttach(miss, $"stash restore try {tries}", cts.Token); } catch (Exception ex) { Log("login-veil", "stash restore attach failed: " + ex.GetBaseException().Message); }
+            }
+            else if (wait != lastWait && wait != "waiting for the last attach") { lastWait = wait; Log("login-veil", $"stash restore waits at +{(DateTime.Now - t0).TotalSeconds:F1} s: {wait} ({miss.Count} missing)"); }
+            await Task.Delay(2000);
+        }
+        // a logout meanwhile writes a new stash file: never delete that one
+        if (Current()) { try { File.Delete(LoginVeilStashFile); } catch { } }
+    }
+}

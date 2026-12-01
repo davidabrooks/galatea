@@ -118,7 +118,9 @@ internal static class LoginVeil
     /// <summary>Pure-ish (tested with fakes): the logout order. Collar Stealth first (to its end, capped), then the veil; the stash only when the
     /// veil is verified on. 14:01 relog (David): the collar disappeared last, because the stealth ran beside the veil and the stash.</summary>
     internal static async Task<bool> LogoutCore(Func<Task> collarStealth, int collarMaxMs, Func<Task<bool>> veilOn, Func<Task> stash, Func<Task> looseHeadPartsFirst = null,
-                                                Func<Task> hideHeadFaces = null, int hideHeadFacesMaxMs = EvoxHideMaxMs, Func<bool> connected = null, Action<string> veilMissed = null)
+                                                Func<Task> hideHeadFaces = null, int hideHeadFacesMaxMs = EvoxHideMaxMs, Func<bool> connected = null, Action<string> veilMissed = null,
+                                                Func<string, Task> veilFailed = null, int veilRetryBudgetMs = VeilRecover.LogoutRetryBudgetMs, int veilRetryBaseMs = VeilRecover.LogoutRetryBaseMs,
+                                                Action<int, int> veilRetry = null)
     {
         // 2026-11-02: a disconnect mid-logout (Oct 31 23:17:51 NetworkTimeout) used to skip the veil without a word; now each step checks the
         // connection and a skipped veil is reported (the caller logs it and writes run/veil-missed for the next login)
@@ -140,7 +142,22 @@ internal static class LoginVeil
         if (Gone("before the veil")) return false;
         bool ok = await veilOn();
         if (!ok && Gone("during the veil")) return false;
-        if (ok) await stash();
+        // 2026-11-30 16:02:30 logout (David: "you are flashing us"): the caps queue was full, the veil's COF link timed out (0/1 added) and the
+        // logout went ahead with no veil. A failed veil is now retried with backoff for a bounded time; if it still is not on, veilFailed
+        // runs the fallback (run/veil-missed: the next login puts the veil on first thing) and says so in the log.
+        int tries = 1; var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (!ok)
+        {
+            int d = VeilRecover.RetryDelayMs(tries, veilRetryBaseMs);
+            if (!VeilRecover.RetryDue(sw.ElapsedMilliseconds, d, veilRetryBudgetMs)) break;
+            try { veilRetry?.Invoke(tries + 1, d); } catch { }
+            await Task.Delay(d);
+            if (Gone("before a veil retry")) return false;
+            tries++; ok = await veilOn();
+            if (!ok && Gone("during a veil retry")) return false;
+        }
+        if (!ok) { try { if (veilFailed != null) await veilFailed($"veil not on after {tries} tr{(tries == 1 ? "y" : "ies")} ({sw.Elapsed.TotalSeconds:F0} s of retries)"); } catch { } return false; }
+        await stash();
         return ok;
     }
 
@@ -183,9 +200,16 @@ internal static class LoginVeil
     /// <summary>Pure (tested): the base face must never show. 2026-10-30 15:16:48 relog: the stashed real head was sent with the veil-off burst at
     /// +9.0 s, the bake without the veil landed at +17.2 s, the head only rezzed at +21 s: the system head was visible ~4 s. The veil now never comes
     /// off while a real head of the outfit (COF links or stash) is not attached; past the stash hold it STAYS on (KEEP), never a bare base face.</summary>
-    internal static (bool release, string why) ReleaseWithHead(IEnumerable<Garment> garments, double nowSec, bool stashed, IEnumerable<string> headsNotAttached, ICollection<string> knownSilent = null)
+    internal static (bool release, string why) ReleaseWithHead(IEnumerable<Garment> garments, double nowSec, bool stashed, IEnumerable<string> headsNotAttached, ICollection<string> knownSilent = null,
+                                                               IEnumerable<string> bodyNotAttached = null)
     {
         var miss = (headsNotAttached ?? Array.Empty<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+        // 2026-11-30 16:03:31 login: no veil from the logout, the Kay body pieces not seen for 30+ s, the base body showed. When the veil was missed
+        // (strict hold) the body pieces must be attached too before the veil comes off; past MaxHoldStashedSec the veil stays on (never the base body).
+        var body = (bodyNotAttached ?? Array.Empty<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+        if (miss.Count == 0 && body.Count > 0)
+            return nowSec >= MaxHoldStashedSec ? (false, $"KEEP: body pieces not attached after {MaxHoldStashedSec:F0} s ({string.Join("; ", body)}); the veil stays on (never the base body)")
+                                               : (false, "waiting for the body pieces: " + string.Join("; ", body) + " (not attached)");
         if (miss.Count == 0) return Release(garments, nowSec, stashed, knownSilent);
         if (nowSec >= MaxHoldStashedSec) return (false, $"KEEP: real head not attached after {MaxHoldStashedSec:F0} s ({string.Join("; ", miss)}); the veil stays on (never the base face)");
         return (false, "waiting for the real head: " + string.Join("; ", miss) + " (not attached)");
@@ -401,7 +425,8 @@ public static partial class Program
         loginVeilEarlyStash = new();
         logoutHoverFreeze = true;   // HoverFootwear.cs: no footwear hover saved from a logout render
         await LoginVeil.LogoutCore(LoginVeilCollarStealthForLogout, LoginVeil.CollarLogoutBudgetMs(CollarWaitMs(CollarLatencySnapshot())), LoginVeilOnVerified, LoginVeilStashForLogout, LoginVeilLooseHeadPartsFirst, LoginVeilEvoxHideForLogout,
-            connected: () => LoggedIn && client?.Network?.Connected == true, veilMissed: LoginVeilMissedWrite);
+            connected: () => LoggedIn && client?.Network?.Connected == true, veilMissed: LoginVeilMissedWrite, veilFailed: LoginVeilNotOnFallback,
+            veilRetry: (n, d) => Log("login-veil", $"veil not on for logout yet: try {n} in {d / 1000.0:F0} s (the inventory server is slow; the logout waits for the veil)"));
         // the logout hold must never outlive an aborted logout: the outfit send would skip those items for the rest of the session
         _ = Task.Run(async () => { await Task.Delay(120000); if (LoggedIn && Volatile.Read(ref loginVeilGen) == gen0) { loginVeilHeld.Clear(); logoutHoverFreeze = false; } });
     }
@@ -612,6 +637,7 @@ public static partial class Program
     /// <summary>Login: take the veil off as soon as the outfit's garments are attached and Ready (LoginVeil.Release); put the stash back.</summary>
     /// <summary>Pure (tested): the outfit the +N s login fallback may wear. Never one when an android outfit was worn at logout.</summary>
     internal static string LoginFallbackOutfit(bool androidAtLogout, string lastClothed) => androidAtLogout || string.IsNullOrWhiteSpace(lastClothed) ? null : lastClothed.Trim();
+    internal const int LoginVeilLoopMaxMs = 300000;
     static void LoginVeilStart()
     {
         int gen = Interlocked.Increment(ref loginVeilGen); var t0 = DateTime.Now;
@@ -641,7 +667,7 @@ public static partial class Program
         _ = Task.Run(async () =>
         {
             string why = "?"; bool off = true, revealed = false;
-            using var cts = new CancellationTokenSource(150000); var ct = cts.Token;
+            using var cts = new CancellationTokenSource(LoginVeilLoopMaxMs); var ct = cts.Token;
                         var pre = stash.GroupBy(x => x.Item).ToDictionary(g => g.Key, g => FetchItemRO(g.Key, ct));   // every stash item fetched once, in parallel, up front
             List<UUID> veilLinks = null;
             try
@@ -658,6 +684,7 @@ public static partial class Program
                 bool missedMarker = File.Exists(LoginVeilMissedPath); bool strictLogged = false;
                 if (missedMarker) Log("login-veil", "veil-missed marker from the last logout: " + File.ReadAllText(LoginVeilMissedPath).Trim() + "; holding the release until every garment is Ready");
                 if (silent.Count > 0) Log("login-veil", $"known silent garments (waited {LoginVeil.KnownSilentTimeoutSec:F0} s, not {LoginVeil.ReadyTimeoutSec:F0} s): {string.Join("; ", silent)}");
+                Task<bool> veilOnAtLogin = null; bool keepLogged = false;
                 bool retried = false, fellBack = false; List<InventoryItem> links = null; DateTime linksAt = DateTime.MinValue; UUID cofId = UUID.Zero; Task cofRefresh = null;
                 await LoginVeil.BesideLoop(early.Count == 0 ? null : async () => { await Task.Delay(1000, ct); LoginVeilAttachDirect(early, $"login, +{(DateTime.Now - t0).TotalSeconds:F1} s"); }, async () => {
                 while (gen == loginVeilGen && LoggedIn)
@@ -696,7 +723,17 @@ public static partial class Program
                         worn.Contains(l.Item) ? (loginSeenAt.TryGetValue(l.Item, out var s) ? (s - t0).TotalSeconds : 0) : null,
                         loginReadyAt.TryGetValue(l.Name, out var r) ? (r - t0).TotalSeconds : null)).ToList();
                     var heads = LoginVeil.HeadsNotAttached((links?.Select(l => (l.AssetUUID, l.Name)) ?? Enumerable.Empty<(UUID, string)>()).Concat(stash.Select(x => (x.Item, x.Name))), worn);
-                    var (rel, w) = src == null && now < LoginVeil.MaxHoldSec ? (false, "Current Outfit not readable yet") : LoginVeil.ReleaseWithHead(garments, now, stash.Count > 0, heads, LoginVeil.VeilMissedHold(missedMarker, links != null, veilLinks?.Count > 0) ? null : silent);
+                    bool strict = LoginVeil.VeilMissedHold(missedMarker, links != null, veilLinks?.Count > 0);
+                    // 2026-11-30 16:03:31 login: no veil link in the Current Outfit and nothing put it on: the base body showed. Put it on first thing.
+                    if (VeilRecover.PutVeilOnAtLogin(missedMarker, links?.Count, veilLinks?.Count > 0, LoginVeilWorn(id), veilOnAtLogin != null))
+                    {
+                        Log("login-veil", $"no veil at +{now:F1} s ({(missedMarker ? "veil-missed marker" : "Current Outfit has no veil link")}): putting the veil on now");
+                        veilOnAtLogin = Task.Run(async () => { return await LoginVeilOnAtLogin(id, itemTask, t0, ct); });
+                    }
+                    var bodyMissing = strict && links != null ? VeilRecover.BodyNotAttached(links.Select(l => (l.AssetUUID, l.Name)), worn, OutfitSendRank, LoginVeilHeld) : null;
+                    var (rel, w) = src == null && now < LoginVeil.MaxHoldSec ? (false, "Current Outfit not readable yet") : LoginVeil.ReleaseWithHead(garments, now, stash.Count > 0, heads, strict ? null : silent, bodyMissing);
+                    // a veil put on at login: wait for its own step before the release, so the off path does not race the on path
+                    if (rel && veilOnAtLogin != null && !veilOnAtLogin.IsCompleted) { rel = false; w = "the veil put on at login is still being linked"; }
                     if (!strictLogged && !missedMarker && LoginVeil.VeilMissedHold(false, links != null, veilLinks?.Count > 0)) { strictLogged = true; Log("login-veil", $"veil link not in the Current Outfit at +{now:F1} s: no veil on; holding the release until every garment is Ready"); }
                     // 13:13 login: the release came ~4 s after the last garment was done and nothing said why: log each new wait reason
                     var wKey = System.Text.RegularExpressions.Regex.Replace(w, @"[\d.]+ s", "#");
@@ -712,7 +749,9 @@ public static partial class Program
                         Log("login-veil", $"release: veil link ids {(veilLinks?.Count > 0 ? "read" : "still unknown (verified path)")} at +{(DateTime.Now - t0).TotalSeconds:F1} s");
                     }
                     if (rel) break;
-                    if (w.StartsWith("KEEP")) { off = false; break; }
+                    // KEEP: the veil stays on, but the loop keeps watching (until LoginVeilLoopMaxMs): it comes off as soon as the head, body and
+                    // clothes are there (16:03:31 login: the head arrived at +174 s, after the old loop had given up at +90 s).
+                    if (w.StartsWith("KEEP") && !keepLogged) { keepLogged = true; Log("login-veil", $"veil KEPT ON at +{now:F1} s ({(LoginVeilWorn(id) ? "veil worn" : "no veil is on")}): {w}; still watching until +{LoginVeilLoopMaxMs / 1000} s"); }
                     await Task.Delay(200, ct);
                 }
                 return 0; });
@@ -734,8 +773,9 @@ public static partial class Program
             {
                 loginVeilHeld.Clear();
                 if (!revealed) loginRevealPending = false;
-                try { if (stash.Count > 0 && LoggedIn) await LoginVeilStashDone(stash, t0); } catch { }
                 done.TrySetResult();
+                // 2026-11-30: hair and teeth held for a veil-off that never came were left off (worn by hand at 16:08-16:09): restore, retry, verify
+                if (stash.Count > 0 && LoggedIn) _ = Task.Run(async () => { try { await LoginVeilStashRestore(stash, t0); } catch (Exception ex) { Log("login-veil", "stash restore failed: " + ex.GetBaseException().Message); } });
             }
         });
     }
@@ -753,15 +793,6 @@ public static partial class Program
             Log("login-veil", $"held for veil-off but worn at +{now:F1} s: '{nm}': taking it off again (try {n}; COF link kept)");
             try { DetachItem(id, "login veil hold"); } catch (Exception ex) { Log("login-veil", "hold detach failed: " + ex.GetBaseException().Message); }
         }
-    }
-
-    static async Task LoginVeilStashDone(List<LoginVeil.Stashed> stash, DateTime t0)
-    {
-        for (int i = 0; i < 40; i++) { var w = WornPrims().Select(AttachItemId).ToHashSet(); if (stash.All(x => w.Contains(x.Item))) break; await Task.Delay(250); }
-        var worn = WornPrims().Select(AttachItemId).ToHashSet(); var miss = stash.Where(x => !worn.Contains(x.Item)).ToList();
-        Log("login-veil", miss.Count == 0 ? $"stash: all {stash.Count} back on by +{(DateTime.Now - t0).TotalSeconds:F1} s"
-                                          : $"stash: not back on: {string.Join("; ", miss.Select(x => x.Name))} (COF links kept: the library's add-missing pass still wears them)");
-        try { File.Delete(LoginVeilStashFile); } catch { }
     }
 
     /// <summary>2026-10-31 15:15 login: the HUD prep finished 9 s after the veil-off, so the ears came late. The veil-off waits for

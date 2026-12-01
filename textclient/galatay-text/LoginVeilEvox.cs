@@ -82,6 +82,14 @@ internal static class EvoxHide
     /// The retry waits for the head (not a fixed delay); the HUD is re-attached so it handshakes again.</summary>
     internal static bool PrepRetryDue(bool handshakeOk, bool veilOn, int attempt, int maxAttempts) => !handshakeOk && veilOn && attempt < maxAttempts;
     internal const int PrepMaxAttempts = 6;
+    /// <summary>2026-11-30 17:32 login: the prep's 60 s token was exactly as long as its head wait (240 x 250 ms), so at +60 s, 4 s before the
+    /// head rezzed, it threw "A task was canceled" and gave up under the veil. The head wait now lasts as long as the veil may wait for the head
+    /// (LoginVeilLoopMaxMs), ends on its own deadline (never by the token), and the token leaves room for the HUD wait and the retries after it.</summary>
+    internal const double PrepHeadWaitSec = Program.LoginVeilLoopMaxMs / 1000.0;
+    internal const int PrepHudWaitMs = 15000, PrepTokenSlackMs = 90000;
+    internal static int PrepTimeoutMs => (int)(PrepHeadWaitSec * 1000) + PrepTokenSlackMs;
+    /// <summary>Pure (tested): keep waiting for the head? Only while the veil is on, the head is unseen and the head-wait deadline is ahead.</summary>
+    internal static bool PrepHeadWaitGoesOn(bool veilOn, bool headSeen, double elapsedSec) => veilOn && !headSeen && elapsedSec < PrepHeadWaitSec;
     /// <summary>Pure (tested): 2026-10-31 15:27 login: the prep ran before loginVeilOffAt was set to MaxValue (veil on) and took the
     /// old MinValue ("no veil this login") as "veil already off", so it quit at +0.0 s. A prep that knows a veil was worn treats MinValue
     /// as still on; only a real veil-off time (set at the reveal) means off.</summary>
@@ -334,7 +342,7 @@ public static partial class Program
             if (!await evoxGate.WaitAsync(5000)) { Log("login-veil", $"evox prep: HUD gate busy at {At()}"); return false; }
             try
             {
-                using var cts = new CancellationTokenSource(60000); var ct = cts.Token;
+                using var cts = new CancellationTokenSource(EvoxHide.PrepTimeoutMs); var ct = cts.Token;
                 var item = evoxHudItemCache ??= EvoxHide.HudRecord(EvoxHudItem, client.Self.AgentID);   // no fetch: it hung 15 s at login
                 // 15:49 login: attach-to-seen took 5.3 s; send it now, from the known id, while the head and outfit are still coming
                 if (!WornPrims().Any(p => AttachItemId(p) == EvoxHudItem)) { client.Appearance.Attach(item, AttachmentPoint.Default, false); Log("login-veil", $"evox prep try 1: HUD attach sent at {At()} (before the head)"); }
@@ -347,12 +355,13 @@ public static partial class Program
                     try
                     {
                         if (attempt > 1 && !WornPrims().Any(p => AttachItemId(p) == EvoxHudItem)) { client.Appearance.Attach(item, AttachmentPoint.Default, false); Log("login-veil", $"evox prep try {attempt}: HUD attach sent at {At()}"); }
-                        for (int i = 0; VeilOn() && EvoxHeadRoot() == null && i < 240; i++) { if (i % 8 == 0) EvoxRequestWornProps(); await Task.Delay(250, ct); }
+                        for (int i = 0; EvoxHide.PrepHeadWaitGoesOn(VeilOn(), EvoxHeadRoot() != null, (DateTime.Now - t0).TotalSeconds); i++) { if (i % 8 == 0) EvoxRequestWornProps(); await Task.Delay(250, ct); }
                         if (!VeilOn()) { Log("login-veil", $"evox prep: veil already off at {At()} (the reveal does it all)"); return false; }
                         if (EvoxHeadRoot() == null) { Log("login-veil", $"evox prep: head still unseen at {At()}"); return false; }
                         var headSeen = DateTime.Now; if (attempt == 1) Log("login-veil", $"evox prep: head seen at {At()}");
-                        var hud = await WaitWornItem(EvoxHudItem, 15000, ct);
-                        Log("login-veil", $"evox prep try {attempt}: HUD {(hud != null ? "seen" : "NOT seen in 15 s")} at {At()}");
+                        int hudWaitMs = LoginPace.Scaled(EvoxHide.PrepHudWaitMs, loginPaceScale);   // a slow sim rezzes the HUD slowly too
+                        var hud = await WaitWornItem(EvoxHudItem, hudWaitMs, ct);
+                        Log("login-veil", $"evox prep try {attempt}: HUD {(hud != null ? "seen" : $"NOT seen in {hudWaitMs / 1000} s")} at {At()}");
                         if (hud != null)
                         {
                             _ = EnsureProperties(Sim, LinkPrims(hud));   // the button names, ready for the press
@@ -372,6 +381,7 @@ public static partial class Program
             }
             finally { evoxGate.Release(); }
         }
+        catch (OperationCanceledException) { Log("login-veil", $"evox prep gave up at +{(DateTime.Now - t0).TotalSeconds:F1} s: its {EvoxHide.PrepTimeoutMs / 1000} s deadline passed (ears and lashes are set after the veil-off)"); return false; }
         catch (Exception ex) { Log("login-veil", "evox prep failed: " + ex.GetBaseException().Message); return false; }
     }
 }

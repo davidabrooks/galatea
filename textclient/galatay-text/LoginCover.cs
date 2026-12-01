@@ -78,12 +78,17 @@ public static partial class Program
         });
     }
 
+    /// <summary>LoginPace: the sim's attach pace this login, x1 .. x4 (login-cover measures it; the EvoX prep and the stash restore stretch by it).</summary>
+    internal static volatile float loginPaceScale = 1;
+
     static async Task LoginCoverRun(int gen)
     {
         using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
         var t0 = DateTime.UtcNow; int last = -1; var changed = t0;
-        var early = new HashSet<UUID>();
-        try { early = await LoginCoverEarlyHead(gen, t0); } catch (Exception ex) { Log("login-cover", "early head attach failed: " + ex.GetBaseException().Message); }
+        loginPaceScale = 1;
+        var sentAt = new Dictionary<UUID, DateTime>();   // our latest attach send per item (local time, like ownAttachLastSeen)
+        var early = new List<InventoryItem>();
+        try { early = await LoginCoverEarlyHead(gen, t0, sentAt); } catch (Exception ex) { Log("login-cover", "early head attach failed: " + ex.GetBaseException().Message); }
         while (gen == loginCoverGen && LoggedIn)
         {
             int n = WornPrims().Count(p => AttachItemId(p) != UUID.Zero); var now = DateTime.UtcNow;
@@ -97,50 +102,72 @@ public static partial class Program
         var links = (await ReadFolderRO(cof.UUID, ct)).OfType<InventoryItem>()
             .Where(l => l.ParentUUID == cof.UUID && l.IsLink() && (l.InventoryType == InventoryType.Object || l.InventoryType == InventoryType.Attachment)).ToList();
         var worn = WornPrims().Select(AttachItemId).Where(u => u != UUID.Zero).ToHashSet();
-        worn.UnionWith(early);   // already requested at login: do not send it twice
+        worn.UnionWith(early.Select(i => i.UUID));   // already requested at login: do not send it twice
         var plan = LoginCover.Plan(links.Select(l => new LoginCover.Item(l.AssetUUID, l.Name)), worn, OutfitSendRank, LoginVeil.HoldExclude(client.Settings.Agent.OutfitSendExclude, LoginVeilHeld));
         double since() => (DateTime.UtcNow - t0).TotalSeconds;
-        if (plan.Count == 0) { Log("login-cover", $"restore settled at +{since():F1} s with {worn.Count} worn: every cover item (body, head, hands, feet) is already on"); return; }
-        Log("login-cover", $"restore settled at +{since():F1} s with {worn.Count} worn: attaching {plan.Count} missing cover item(s) now, head first: {string.Join("; ", plan.Select(p => p.Name))}");
         var invs = new List<InventoryItem>();
-        foreach (var p in plan) { var it = await FetchItemRO(p.Id, ct); if (it != null && !it.IsLink()) invs.Add(it); else Log("login-cover", $"'{p.Name}' {p.Id}: not returned by the inventory fetch, left to the library pass"); }
-        foreach (var it in invs) client.Appearance.Attach(it, AttachmentPoint.Default, false);   // ATTACHMENT_ADD at the item's own saved point, in plan order
-        var want = invs.Select(i => i.UUID).ToList();
+        if (plan.Count == 0) Log("login-cover", $"restore settled at +{since():F1} s with {worn.Count} worn: every cover item (body, head, hands, feet) is already on{(early.Count > 0 ? " or sent at login" : "")}");
+        else
+        {
+            Log("login-cover", $"restore settled at +{since():F1} s with {worn.Count} worn: attaching {plan.Count} missing cover item(s) now, head first: {string.Join("; ", plan.Select(p => p.Name))}");
+            foreach (var p in plan) { var it = await FetchItemRO(p.Id, ct); if (it != null && !it.IsLink()) invs.Add(it); else Log("login-cover", $"'{p.Name}' {p.Id}: not returned by the inventory fetch, left to the library pass"); }
+            foreach (var it in invs) { client.Appearance.Attach(it, AttachmentPoint.Default, false); sentAt[it.UUID] = DateTime.Now; }   // ATTACHMENT_ADD at the item's own saved point, in plan order
+        }
+        // 2026-11-30 17:32 login: the real head sent at login was never re-sent though the veil waits for it (seen +64 s): it is watched too
+        var watchedEarly = early.Where(e => !WornPrims().Any(p => AttachItemId(p) == e.UUID)).ToList();
+        invs.AddRange(watchedEarly.Where(e => invs.All(i => i.UUID != e.UUID)));
+        if (invs.Count == 0) return;
         // 2026-11-30 16:03:44 login: 12 Kay body pieces sent, none seen after 30 s, the base body showed until a manual outfit_wear 'Android'
         // (16:04:06) re-sent them. Missing pieces are now sent again at +30 s and the outfit is worn again at +50 s (VeilRecover.CoverResendStep).
-        int reattaches = 0; bool reworn = false; var veilId = LoginVeilItem();
+        // 2026-11-30 17:32 login (LoginPace.cs): those clocks stretch by the sim's measured attach pace, and the missing pieces go again as soon as
+        // the sim answers after a stall.
+        int reattaches = 0, recoveries = 0; bool reworn = false; var veilId = LoginVeilItem();
+        var answered = new Dictionary<UUID, (DateTime sent, DateTime seen)>();
+        DateTime lastSend = sentAt.Count > 0 ? sentAt.Values.Max() : DateTime.Now, watchStart = sentAt.Count > 0 ? sentAt.Values.Min() : lastSend; DateTime? stallSeenAt = null;
         while (gen == loginCoverGen && LoggedIn)
         {
-            var have = WornPrims().Select(AttachItemId).ToHashSet();
+            var have = WornPrims().Select(AttachItemId).ToHashSet(); var nowL = DateTime.Now;
+            foreach (var it in invs)
+                if (have.Contains(it.UUID) && !answered.ContainsKey(it.UUID) && sentAt.TryGetValue(it.UUID, out var sAt))
+                    answered[it.UUID] = (sAt, loginSeenAt.TryGetValue(it.UUID, out var seen) && seen >= sAt ? seen : nowL);
+            var paceSec = LoginPace.AttachSec(answered.Values); var scale = LoginPace.Scale(paceSec); loginPaceScale = (float)scale;
+            DateTime? lastArrival = ownAttachLastSeen == DateTime.MinValue ? null : ownAttachLastSeen;
+            string Pace() => LoginPace.Describe(paceSec, answered.Count, lastArrival, nowL) + "; " + PilotSimStats(client.Network.CurrentSim);
             var missing = invs.Where(i => !have.Contains(i.UUID)).ToList();
-            if (missing.Count == 0) { Log("login-cover", $"cover items on at +{since():F1} s{(reattaches > 0 || reworn ? $" (after {(reworn ? "re-wearing the outfit" : $"{reattaches} re-send(s)")})" : "")}: {string.Join("; ", invs.Select(i => i.Name))}"); return; }
+            if (missing.Count == 0) { Log("login-cover", $"cover items on at +{since():F1} s{(reattaches > 0 || reworn ? $" (after {(reworn ? "re-wearing the outfit" : $"{reattaches} re-send(s)")})" : "")}: {string.Join("; ", invs.Select(i => i.Name))}; {Pace()}"); return; }
             var outfit = lastNamedOutfit ?? currentOutfit;
-            var step = VeilRecover.CoverResendStep(since(), missing.Count, reattaches, reworn, OutfitChangeActive || outfitJob is { Running: true }, loginManualOutfit != null, !string.IsNullOrWhiteSpace(outfit), LoginVeilWorn(veilId));
+            if (stallSeenAt == null && LoginPace.StallNoticed(missing.Count, lastArrival, watchStart, nowL, scale))
+            { stallSeenAt = nowL; Log("login-cover", $"+{since():F1} s: the sim has rezzed none of our attachments for {LoginPace.StallSec * scale:F0}+ s ({missing.Count} missing): stall; they go again as soon as it answers; {Pace()}"); }
+            bool recovered = LoginPace.RecoveryResendDue(missing.Count, stallSeenAt, lastArrival, lastSend, nowL, recoveries);
+            var step = VeilRecover.CoverResendStep(since(), missing.Count, reattaches, reworn, OutfitChangeActive || outfitJob is { Running: true }, loginManualOutfit != null, !string.IsNullOrWhiteSpace(outfit), LoginVeilWorn(veilId),
+                                                   scale, recovered, (nowL - lastSend).TotalSeconds);
             if (step == VeilRecover.CoverStep.Reattach)
             {
-                reattaches++;
-                Log("login-cover", $"after +{since():F1} s not seen: {string.Join("; ", missing.Select(i => i.Name))}: sending them again (re-send {reattaches})");
-                foreach (var it in missing) client.Appearance.Attach(it, AttachmentPoint.Default, false);
+                reattaches++; if (recovered) { recoveries++; stallSeenAt = null; }
+                Log("login-cover", $"after +{since():F1} s not seen: {string.Join("; ", missing.Select(i => i.Name))}: sending them again (re-send {reattaches}{(recovered ? ", the sim is answering again after a stall" : "")}); {Pace()}");
+                foreach (var it in missing) { client.Appearance.Attach(it, AttachmentPoint.Default, false); sentAt[it.UUID] = DateTime.Now; }
+                lastSend = DateTime.Now;
             }
             else if (step == VeilRecover.CoverStep.WearOutfit)
             {
-                reworn = true;
-                Log("login-cover", $"after +{since():F1} s still not seen: {string.Join("; ", missing.Select(i => i.Name))}: wearing outfit '{outfit}' again (what fixed the 16:04 login by hand)");
+                reworn = true; lastSend = DateTime.Now; foreach (var it in missing) sentAt[it.UUID] = lastSend;
+                Log("login-cover", $"after +{since():F1} s still not seen: {string.Join("; ", missing.Select(i => i.Name))}: wearing outfit '{outfit}' again (what fixed the 16:04 login by hand); {Pace()}");
                 _ = Task.Run(async () => { try { Log("login-cover", $"re-wear '{outfit}': " + (await WearOutfitWithHuds(outfit, keepColor: true)).Replace("\n", " | ")); } catch (Exception ex) { Log("login-cover", $"re-wear '{outfit}' failed: " + ex.GetBaseException().Message); } });
             }
             else if (step == VeilRecover.CoverStep.GiveUp)
             {
-                Log("warn", $"login-cover: after +{since():F1} s still not seen: {string.Join("; ", missing.Select(i => i.Name))} (re-sent{(reworn ? ", outfit re-worn" : "")}; giving up)");
+                Log("warn", $"login-cover: after +{since():F1} s still not seen: {string.Join("; ", missing.Select(i => i.Name))} (re-sent{(reworn ? ", outfit re-worn" : "")}; giving up); {Pace()}");
                 return;
             }
             await Task.Delay(500);
         }
     }
 
-    /// <summary>Attach the real head and the body set right at login (before the restore-settle wait). Returns the item ids requested.</summary>
-    static async Task<HashSet<UUID>> LoginCoverEarlyHead(int gen, DateTime t0)
+    /// <summary>Attach the real head and the body set right at login (before the restore-settle wait). Returns the items requested (their send
+    /// times go into <paramref name="sentAt"/>).</summary>
+    static async Task<List<InventoryItem>> LoginCoverEarlyHead(int gen, DateTime t0, Dictionary<UUID, DateTime> sentAt)
     {
-        var sent = new HashSet<UUID>();
+        var sent = new List<InventoryItem>();
         if (gen != loginCoverGen || !LoggedIn) return sent;
         using var cts = new CancellationTokenSource(15000); var ct = cts.Token;
         // 2026-10-30: at the 10:35 and 10:36 logins this pass logged nothing: the inventory root was not readable yet at +0 s and it returned
@@ -158,7 +185,7 @@ public static partial class Program
         {
             if (gen != loginCoverGen || !LoggedIn) break;
             var it = await FetchItemRO(p.Id, ct); if (it == null || it.IsLink()) continue;
-            client.Appearance.Attach(it, AttachmentPoint.Default, false); sent.Add(it.UUID);
+            client.Appearance.Attach(it, AttachmentPoint.Default, false); sent.Add(it); sentAt[it.UUID] = DateTime.Now;
             Log("login-cover", $"early: attaching at +{since():F1} s, before the restore settles: {it.Name}");
         }
         return sent;

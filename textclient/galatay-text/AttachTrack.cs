@@ -24,6 +24,7 @@ public static partial class Program
     static readonly ConcurrentDictionary<uint, DateTime> cachedIds = new();      // LocalIDs announced via ObjectUpdateCached
     static readonly ConcurrentDictionary<uint, int> fullOrCompressedIds = new(); // LocalIDs that got a full/compressed update (for cache-miss check)
     static DateTime attTrackStart = DateTime.MinValue;
+    static DateTime ownAttachLastSeen = DateTime.MinValue;   // the last time a new attachment of ours rezzed (LoginCover.cs pace)
     // diagnostics: EVERY prim update seen in the first 120 s of the session (LocalID -> last full id/parent/source), and skipped packets
     sealed class SeenRec { public uint Local; public UUID Full; public uint Parent; public byte PCode; public string Src = ""; public DateTime T; public bool HasItem; }
     static readonly ConcurrentDictionary<uint, SeenRec> attSeenAll = new();
@@ -170,6 +171,7 @@ public static partial class Program
             Log("attach", string.Format(CultureInfo.InvariantCulture, "seen local {0} {1} point #{2} state 0x{3:X2} item {4} via {5}", local, full, AttachPointFromState(state), state, r.Item, src));
             try { NotePossibleTempAttach(full, local, r.Item, src); } catch { } // Experiences.cs: llAttachToAvatarTemp props
             LoginOrderNoteSeen(r.Item);   // LoginOrder.cs
+            ownAttachLastSeen = now;      // LoginPace: the sim is rezzing our attachments (login-cover's stall / recovery check)
         }
     }
 

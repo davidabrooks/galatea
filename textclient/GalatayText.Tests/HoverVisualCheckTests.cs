@@ -54,8 +54,8 @@ public class HoverVisualCheckTests
         var pr = Src("Program.cs");
         int sc = pr.IndexOf("client.Network.SimChanged += (s, e) => { Log(\"region\"");
         var line = pr[sc..pr.IndexOf('\n', sc)];
-        Assert.Contains("HoverCheckRequest(\"region\", 12000)", line);   // 12 s: after the 3 s "region change" pin post
-        Assert.Contains("Task.Delay(3000)", line);
+        Assert.Contains("HoverCheckRequest(\"region\", SimPace.Ms(12000))", line);   // 12 s: after the 3 s "region change" pin post
+        Assert.Contains("SimPace.Settle(3000)", line);                               // both stretch by the same server pace (SimPace.cs)
     }
     [Fact] public void Check_WaitsWhileMovingLeashedBusyOrJustChanged_ThenRunsOnce()
     {

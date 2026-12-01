@@ -27,6 +27,8 @@ def test_scanner_flags_literals_and_ignores_measured_waits(tmp_path):
         'using var c = new CancellationTokenSource(30000);',   # fixed deadline: flagged
         'await SimPace.Settle(1500, ct);',                     # scaled: fine
         'await SimPace.Until(() => done, 4000, ct);',          # event wait: fine
+        'using var c2 = new CancellationTokenSource(SimPace.Ms(45000));',   # stretched deadline: fine
+        'await Task.Delay(SimPace.Ms(i == 1 ? a : 300));',     # stretched: fine
         'await Task.Delay(ms, ct);',                           # no literal: fine
         'if (!await gate.WaitAsync(0)) return;',               # try-lock: fine
         '// await Task.Delay(9999);',                          # comment: fine

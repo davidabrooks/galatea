@@ -98,14 +98,17 @@ public static partial class Program
     {
         try
         {
-            await Task.Delay(LoginHealthDelaySec * 1000);
+            // 2026-11-30 (David: no fixed timers): healthy is reported the moment the region, its objects and caps are there; only a login
+            // that is still broken waits the whole LoginHealthDelaySec, stretched by the measured server speed (a slow sim gets longer).
+            string Problem() { var sim = client.Network.CurrentSim; return LoginHealthProblem(sim?.Name, sim?.ObjectsPrimitives.Count ?? 0,
+                sim?.Caps?.CapabilityURI("FetchInventory2") != null, sim?.Caps?.CapabilityURI("UploadBakedTexture") != null); }
+            var t0 = DateTime.Now;
+            await SimPace.Until(() => !LoggedIn || Interlocked.Read(ref reloginGen) != genAtLogin || Problem() == null, LoginHealthDelaySec * 1000);
             if (!LoggedIn || Interlocked.Read(ref reloginGen) != genAtLogin) return;
-            var sim = client.Network.CurrentSim;
-            var problem = LoginHealthProblem(sim?.Name, sim?.ObjectsPrimitives.Count ?? 0,
-                sim?.Caps?.CapabilityURI("FetchInventory2") != null, sim?.Caps?.CapabilityURI("UploadBakedTexture") != null);
-            if (problem == null) { LoginFailedReason = null; Log("login", $"health at +{LoginHealthDelaySec} s: ok"); return; }
+            var problem = Problem(); var at = (DateTime.Now - t0).TotalSeconds;
+            if (problem == null) { LoginFailedReason = null; Log("login", $"health at +{at:F1} s: ok"); return; }
             LoginFailedReason = problem;
-            Log("login", $"FAILED (health at +{LoginHealthDelaySec} s): {problem}; veil/collar/EvoX steps stop");
+            Log("login", $"FAILED (health at +{at:F0} s, {SimPace.Now():F1}x server pace): {problem}; veil/collar/EvoX steps stop");
             bool used = Interlocked.CompareExchange(ref loginRecoveryUsed, 1, 0) == 1;
             if (!LoginRecoveryAllowed(DeliberateStopRequested(), used, genAtLogin, Interlocked.Read(ref reloginGen)))
             { Log("login", "no automatic recovery (deliberate-stop, already tried, or a manual login/logout happened): a fresh login is needed"); return; }

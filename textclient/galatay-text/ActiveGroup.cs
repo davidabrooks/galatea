@@ -86,6 +86,9 @@ public static partial class Program
     }
 
     /// <summary>At login: activate the saved group (or none) from routes/_active-group.json, if present.</summary>
+    static volatile bool agentDataSeen;   // this login's first AgentDataUpdate from the server has arrived (reset per GridClient)
+    static void HookAgentDataSeen(GridClient c) { agentDataSeen = false; c.Self.AgentDataReply += (s, e) => { agentDataSeen = true; SimPace.Pulse(); }; }
+
     static async Task ActiveGroupAfterLogin()
     {
         try
@@ -93,7 +96,7 @@ public static partial class Program
             if (!File.Exists(ActiveGroupPath)) return;
             var want = ParseActiveGroupPref(File.ReadAllText(ActiveGroupPath));
             if (want == null) { Log("group", $"{ActiveGroupPath}: unreadable; active group left as the server had it"); return; }
-            await Task.Delay(8000); // let the server's own AgentDataUpdate land first so ours wins
+            await SimPace.Until(() => agentDataSeen, 8000); // the server's own AgentDataUpdate lands first so ours wins (SimPace.cs: ends the moment it arrives)
             var (ok, msg) = await ApplyActiveGroup(want, "login");
             if (!ok) Log("group", $"login active group '{want}': {msg}");
         }

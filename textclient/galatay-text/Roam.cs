@@ -29,6 +29,11 @@ public static partial class Program
     internal const float RoamChatQuietS = 60f;
     internal const int RoamPauseMinS = 20;
     internal const int RoamPauseMaxS = 60;
+    // 2026-11-30 roam issue #3 (Ahern 15:41, walked into 'half wall, darker'): measured clearance from walls and obstacles.
+    // A stop keeps RoamStopClearM from any blocking obstacle and from any wall / ledge step in the support surface; a path keeps
+    // RoamPathClearM (body centre to obstacle) and its two side lines RoamPathSideM out must not climb a wall or drop a ledge.
+    internal const float RoamStopClearM = 1.0f, RoamPathClearM = 0.7f, RoamPathSideM = 0.5f, RoamPathSideSkipM = 1.5f;
+    internal const string RoamRejWallClear = "wall_clearance", RoamRejPathSide = "path_side";
     internal const float RoamArriveTolM = 2.0f;   // a leg ends within this horizontal distance of its spot (WalkPath lastTol)
     // Governor Linden (mainland / welcome-area owner). 2026-11-23: was ...-7227138161bb (wrong); the Ahern
     // welcome-area parcel owner in the log, and world.secondlife.com/resident/<id>, are ...-722652995cf1.
@@ -64,6 +69,16 @@ public static partial class Program
     {
         var o = SimGeo.Origin(handle);
         return new Vector3((float)(gx - o.x), (float)(gy - o.y), z);
+    }
+
+    // pure (tested, 2026-11-30): how far she ended from the picked spot, in GLOBAL metres. The spot is picked in global
+    // coordinates; after a border crossing her position is local to the new region (live 15:38:12: "256.2 m from the spot"
+    // compared Ahern-frame <33.5,-6.4> with Morris-frame <33.1,249.8>, really 0.4 m apart).
+    internal static float RoamArrivalDistM(ulong arrivedHandle, Vector3 arrivedLocal, double spotGx, double spotGy)
+    {
+        var g = RoamToGlobal(arrivedHandle, arrivedLocal.X, arrivedLocal.Y);
+        double dx = g.x - spotGx, dy = g.y - spotGy;
+        return (float)Math.Sqrt(dx * dx + dy * dy);
     }
 
     // ---- region / edge / parcel / owner -------------------------------------------------------
@@ -531,8 +546,85 @@ public static partial class Program
     }
 
     // a straight walk between two global points runs into a solid object (walls, posts, fences, furniture...)
+    // pure (tested, #7 15:52 Morris hill): terrain height between the 1 m heightfield posts. The planner read the post at
+    // (int)x,(int)y, up to 1.4 m away: on a 25 % slope that is ~0.3 m off. (Her z in the log is her body centre, ~0.9 m
+    // above the ground she stands on; that part of the "1 m low" is not an error.)
+    internal static float? RoamTerrainBilinear(Func<int, int, float?> post, float x, float y, uint sx = 256, uint sy = 256)
+    {
+        if (x < 0 || y < 0 || x >= sx || y >= sy) return null;
+        int x0 = (int)MathF.Floor(x), y0 = (int)MathF.Floor(y);
+        int x1 = Math.Min(x0 + 1, (int)sx - 1), y1 = Math.Min(y0 + 1, (int)sy - 1);
+        float fx = x - x0, fy = y - y0;
+        var h00 = post(x0, y0);
+        if (h00 is not float a) return null;
+        float b = post(x1, y0) ?? a, c = post(x0, y1) ?? a, d = post(x1, y1) ?? a;
+        return a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + c * (1 - fx) * fy + d * fx * fy;
+    }
+
+    // #7: the steepest a stop may be (support-surface gradient over RoamStopClearM): ~14 degrees. Standing on a steeper hill
+    // she slides and the walk animation keeps playing.
+    internal const float RoamMaxStopGrade = 0.25f;
+    internal const string RoamRejSteep = "steep";
+    // pure (tested): the ground gradient at a stop from support samples RoamStopClearM east/west/north/south
+    internal static float RoamStopGrade(IReadOnlyDictionary<ulong, RoamRegionView> regions, double gx, double gy, float z, float avatarZ, float r = RoamStopClearM)
+    {
+        float S(double dx, double dy) { var rr = RoamRegionAt(regions, gx + dx, gy + dy, out var l); return rr == null ? z : RoamSupportAt(rr, l, avatarZ); }
+        float ge = (S(r, 0) - S(-r, 0)) / (2 * r), gn = (S(0, r) - S(0, -r)) / (2 * r);
+        return MathF.Sqrt(ge * ge + gn * gn);
+    }
+
+    // pure (tested): a stop keeps RoamStopClearM from every blocking obstacle, and the ground on a ring that far out has no
+    // wall (step up) or ledge (drop) next to it
+    internal static bool RoamStopClear(IReadOnlyDictionary<ulong, RoamRegionView> regions, double gx, double gy, float z, float avatarZ, float clear = RoamStopClearM)
+    {
+        foreach (var r in regions.Values)
+        {
+            if (r.Obstacles == null) continue;
+            var l = RoamFromGlobal(r.Handle, gx, gy);
+            foreach (var o in r.Obstacles)
+            {
+                float dx = MathF.Max(0, MathF.Max(o.X0 - l.X, l.X - o.X1)), dy = MathF.Max(0, MathF.Max(o.Y0 - l.Y, l.Y - o.Y1));
+                if (dx * dx + dy * dy < clear * clear && RoamObstacleBlocks(o, z)) return false;
+            }
+        }
+        for (int k = 0; k < 8; k++)
+        {
+            double a = k * Math.PI / 4;
+            double px = gx + Math.Cos(a) * clear, py = gy + Math.Sin(a) * clear;
+            var rr = RoamRegionAt(regions, px, py, out var lp);
+            if (rr == null) continue;
+            float dz = RoamSupportAt(rr, lp, avatarZ) - z;
+            if (dz > RoamStepUpMaxM || dz < -RoamDropMaxM) return false;
+        }
+        return true;
+    }
+
+    // pure (tested): the lines RoamPathSideM either side of a straight walk climb no wall and drop no ledge (the first
+    // RoamPathSideSkipM is skipped: she may be standing next to a wall when she sets off)
+    internal static bool RoamPathSidesClear(IReadOnlyDictionary<ulong, RoamRegionView> regions, (double x, double y) a, (double x, double y) b, float avatarZ)
+    {
+        double dx = b.x - a.x, dy = b.y - a.y; float len = (float)Math.Sqrt(dx * dx + dy * dy);
+        if (len <= RoamPathSideSkipM + 0.5f) return true;
+        double ux = dx / len, uy = dy / len;
+        foreach (int side in new[] { -1, 1 })
+        {
+            double sx = a.x + ux * RoamPathSideSkipM - uy * side * RoamPathSideM, sy = a.y + uy * RoamPathSideSkipM + ux * side * RoamPathSideM;
+            float At(float d)
+            {
+                var rr = RoamRegionAt(regions, sx + ux * d, sy + uy * d, out var lp);
+                if (rr != null) return RoamSupportAt(rr, lp, avatarZ);
+                // off the area (a void edge): use the ground on the walk line itself, so the edge is not read as a wall
+                var rc = RoamRegionAt(regions, sx + uy * side * RoamPathSideM + ux * d, sy - ux * side * RoamPathSideM + uy * d, out var lc);
+                return rc != null ? RoamSupportAt(rc, lc, avatarZ) : avatarZ;
+            }
+            var res = RoamPathCheckAlong(len - RoamPathSideSkipM, At, null, null);
+            if (res is RoamPathReject.Wall or RoamPathReject.Ledge) return false;
+        }
+        return true;
+    }
+
     internal static bool RoamWalkHitsObstacle(IReadOnlyDictionary<ulong, RoamRegionView> regions, (double x, double y) a, (double x, double y) b,
-        float avatarZ, Func<RoamObstacle, bool> ignore = null)
+        float avatarZ, Func<RoamObstacle, bool> ignore = null, float grow = RoamBodyRadiusM)
     {
         foreach (var r in regions.Values)
         {
@@ -542,7 +634,7 @@ public static partial class Program
             foreach (var o in r.Obstacles)
             {
                 if (ignore != null && ignore(o)) continue;
-                var t = RoamSegmentEntersBox(a2, b2, o);
+                var t = RoamSegmentEntersBox(a2, b2, o, grow);
                 if (t is not float tt || tt <= 1e-4f) continue;   // starting inside / against it: she is already there
                 var hit = a2 + (b2 - a2) * tt;
                 float g = RoamSupportAt(r, new Vector3(hit.X, hit.Y, 0), avatarZ);
@@ -571,11 +663,15 @@ public static partial class Program
         IReadOnlyDictionary<ulong, RoamRegionView> regions,
         IReadOnlyList<(double x, double y)> avatars,
         Func<(double x, double y, ulong handle), RoamMapCell> mapAt,
-        RoamRejectCounts rejects, int keep = 16, IReadOnlyList<(double x, double y)> pois = null)
+        RoamRejectCounts rejects, int keep = 16, IReadOnlyList<(double x, double y)> pois = null, (double x, double y)? from = null)
     {
+        // start = the centre of the roam area (the grid and the radius); from = where the walk starts (default: the centre).
+        // 2026-11-30 #6: planned again from every stop, so spots out of sight of the first corner open up as she moves.
         rejects ??= new RoamRejectCounts();
         var scored = new List<RoamCandidate>();
         var allowed = regions.Keys.ToList();
+        var centre = start;
+        start = from ?? centre;
         var startRegion = RoamRegionAt(regions, start.x, start.y, out var startLocal);
         var startDepth = (0f, 0f, 0f, 0f);
         if (startRegion != null)
@@ -587,9 +683,10 @@ public static partial class Program
         for (float ox = -radius; ox <= radius; ox += step)
         for (float oy = -radius; oy <= radius; oy += step)
         {
-            double gx = start.x + ox, gy = start.y + oy;
-            float dist = MathF.Sqrt(ox * ox + oy * oy);
-            if (dist > radius || dist < 6f) continue;
+            double gx = centre.x + ox, gy = centre.y + oy;
+            if (MathF.Sqrt(ox * ox + oy * oy) > radius) continue;
+            float dist = D2(start, (gx, gy));
+            if (dist < 6f) continue;
             rejects.Considered++;
             var region = RoamRegionAt(regions, gx, gy, out var local);
             if (region == null) { rejects.Add(RoamRejOutside); continue; }
@@ -602,6 +699,8 @@ public static partial class Program
             bool parcelOk = true;
             try { parcelOk = region.ParcelOk?.Invoke(local.X, local.Y) ?? true; } catch { }
             if (!parcelOk) { rejects.Add(RoamRejParcel); continue; }
+            if (!RoamStopClear(regions, gx, gy, z, avatarZ)) { rejects.Add(RoamRejWallClear); continue; }
+            if (RoamStopGrade(regions, gx, gy, z, avatarZ) > RoamMaxStopGrade) { rejects.Add(RoamRejSteep); continue; }
 
             float pathLen = dist;
             (double x, double y) At(float d)
@@ -627,7 +726,8 @@ public static partial class Program
                     });
             }
             catch { path = RoamPathReject.Restricted; rejects.Add(RoamRejPathError); continue; }
-            if (path == RoamPathReject.Ok && RoamWalkHitsObstacle(regions, start, (gx, gy), avatarZ)) { rejects.Add(RoamRejPathObstacle); continue; }
+            if (path == RoamPathReject.Ok && RoamWalkHitsObstacle(regions, start, (gx, gy), avatarZ, grow: RoamPathClearM)) { rejects.Add(RoamRejPathObstacle); continue; }
+            if (path == RoamPathReject.Ok && !RoamPathSidesClear(regions, start, (gx, gy), avatarZ)) { rejects.Add(RoamRejPathSide); continue; }
             if (path != RoamPathReject.Ok)
             {
                 rejects.Add(path switch
@@ -640,7 +740,7 @@ public static partial class Program
                 });
                 continue;
             }
-            float score = RoamTargetScore(gx, gy, start, radius, avatars);
+            float score = RoamTargetScore(gx, gy, centre, radius, avatars);
             bool nearPoi = pois != null && pois.Any(q => { float pd = D2((gx, gy), q); return pd >= RoamPoiNearMinM && pd <= RoamPoiNearMaxM; });
             if (nearPoi) score += RoamPoiBonus;   // RoamLife.cs: a stop near something to look at
             scored.Add(new RoamCandidate(gx, gy, z, region.Handle, score, $"score={score:F1} z={z:F2}{(nearPoi ? " poi" : "")}"));
@@ -655,7 +755,7 @@ public static partial class Program
         {
             var sim = inf.sim;
             views[h] = new RoamRegionView(h, inf.sx, inf.sy, inf.water,
-                (x, y) => sim != null && sim.TerrainHeightAtPoint((int)x, (int)y, out var th) ? th : null,
+                (x, y) => sim == null ? null : RoamTerrainBilinear((ix, iy) => sim.TerrainHeightAtPoint(ix, iy, out var th) ? th : null, x, y, inf.sx, inf.sy),
                 inf.prims,
                 (x, y) => sim == null || (RoamParcelOkAt(sim, new Vector3(x, y, 0)) && !RoamParcelIsNoGo(sim, x, y)),
                 RoamObstaclesFromSim(sim, avatarZ));
@@ -715,10 +815,10 @@ public static partial class Program
             foreach (var q in RoamPoisNear(startSim, me0, radius + 10f)) if (q.Interest >= 1f) poiG.Add(RoamToGlobal(startSim.Handle, q.Pos.X, q.Pos.Y));
         }
         catch { }
-        List<RoamCandidate> Plan((double x, double y) center, float az, string why)
+        List<RoamCandidate> Plan((double x, double y) center, float az, string why, (double x, double y)? from = null, bool verbose = true)
         {
             var rj = new RoamRejectCounts();
-            var cs = RoamSelectTargets(center, radius, az, views, avatars, null, rj, keep: 80, pois: poiG);
+            var cs = RoamSelectTargets(center, radius, az, views, avatars, null, rj, keep: 200, pois: poiG, from: from);
             lock (roamLock)
             {
                 roamCandidatesLog.Clear();
@@ -731,8 +831,9 @@ public static partial class Program
             }
             var scan = $"scanned {rj.Considered} grid spots, kept {cs.Count}; rejected {rj}; area {string.Join(", ", collected.Select(c => c.sim.Name))}; " +
                        $"{poiG.Count} point(s) of interest, {cs.Count(c => c.Why.EndsWith(" poi"))} stop(s) near one";
-            if (cs.Count == 0) { RoamLog($"no walkable candidates in radius ({why}); stopping ({scan})"); return cs; }
+            if (cs.Count == 0) { RoamLog($"no walkable candidates in radius ({why}){(verbose ? "; stopping" : "")} ({scan})"); return cs; }
             RoamLog($"candidate scan ({why}): " + scan);
+            if (!verbose) return cs;
             RoamLog("candidates: " + string.Join(" | ", roamCandidatesLog.Take(16)) + (roamCandidatesLog.Count > 16 ? $" | ... {roamCandidatesLog.Count - 16} more" : ""));
             return cs;
         }
@@ -743,6 +844,7 @@ public static partial class Program
 
         int legs = 0;
         var recent = new List<(double x, double y)> { roamStartGlobal };
+        (double x, double y)? cameFrom = null;   // where the last good leg started: the next leg must not head straight back
         try
         {
             while (!ct.IsCancellationRequested)
@@ -788,13 +890,20 @@ public static partial class Program
                     else why = "two failed legs in a row";
                     if (book.ReplanLimitHit()) { RoamLog($"{why}; re-planned {RoamLegBook.MaxReplans} times without a good leg; stopping"); return; }
                     RoamLog($"{why}; re-planning from {V(meNow)}");
-                    cands = Plan(meG, meNow.Z, "re-plan");
+                    cands = Plan(roamStartGlobal, meNow.Z, "re-plan", meG);
                     if (cands.Count == 0) return;
                     roamBad.Clear(); book.Replanned();
                 }
                 var avNow = new List<(double x, double y)>();
                 try { foreach (var a in Avatars()) if (a.av != null && a.av.ID != client.Self.AgentID && a.dist >= 0) avNow.Add(RoamToGlobal(cur.Handle, a.pos.X, a.pos.Y)); } catch { }
-                int pi = RoamChooseNext(cands, meG, recent.TakeLast(RoamRecentStops).ToList(), avNow, roamBad, roamRnd);
+                // #6: every leg is planned from where she stands now (straight, obstacle- and slope-checked from HERE), over the
+                // whole roam area around the start; if nothing is reachable from here, the last list is used
+                if (legs > 0)
+                {
+                    var fresh = Plan(roamStartGlobal, meNow.Z, $"from stop {legs}", meG, verbose: false);
+                    if (fresh.Count > 0) cands = fresh;
+                }
+                int pi = RoamChooseNext(cands, meG, recent.TakeLast(RoamRecentStops).ToList(), avNow, roamBad, roamRnd, RoamMinLegM, cameFrom);
                 if (pi < 0) { RoamLog("every candidate is marked bad or taken; stopping"); return; }
                 var pick = cands[pi];
                 var key = RoamKey(pick);
@@ -817,7 +926,7 @@ public static partial class Program
                 {
                     // WalkPath is crossing-aware (Neighbors.cs / WalkLeg). no flying (default). 2 m arrival: these are
                     // open spots, not seats (17:16 live: 1.8 m short of a blocked spot burned the 90 s leg timeout).
-                    ok = await WalkPath(new List<Vector3> { destLocal }, ct, lastTol: RoamArriveTolM);
+                    ok = await WalkPath(new List<Vector3> { destLocal }, ct, lastTol: RoamArriveTolM, giveUpOnStall: true);   // #7: a stalled leg re-plans (spot marked bad) instead of shuffling on a hill
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { RoamLog("walk error: " + ex.Message); ok = false; }
@@ -825,7 +934,7 @@ public static partial class Program
                 if (!ok)
                 {
                     book.LegFailed();
-                    roamBad.Add(key);
+                    roamBad.Add(key); cameFrom = null;
                     RoamLog($"stuck or failed at {V(client.Self.SimPosition)}; stepping back, marking this target bad ({key})");
                     try
                     {
@@ -843,10 +952,11 @@ public static partial class Program
                 }
                 book.LegOk();
                 recent.Add((pick.X, pick.Y)); if (recent.Count > 12) recent.RemoveAt(0);
+                cameFrom = meG;
                 int pause = roamRnd.Next(RoamPauseMinS, RoamPauseMaxS + 1);
                 var arrived = client.Self.SimPosition;
                 lastStop = arrived; lastStopHandle = client.Network.CurrentSim?.Handle ?? lastStopHandle;
-                RoamLog($"arrived at {V(arrived)} ({HDist(arrived, destLocal):F1} m from the spot); pausing {pause} s");
+                RoamLog($"arrived at {V(arrived)} ({RoamArrivalDistM(lastStopHandle, arrived, pick.X, pick.Y):F1} m from the spot); pausing {pause} s");
                 await RoamPauseWithLooks(pause, ct);
             }
         }

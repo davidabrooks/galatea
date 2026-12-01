@@ -15,8 +15,11 @@ namespace GalatayText;
 
 public static partial class Program
 {
-    internal const int RoamRecentStops = 4;
-    internal const float RoamRecentAvoidM = 5f, RoamAvatarClearM = 3f;
+    // 2026-11-30 #4/#6 (David: "just walking back and forth", then "looping is also not great, it should be more random
+    // criss-crossing"): the next stop is a random spot anywhere in the roam area, at least RoamMinLegM away, not within
+    // RoamRecentAvoidM of the last RoamRecentStops stops, and not heading back within RoamNoReverseDeg of the way she came.
+    internal const int RoamRecentStops = 6;
+    internal const float RoamRecentAvoidM = 8f, RoamAvatarClearM = 3f, RoamMinLegM = 12f, RoamNoReverseDeg = 60f;
     internal const float RoamPoiNearMinM = 2.5f, RoamPoiNearMaxM = 8f, RoamPoiBonus = 6f;
     internal const double RoamSitChance = 0.35, RoamSitCooldownS = 300;
     internal const int RoamSitMinS = 60, RoamSitMaxS = 300;
@@ -59,12 +62,16 @@ public static partial class Program
 
     static float D2((double x, double y) a, (double x, double y) b) => (float)Math.Sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
 
-    /// <summary>Pure (tested): index of the next stop, or -1. Skips bad spots, spots under 6 m away, spots near the last
-    /// stops (relaxed if nothing else is left) and spots within 3 m of an avatar now. Weighted random by score.</summary>
+    /// <summary>Pure (tested): index of the next stop, or -1. Skips bad spots, spots under 6 m away and spots within 3 m of an
+    /// avatar now. Strict pass: also at least <paramref name="minLegM"/> away, not near the recent stops, and (when
+    /// <paramref name="cameFrom"/> is known) not heading back within RoamNoReverseDeg of the reverse of the arrival heading.
+    /// The strict rules are relaxed one by one only when nothing is left. Weighted random, only gently by score and distance,
+    /// so the legs criss-cross the area instead of shuttling or circling.</summary>
     internal static int RoamChooseNext(IReadOnlyList<RoamCandidate> cands, (double x, double y) me,
-        IReadOnlyList<(double x, double y)> recent, IReadOnlyList<(double x, double y)> avatarsNow, ICollection<string> bad, Random r)
+        IReadOnlyList<(double x, double y)> recent, IReadOnlyList<(double x, double y)> avatarsNow, ICollection<string> bad, Random r,
+        float minLegM = 6f, (double x, double y)? cameFrom = null)
     {
-        for (int pass = 0; pass < 2; pass++)
+        for (int pass = 0; pass < 3; pass++)
         {
             var idx = new List<int>(); var w = new List<double>();
             for (int i = 0; i < cands.Count; i++)
@@ -73,10 +80,12 @@ public static partial class Program
                 if (bad != null && bad.Contains(RoamKey(c))) continue;
                 float d = D2(p, me);
                 if (d < 6f) continue;
+                if (pass == 0 && d < minLegM) continue;
                 if (pass == 0 && recent != null && recent.Any(s => D2(p, s) < RoamRecentAvoidM)) continue;
+                if (pass <= 1 && RoamIsReversal(cameFrom, me, p)) continue;
                 if (avatarsNow != null && avatarsNow.Any(a => D2(p, a) < RoamAvatarClearM)) continue;
                 idx.Add(i);
-                w.Add(Math.Exp(Math.Clamp(c.Score, -20f, 40f) / 10.0) * (1.0 + Math.Min(d, 25f) / 25.0));
+                w.Add(Math.Exp(Math.Clamp(c.Score, -20f, 40f) / 20.0) * (0.5 + Math.Min(d, 30f) / 30.0));
             }
             if (idx.Count == 0) continue;
             double roll = r.NextDouble() * w.Sum();
@@ -86,13 +95,35 @@ public static partial class Program
         return -1;
     }
 
+    /// <summary>Pure (tested): would a leg me -> next head straight back the way she came (within RoamNoReverseDeg of the
+    /// reverse of the arrival heading cameFrom -> me)?</summary>
+    internal static bool RoamIsReversal((double x, double y)? cameFrom, (double x, double y) me, (double x, double y) next, float deg = RoamNoReverseDeg)
+    {
+        if (cameFrom is not { } f) return false;
+        double ax = me.x - f.x, ay = me.y - f.y, bx = next.x - me.x, by = next.y - me.y;
+        double la = Math.Sqrt(ax * ax + ay * ay), lb = Math.Sqrt(bx * bx + by * by);
+        if (la < 1 || lb < 1e-6) return false;
+        double cos = (ax * bx + ay * by) / (la * lb);   // -1 = straight back
+        return cos < -Math.Cos(deg * Math.PI / 180);
+    }
+
     // ---- points of interest / look-at ----------------------------------------------------------
     internal readonly record struct RoamPoi(UUID Id, string Name, Vector3 Pos, float Interest, bool IsAvatar);
+
+    // 2026-11-30 #4: plain structure and ground cover is never a point of interest ('half wall, darker' and 'Grass' were
+    // looked at for 18-31 s, and a big wall drew stops right up against it)
+    // ground cover is never interesting, even with a feature word in its name ('WA_floor_flower_style#4')
+    static readonly string[] RoamGroundWords = { "floor", "grass", "ground", "terrain", "road", "path", "pavement", "sidewalk",
+        "tile", "dirt", "sand", "lawn", "turf", "moss", "carpet", "rug" };
+    // plain structure and terrain props: not interesting unless the name also names a feature ('Wall sign' still is)
+    static readonly string[] RoamStructureWords = { "wall", "platform", "foundation", "ceiling", "roof", "rock", "stone", "boulder",
+        "cliff", "fence", "railing", "step", "stair", "ramp", "beam", "plank", "slab", "curb", "kerb", "cube", "box", "prim",
+        "plane", "block", "invisible", "blocker", "collision", "physics" };
 
     static readonly string[] RoamPoiWords = { "sign", "board", "info", "map", "statue", "sculpture", "fountain", "vendor", "kiosk",
         "poster", "art", "painting", "tree", "plant", "flower", "lamp", "gate", "arch", "tower", "portal", "teleport", "welcome",
         "notice", "display", "screen", "pond", "boat", "column", "pillar", "monument", "bell", "clock", "garden", "bench", "shop",
-        "store", "gallery", "landmark", "guide", "help", "tutorial", "light", "rock", "waterfall", "bridge", "house", "building" };
+        "store", "gallery", "landmark", "guide", "help", "tutorial", "light", "waterfall", "bridge", "house", "building" };
 
     /// <summary>Pure (tested): how interesting an object is to look at (0 = not). Named features score by keyword,
     /// unnamed / default-named objects only when they are big structures.</summary>
@@ -102,9 +133,25 @@ public static partial class Program
         float size = MathF.Max(scale.X, MathF.Max(scale.Y, scale.Z));
         if (size < 0.3f) return 0;
         bool generic = n.Length == 0 || n.Equals("Object", StringComparison.OrdinalIgnoreCase) || n.Equals("Primitive", StringComparison.OrdinalIgnoreCase);
-        if (!generic && RoamPoiWords.Any(k => n.Contains(k, StringComparison.OrdinalIgnoreCase))) return 2f + MathF.Min(size, 10f) / 10f;
-        if (size >= 4f) return generic ? 0.6f : 1f;
+        if (!generic && RoamGroundWords.Any(k => RoamHasWord(n, k))) return 0;
+        bool feature = !generic && RoamPoiWords.Any(k => n.Contains(k, StringComparison.OrdinalIgnoreCase));
+        if (!generic && !feature && RoamStructureWords.Any(k => RoamHasWord(n, k))) return 0;
+        if (feature) return 2f + MathF.Min(size, 10f) / 10f;
+        // a big unnamed or plainly named build is something to glance at, never a reason for a stop (stops need >= 1)
+        if (size >= 4f) return generic ? 0.4f : 0.5f;
         return generic ? 0 : 0.3f;
+    }
+
+    // a structure word as a word or word start ("half wall", "WA_floor_flower", "Grass"), not inside another word ("stepping stone" matches "step")
+    static bool RoamHasWord(string name, string word)
+    {
+        int i = 0;
+        while ((i = name.IndexOf(word, i, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            if (i == 0 || !char.IsLetter(name[i - 1])) return true;
+            i += word.Length;
+        }
+        return false;
     }
 
     /// <summary>Pure (tested): what to look at from <paramref name="me"/>. Objects 2-15 m away, weighted by interest and

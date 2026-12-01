@@ -352,7 +352,7 @@ public static partial class Program
     {
         try
         {
-            await Task.Delay(Jitter.Of(60000)); if (!LoggedIn) return;
+            await SimPace.Settle(60000); if (!LoggedIn) return;   // after login traffic: stretches with server speed
             var act = client.Self.ActiveGestures.Select(kv => new GestureItem(kv.Key, kv.Value, "", "", true)).ToList();
             var n = await GestureLoadAll(act, TimeSpan.FromSeconds(60), CancellationToken.None);
             Log("gesture", $"login: {n} of {act.Count} active gesture(s) decoded for chat triggers");

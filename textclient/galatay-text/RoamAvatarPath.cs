@@ -5,6 +5,8 @@
 // - Before a leg: if every leg goes through someone, wait (RoamAvatarWaitS at a time) and plan again.
 // - While walking: an avatar within RoamAvatarAheadM ahead in the corridor stops me; I wait up to RoamAvatarWaitS for
 //   them to move, then give up on that leg (PilotResult.Blocked) and pick another. Each reroute / wait is logged.
+// 2026-12-01 (David following, bumped when I stopped and turned): ease to a stop when someone is within ~2 m behind;
+// never step or nudge into them. Turning in place is fine.
 using LibreMetaverse;
 
 namespace GalatayText;
@@ -12,6 +14,8 @@ namespace GalatayText;
 public static partial class Program
 {
     internal const float RoamAvatarCorridorM = 1.0f, RoamAvatarAheadM = 3f, RoamAvatarBehindM = 0.2f, RoamAvatarLevelM = 2.5f;
+    // 2026-12-01: someone within this behind me (a follower) is why I ease to a stop and never step back into them.
+    internal const float RoamFollowerBehindM = 2f;
     internal const double RoamAvatarWaitS = 4;
     internal const int RoamAvatarWaitsMax = 4;
     // 2026-11-30 (David: no fixed timers; the waits react to the person actually moving, not a flat 4 s):
@@ -78,6 +82,57 @@ public static partial class Program
     internal static List<RoamAvatarNear> RoamAvatarsAtMyLevel(IEnumerable<(double x, double y, float z, string name)> all, float myZ) =>
         (all ?? Array.Empty<(double, double, float, string)>()).Where(a => MathF.Abs(a.z - myZ) <= RoamAvatarLevelM)
             .Select(a => new RoamAvatarNear(a.x, a.y, a.name ?? "?")).ToList();
+
+    /// <summary>Pure (tested): is <paramref name="av"/> within <paramref name="maxM"/> behind me, given the arrival
+    /// heading cameFrom -> me (or, if cameFrom is null, anyone that close counts)?</summary>
+    internal static bool RoamIsBehind((double x, double y) me, (double x, double y)? cameFrom, (double x, double y) av, float maxM = RoamFollowerBehindM)
+    {
+        float d = D2(me, av);
+        if (d > maxM || d < 1e-4f) return false;
+        if (cameFrom is not { } f) return true;
+        double fx = me.x - f.x, fy = me.y - f.y, len = Math.Sqrt(fx * fx + fy * fy);
+        if (len < 0.2) return true;
+        fx /= len; fy /= len;
+        double along = (av.x - me.x) * fx + (av.y - me.y) * fy;
+        return along < -0.05;   // strictly behind; someone beside me is not a follower
+    }
+
+    /// <summary>Pure (tested): they moved with me (similar heading) between two samples. I must have actually moved.</summary>
+    internal static bool RoamMovingWith((double x, double y) me0, (double x, double y) me1, (double x, double y) av0, (double x, double y) av1, float minMeM = 0.4f)
+    {
+        double mx = me1.x - me0.x, my = me1.y - me0.y, ax = av1.x - av0.x, ay = av1.y - av0.y;
+        double ml = Math.Sqrt(mx * mx + my * my), al = Math.Sqrt(ax * ax + ay * ay);
+        if (ml < minMeM || al < 0.15) return false;
+        return (mx * ax + my * ay) / (ml * al) >= 0.5;
+    }
+
+    /// <summary>Pure (tested): a follower is someone close behind me who has been moving with me. With only one sample,
+    /// anyone within RoamFollowerBehindM behind still counts (better to ease the stop than to bump them).</summary>
+    internal static bool RoamIsFollower((double x, double y) me, (double x, double y)? cameFrom, (double x, double y) av,
+        (double x, double y)? mePrev = null, (double x, double y)? avPrev = null, float maxM = RoamFollowerBehindM)
+    {
+        if (!RoamIsBehind(me, cameFrom, av, maxM)) return false;
+        if (mePrev is { } m0 && avPrev is { } a0) return RoamMovingWith(m0, me, a0, av);
+        return true;
+    }
+
+    /// <summary>Pure (tested): anyone of <paramref name="avatars"/> within RoamFollowerBehindM behind me.</summary>
+    internal static bool RoamSomeoneBehind((double x, double y) me, (double x, double y)? cameFrom, IReadOnlyList<RoamAvatarNear> avatars, float maxM = RoamFollowerBehindM) =>
+        avatars != null && avatars.Any(a => RoamIsBehind(me, cameFrom, (a.X, a.Y), maxM));
+
+    /// <summary>Pure (tested): a recovery step back would move into or through someone (in the corridor, within 1 m of
+    /// the back spot, or within RoamFollowerBehindM behind me toward that spot). Turning in place is fine; translating is not.</summary>
+    internal static bool RoamStepBackBlocked((double x, double y) me, (double x, double y) back, IReadOnlyList<RoamAvatarNear> avatars)
+    {
+        if (avatars == null || avatars.Count == 0) return false;
+        if (RoamAvatarInWay(me, back, avatars) != null) return true;
+        foreach (var a in avatars)
+        {
+            if (D2((a.X, a.Y), back) < 1f) return true;
+            if (RoamIsBehind(me, back, (a.X, a.Y), RoamFollowerBehindM)) return true;
+        }
+        return false;
+    }
 
     // live: everyone near me but me (David and followers included), in global metres, at my level
     static List<RoamAvatarNear> RoamAvatarsForPath()

@@ -189,6 +189,50 @@ public static partial class Program
         return best ?? terrain ?? avatarZ;
     }
 
+    /// <summary>Pure (tested): is the support at (x, y) a prim floor (a built path, plaza, or floor), not bare terrain?</summary>
+    internal static bool RoamSupportIsPrim(float x, float y, float? terrain, float avatarZ, IEnumerable<RoamPrim> prims, float aboveAv = RoamSupportAboveAvatarM)
+    {
+        float z = RoamSupportZ(x, y, terrain, avatarZ, prims, aboveAv);
+        if (prims == null) return false;
+        float cap = avatarZ + aboveAv;
+        foreach (var p in prims)
+        {
+            if (x < p.X0 || x > p.X1 || y < p.Y0 || y > p.Y1) continue;
+            if (p.Hx >= 0 && !p.Contains(x, y)) continue;
+            if (p.Top > cap) continue;
+            if (MathF.Abs(p.Top - z) <= 0.02f) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Pure (tested): score adjustment for the surface under a stop: a prim floor is preferred; a steep grade
+    /// and a height drop/rise off the start (or path) surface are penalized.</summary>
+    internal static float RoamSurfaceScore(float grade, float heightDelta, bool onPrim)
+    {
+        float s = onPrim ? RoamPrimFloorBonus : 0f;
+        s -= RoamGradeScoreScale * Math.Clamp(grade / MathF.Max(1e-4f, RoamMaxStopGrade), 0f, 1f);
+        s -= RoamHeightDevScale * MathF.Min(MathF.Abs(heightDelta), 4f);
+        return s;
+    }
+
+    /// <summary>Pure (tested): how close the straight segment a->b comes to point p, in the XY plane (global metres).</summary>
+    internal static float RoamDistToSegment2((double x, double y) p, (double x, double y) a, (double x, double y) b)
+    {
+        double abx = b.x - a.x, aby = b.y - a.y, apx = p.x - a.x, apy = p.y - a.y;
+        double l2 = abx * abx + aby * aby;
+        double t = l2 < 1e-12 ? 0 : Math.Clamp((apx * abx + apy * aby) / l2, 0, 1);
+        double dx = apx - abx * t, dy = apy - aby * t;
+        return (float)Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    /// <summary>Pure (tested): the straight walk from->to cuts through the point of interest's bounding radius
+    /// (plus body clearance). The stop itself sits outside that radius, so a hit means the leg goes through the object.</summary>
+    internal static bool RoamPathHitsPoi((double x, double y) from, (double x, double y) to, RoamStopPoi poi, float grow = RoamPathClearM)
+    {
+        float r = MathF.Max(0, poi.RadiusM) + grow;
+        return RoamDistToSegment2((poi.X, poi.Y), from, to) < r - 1e-3f;
+    }
+
     // pure (tested): world floor box of a (possibly rotated) prim: null when it is no floor (under 0.8 m across, or tilted
     // more than ~10 degrees so its top is a slope or a wall). Footprint = the rotated box's axis-aligned bounds.
     internal static RoamPrim? RoamPrimWorldBox(Vector3 pos, Quaternion rot, Vector3 scale)
@@ -520,7 +564,8 @@ public static partial class Program
     }
 
     // solid prims near her height that are not walkable floors (floors are in RoamPrimsFromSim): walls, posts, fences,
-    // furniture, signs, and (#9/#10) Linden trees and bushes. Phantom prims and big things far above / below are left out.
+    // furniture, signs, and (#9/#10) Linden trees and bushes. 2026-12-01: visible phantom prims count too (the jail cart
+    // was phantom decor, so the path went straight through it). Tiny, buried, or fully transparent prims stay out.
     // Upright boxes keep their turned footprint (#13); anything tilted keeps its axis-aligned bounds.
     static List<RoamObstacle> RoamObstaclesFromSim(Simulator sim, float avatarZ)
     {
@@ -537,14 +582,21 @@ public static partial class Program
                     if (plant.Top >= avatarZ - 6f && plant.Bottom <= avatarZ + 4f) res.Add(plant);
                     continue;
                 }
-                if (p.PrimData.PCode != PCode.Prim || (p.Flags & PrimFlags.Phantom) != 0) continue;
+                if (p.PrimData.PCode != PCode.Prim) continue;
                 Vector3 pos = p.Position; Quaternion rot = p.Rotation;
                 if (p.ParentID != 0)
                 {
                     if (!all.TryGetValue(p.ParentID, out var root) || root == null || root.ParentID != 0) continue;
-                    if ((root.Flags & PrimFlags.Phantom) != 0) continue;
                     pos = root.Position + p.Position * root.Rotation; rot = p.Rotation * root.Rotation;
                 }
+                float supportZ = avatarZ;
+                try
+                {
+                    if (sim.TerrainHeightAtPoint((int)MathF.Floor(pos.X), (int)MathF.Floor(pos.Y), out var th))
+                        supportZ = th;
+                }
+                catch { }
+                if (RoamPrimUnseen(p.Scale, pos, supportZ, p.Textures, p.ClickAction == ClickAction.Sit)) continue;
                 if (RoamPrimWorldBox(pos, rot, p.Scale) is { } floor && floor.Top <= avatarZ + RoamSupportAboveAvatarM) continue;   // a floor
                 var b = RoamPrimBounds(pos, rot, p.Scale);
                 if (b.Top < avatarZ - 6f || b.Bottom > avatarZ + 4f) continue;
@@ -637,7 +689,9 @@ public static partial class Program
     internal const string RoamRejOutside = "outside_area", RoamRejEdge = "edge_margin", RoamRejWater = "water",
         RoamRejMap = "map", RoamRejParcel = "parcel", RoamRejPathWall = "path_wall", RoamRejPathLedge = "path_ledge",
         RoamRejPathWater = "path_water", RoamRejPathEdge = "path_edge", RoamRejPathError = "path_error",
-        RoamRejPathObstacle = "path_obstacle";
+        RoamRejPathObstacle = "path_obstacle", RoamRejPathPoi = "path_poi";
+    // 2026-12-01 Xaara: prefer prim floors / paths and penalize sloped natural terrain and height drops off the start surface.
+    internal const float RoamPrimFloorBonus = 3f, RoamGradeScoreScale = 10f, RoamHeightDevScale = 2.5f, RoamPathGradeScale = 8f;
 
     internal sealed class RoamRejectCounts
     {
@@ -708,6 +762,25 @@ public static partial class Program
         float S(double dx, double dy) { var rr = RoamRegionAt(regions, gx + dx, gy + dy, out var l); return rr == null ? z : RoamSupportAt(rr, l, avatarZ); }
         float ge = (S(r, 0) - S(-r, 0)) / (2 * r), gn = (S(0, r) - S(0, -r)) / (2 * r);
         return MathF.Sqrt(ge * ge + gn * gn);
+    }
+
+    /// <summary>Pure (tested): the steepest support-surface grade along the straight walk, sampled every 2 m.</summary>
+    internal static float RoamPathMaxGrade(IReadOnlyDictionary<ulong, RoamRegionView> regions, (double x, double y) a, (double x, double y) b, float avatarZ)
+    {
+        float len = D2(a, b);
+        if (len < 1e-3f) return 0;
+        float max = 0;
+        int n = Math.Max(1, (int)MathF.Ceiling(len / 2f));
+        for (int i = 0; i <= n; i++)
+        {
+            float t = i / (float)n;
+            var p = (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+            var r = RoamRegionAt(regions, p.Item1, p.Item2, out var l);
+            if (r == null) continue;
+            float z = RoamSupportAt(r, l, avatarZ);
+            max = MathF.Max(max, RoamStopGrade(regions, p.Item1, p.Item2, z, avatarZ));
+        }
+        return max;
     }
 
     // pure (tested): a stop keeps RoamStopClearM from every blocking obstacle, and the ground on a ring that far out has no
@@ -901,9 +974,19 @@ public static partial class Program
                 });
                 continue;
             }
+            if (why is { } wp && RoamPathHitsPoi(start, (gx, gy), wp.poi)) { rejects.Add(RoamRejPathPoi); continue; }
             float score = RoamTargetScore(gx, gy, centre, radius, avatars);
             if (why is { } w) score += RoamPoiBonus + w.poi.Interest;
-            scored.Add(new RoamCandidate(gx, gy, z, region.Handle, score, $"score={score:F1} z={z:F2}{(why != null ? " poi" : "")}", why?.poi, why?.dist ?? 0));
+            float? terr = null;
+            try { terr = region.Terrain?.Invoke(local.X, local.Y); } catch { }
+            bool onPrim = RoamSupportIsPrim(local.X, local.Y, terr, avatarZ, region.Prims);
+            float startZ = z;
+            if (startRegion != null) startZ = RoamSupportAt(startRegion, startLocal, avatarZ);
+            float grade = RoamStopGrade(regions, gx, gy, z, avatarZ);
+            float pathGrade = RoamPathMaxGrade(regions, start, (gx, gy), avatarZ);
+            score += RoamSurfaceScore(grade, z - startZ, onPrim);
+            score -= RoamPathGradeScale * Math.Clamp(pathGrade / MathF.Max(1e-4f, RoamMaxStopGrade), 0f, 1f);
+            scored.Add(new RoamCandidate(gx, gy, z, region.Handle, score, $"score={score:F1} z={z:F2}{(why != null ? " poi" : "")}{(onPrim ? " floor" : "")}", why?.poi, why?.dist ?? 0));
         }
         return scored.OrderByDescending(c => c.Score).ThenBy(c => c.X).ThenBy(c => c.Y).Take(keep).ToList();
     }
@@ -1212,8 +1295,12 @@ public static partial class Program
                             var meB = RoamToGlobal(simB.Handle, me.X, me.Y);
                             float bx = (float)(pick.X - meB.x), by = (float)(pick.Y - meB.y), bl = MathF.Sqrt(bx * bx + by * by);
                             var back = (meB.x - bx / bl * 1.5, meB.y - by / bl * 1.5);
-                            if (bl > 0.01f && RoamAvatarInWay(meB, back, RoamAvatarsForPath()) is { } behind)
-                                RoamLog($"no step back: '{behind.av.Name}' is {behind.ahead:F1} m behind me");
+                            var avs = RoamAvatarsForPath();
+                            if (bl > 0.01f && RoamStepBackBlocked(meB, back, avs))
+                            {
+                                var who = RoamAvatarInWay(meB, back, avs);
+                                RoamLog($"no step back: {(who is { } b ? $"'{b.av.Name}' is {b.ahead:F1} m behind me" : "someone is close behind or on the back step")}");
+                            }
                             else if (bl > 0.01f) await PilotWalkTo(back, me.Z, 1.0f, "roam step back", ct, avoidAvatars: true);
                         }
                     }

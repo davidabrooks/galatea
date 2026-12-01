@@ -117,12 +117,20 @@ public static partial class Program
     static string SeatAdjustBugged(Primitive seat, SeatAdjust.SupportReading r)
     {
         var av = SelfAv(); bool? anim = null; try { anim = HasPoseAnim(SelfAnims()); } catch { }
-        return SeatAdjust.BuggedReason(client.Self.SimPosition.Z, av != null ? av.Scale.Z : null, SeatLinksetZ(seat), r, anim);
+        bool visible = RoamSeatPrimsVisible(SeatLinksetVisibility(client.Network.CurrentSim, seat));
+        return SeatAdjust.BuggedReason(client.Self.SimPosition.Z, av != null ? av.Scale.Z : null, SeatLinksetZ(seat), r, anim, visible);
     }
     static int seatBuggedSwitches;
     // a broken pose: denylist it for THIS furniture, tell David, pick another pose on the same furniture (stay seated); stand only when none is left
     static async Task<string> SeatAdjustOnBugged(Primitive seat, string seatName, string pose, string reason, string img)
     {
+        if (SeatAdjust.IsInvisibleSeatReason(reason))
+        {
+            var inv = $"INVISIBLE SEAT '{seatName}': {reason}; standing up (switching poses will not make it visible) ({img})";
+            SALog(inv); try { Notify("bugged_pose", "Galatay (seatadjust)", client.Self.AgentID, inv, null); } catch { }
+            seatBuggedSwitches = 0; if (client.Self.SittingOn != 0) StandFaceFirst();
+            return seatAdjustLast;
+        }
         var leaf = (pose ?? "").Split('>').Last().Trim();
         try { if (leaf.Length > 0 && !leaf.StartsWith("(")) PoseBugList.AddToFile(seatName, leaf, pose, reason); } catch (Exception ex) { SALog($"'{seatName}' {pose}: could not write the bugged-pose list: {ex.Message}"); }
         var line = $"BUGGED POSE '{seatName}' {pose}: {reason}; denylisted for this furniture ({img})";

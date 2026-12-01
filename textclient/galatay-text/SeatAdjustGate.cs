@@ -166,8 +166,13 @@ internal static partial class SeatAdjust
     // pure (tested): a reason when the pose is broken, else null. avatarZ = her centre (SimPosition), height = her size z.
     // 2026-11-22: only OBJECT DATA (floating / buried) or the anims denylist a pose. A huge render gap alone is SuspectReason (logged, never
     // denylisted): David confirmed three such poses fine (tub 'read book' / 'shave' in water, the Mirage 'texting' sunk by a bad saved offset).
-    internal static string BuggedReason(double? avatarZ, double? height, BoxZ seat, SupportReading r, bool? poseAnimPlaying)
+    internal const string InvisibleSeatReason = "the seat is invisible (a sit-target or fully transparent prim, not a surface people can see)";
+    /// <summary>Pure (tested): a bugged-pose reason that means the furniture itself is invisible, so switching poses will not help.</summary>
+    internal static bool IsInvisibleSeatReason(string reason) =>
+        !string.IsNullOrEmpty(reason) && reason.StartsWith("the seat is invisible", StringComparison.Ordinal);
+    internal static string BuggedReason(double? avatarZ, double? height, BoxZ seat, SupportReading r, bool? poseAnimPlaying, bool seatVisible = true)
     {
+        if (!seatVisible) return InvisibleSeatReason;
         if (poseAnimPlaying == false) return "the seat's pose animation is not playing (only built-in anims)";
         if (avatarZ is double z && height is double hgt && hgt > 0.5 && seat != null)
         {

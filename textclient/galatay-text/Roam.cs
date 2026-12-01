@@ -597,8 +597,11 @@ public static partial class Program
                 }
                 catch { }
                 if (RoamPrimUnseen(p.Scale, pos, supportZ, p.Textures, p.ClickAction == ClickAction.Sit)) continue;
-                if (RoamPrimWorldBox(pos, rot, p.Scale) is { } floor && floor.Top <= avatarZ + RoamSupportAboveAvatarM) continue;   // a floor
                 var b = RoamPrimBounds(pos, rot, p.Scale);
+                // a thin slab or a step she can walk onto is a floor, not a wall. A 1 m plinth / pillar base / low
+                // wall has a level top so it used to be skipped as a floor, and wall_clearance never saw it
+                // (10:55:38 Xaara, walked into a wall/corner at Kensington Pillar 2).
+                if (RoamPrimWorldBox(pos, rot, p.Scale) is { } && RoamFloorIsWalkableStep(b.Top, b.Bottom, supportZ)) continue;
                 if (b.Top < avatarZ - 6f || b.Bottom > avatarZ + 4f) continue;
                 if (b.X1 - b.X0 > 64f || b.Y1 - b.Y0 > 64f) continue;   // terrain-like megaprims: the support height covers them
                 res.Add(b);
@@ -684,12 +687,63 @@ public static partial class Program
     // its top above a step (0.6 m over the ground there) and its bottom below her head. Starting inside one is ignored.
     internal static bool RoamObstacleBlocks(RoamObstacle o, float groundZ) =>
         o.Top > groundZ + RoamStepUpMaxM && o.Bottom < groundZ + RoamBodyHeightM;
+
+    /// <summary>Pure (tested): omit from the obstacle list only a real walkable floor — a thin slab, or a top no higher
+    /// than a step above the support. A tall box with a level top (plinth, pillar base, low wall) stays an obstacle.</summary>
+    internal static bool RoamFloorIsWalkableStep(float top, float bottom, float supportZ) =>
+        top <= supportZ + RoamStepUpMaxM + 0.05f || top - bottom <= RoamStepUpMaxM + 0.05f;
+
+    /// <summary>Pure (tested): the stop is on the approach side of the POI (the object is ahead or beside when she
+    /// arrives, not walked past). 10:52:26 Xaara: the stop for 'Kensington Pillar with sphere' was past the pillar.</summary>
+    internal static bool RoamStopOnApproachSide((double x, double y) from, (double x, double y) stop, (double x, double y) poi)
+    {
+        // the half-space of the POI that faces the approach start: a side stop is kept, a stop past the object is not
+        double fx = poi.x - from.x, fy = poi.y - from.y;
+        double sx = stop.x - poi.x, sy = stop.y - poi.y;
+        return sx * fx + sy * fy <= 1e-4;
+    }
+
+    internal const float RoamArriveShortM = 0.5f, RoamArrivePressM = 0.5f, RoamArriveBackoffM = 1.5f;
+
+    /// <summary>Pure (tested): arrived short of the spot and standing pressed into a wall / obstacle (10:55:47:
+    /// arrived 1.0 m from the Kensington Pillar 2 stop, in a corner). Back off rather than pause there.</summary>
+    internal static bool RoamArrivedPressedIntoWall(float distFromSpot, float nearestBlockM) =>
+        distFromSpot >= RoamArriveShortM && nearestBlockM < RoamArrivePressM;
+
+    /// <summary>Pure (tested): a point  backM metres back along the original approach (opposite the walk direction),
+    /// so a short arrival and an overshoot into a wall both move away from the wall.</summary>
+    internal static (double x, double y) RoamBackoffAlongApproach((double x, double y) me, (double x, double y) from, (double x, double y) dest, float backM = RoamArriveBackoffM)
+    {
+        double dx = dest.x - from.x, dy = dest.y - from.y;
+        double len = Math.Sqrt(dx * dx + dy * dy);
+        if (len < 1e-3) { dx = dest.x - me.x; dy = dest.y - me.y; len = Math.Sqrt(dx * dx + dy * dy); }
+        if (len < 1e-3) return me;
+        return (me.x - dx / len * backM, me.y - dy / len * backM);
+    }
+
+    internal static float RoamNearestBlockingObstacleM(IReadOnlyDictionary<ulong, RoamRegionView> regions, double gx, double gy, float z, float avatarZ)
+    {
+        float best = float.PositiveInfinity;
+        if (regions == null) return best;
+        foreach (var r in regions.Values)
+        {
+            if (r.Obstacles == null) continue;
+            var l = RoamFromGlobal(r.Handle, gx, gy);
+            foreach (var o in r.Obstacles)
+            {
+                if (!RoamObstacleBlocks(o, z) && !RoamObstacleBlocks(o, avatarZ)) continue;
+                float d = o.DistTo(l.X, l.Y);
+                if (d < best) best = d;
+            }
+        }
+        return best;
+    }
     internal readonly record struct RoamCandidate(double X, double Y, float Z, ulong Handle, float Score, string Why, RoamStopPoi? Poi = null, float PoiDistM = 0);
 
     internal const string RoamRejOutside = "outside_area", RoamRejEdge = "edge_margin", RoamRejWater = "water",
         RoamRejMap = "map", RoamRejParcel = "parcel", RoamRejPathWall = "path_wall", RoamRejPathLedge = "path_ledge",
         RoamRejPathWater = "path_water", RoamRejPathEdge = "path_edge", RoamRejPathError = "path_error",
-        RoamRejPathObstacle = "path_obstacle", RoamRejPathPoi = "path_poi";
+        RoamRejPathObstacle = "path_obstacle", RoamRejPathPoi = "path_poi", RoamRejPoiFar = "poi_far";
     // 2026-12-01 Xaara: prefer prim floors / paths and penalize sloped natural terrain and height drops off the start surface.
     internal const float RoamPrimFloorBonus = 3f, RoamGradeScoreScale = 10f, RoamHeightDevScale = 2.5f, RoamPathGradeScale = 8f;
 
@@ -834,6 +888,10 @@ public static partial class Program
             }
             var res = RoamPathCheckAlong(len - RoamPathSideSkipM, At, null, null);
             if (res is RoamPathReject.Wall or RoamPathReject.Ledge) return false;
+            // prim walls / corners beside the path (path_side used to check only support-height jumps)
+            double sx0 = a.x + ux * RoamPathSideSkipM - uy * side * RoamPathSideM, sy0 = a.y + uy * RoamPathSideSkipM + ux * side * RoamPathSideM;
+            double sx1 = b.x - uy * side * RoamPathSideM, sy1 = b.y + ux * side * RoamPathSideM;
+            if (RoamWalkHitsObstacle(regions, (sx0, sy0), (sx1, sy1), avatarZ, grow: RoamPathClearM)) return false;
         }
         return true;
     }
@@ -935,6 +993,7 @@ public static partial class Program
             var why = pois == null ? null : RoamBestStopPoi(pois, gx, gy, z);
             if (pois != null && why == null) { rejects.Add(RoamRejNoPoi); continue; }
             if (RoamStopTooCloseToAvatar(gx, gy, avatars)) { rejects.Add(RoamRejStopAvatar); continue; }
+            if (why is { } wa && !RoamStopOnApproachSide(start, (gx, gy), (wa.poi.X, wa.poi.Y))) { rejects.Add(RoamRejPoiFar); continue; }
 
             float pathLen = dist;
             (double x, double y) At(float d)
@@ -1100,7 +1159,7 @@ public static partial class Program
                 float r = MathF.Min(radius * RoamPoiWidenSteps[i], RoamPoiWidenMaxM);
                 if (r < baseR - 0.01f) continue;   // already widened this session: start there
                 planRadius = r;
-                stopPois = await RoamCollectStopPois(areaSims, roamStartGlobal, r, lastOthers);
+                stopPois = await RoamCollectStopPois(areaSims, roamStartGlobal, r, lastOthers, views, az);
                 bool last = i == RoamPoiWidenSteps.Length - 1 || r >= RoamPoiWidenMaxM;
                 var cs = Plan(roamStartGlobal, az, r > radius + 0.01f ? $"{why}, widened to {r:F0} m" : why, from, verbose, logEmpty: last || verbose);
                 if (cs.Count > 0)
@@ -1258,6 +1317,7 @@ public static partial class Program
                 catch (Exception ex) { RoamLog("sit check error: " + ex.GetBaseException().Message); }
 
                 legs++;
+                var legFrom = RoamToGlobal(cur.Handle, meNow.X, meNow.Y);
                 RoamLog($"walk to {V(destLocal)} (leg {legs}, support z {supportZ:F2}, aim z {targetZ:F2} = support + {targetZ - supportZ:F2} measured, {HDist(meNow, destLocal):F0} m{(pick.Poi is { } why0 ? $", for the {RoamPoiWhy(why0, pick.PoiDistM)}" : "")}" +
                         $"{(pick.Handle != cur.Handle ? $", in {reg?.Handle.ToString("X") ?? "?"} (neighbor region)" : "")})");
                 bool ok = false;
@@ -1316,8 +1376,30 @@ public static partial class Program
                 int pause = roamRnd.Next(RoamPauseMinS, RoamPauseMaxS + 1);
                 var arrived = client.Self.SimPosition;
                 lastStop = arrived; lastStopHandle = client.Network.CurrentSim?.Handle ?? lastStopHandle;
+                try
+                {
+                    var arrG = RoamToGlobal(lastStopHandle, arrived.X, arrived.Y);
+                    float arrDist = RoamArrivalDistM(lastStopHandle, arrived, pick.X, pick.Y);
+                    float wallD = RoamNearestBlockingObstacleM(views, arrG.x, arrG.y, arrived.Z, arrived.Z);
+                    if (RoamArrivedPressedIntoWall(arrDist, wallD))
+                    {
+                        var back = RoamBackoffAlongApproach(arrG, legFrom, (pick.X, pick.Y));
+                        var avs = RoamAvatarsForPath();
+                        if (RoamStepBackBlocked(arrG, back, avs))
+                            RoamLog($"arrived {arrDist:F1} m from the spot, pressed into a wall ({wallD:F1} m); no step back (someone behind)");
+                        else
+                        {
+                            RoamLog($"arrived {arrDist:F1} m from the spot, pressed into a wall ({wallD:F1} m); stepping back");
+                            await PilotWalkTo(back, arrived.Z, 1.0f, "roam wall backoff", ct, avoidAvatars: true);
+                            arrived = client.Self.SimPosition;
+                            lastStop = arrived; lastStopHandle = client.Network.CurrentSim?.Handle ?? lastStopHandle;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
                 RoamLog($"arrived at {V(arrived)} ({RoamArrivalDistM(lastStopHandle, arrived, pick.X, pick.Y):F1} m from the spot); pausing {pause} s; {PilotSimStats(client.Network.CurrentSim)}");
-                await RoamPauseWithLooks(pause, ct, pick.Poi);
+                await RoamPauseWithLooks(pause, ct, pick.Poi, views);
             }
         }
         catch (OperationCanceledException) { RoamLog("cancelled"); }

@@ -193,6 +193,18 @@ public static partial class Program
     // close visits (1.5 m): a bench or low sign sits below the eyes; 55° at 1.5 m reaches ~2.1 m down (a seat on the support).
     // general looks keep 30°. the 15° up limit is unchanged (a tower overhead is still not a reason to stop).
     internal const float RoamStopLookMaxDownDeg = 55f;
+    // a pillar with a sphere, looked at from a few metres: 35° up reaches the upper centre without craning at a tower overhead
+    internal const float RoamStopLookMaxUpDeg = 35f;
+
+    /// <summary>Pure (tested): slide the look point along the same heading so the pitch stays in a natural gaze band.</summary>
+    internal static Vector3 RoamClampLookPitch(Vector3 me, Vector3 target, float maxUpDeg = RoamLookMaxUpDeg, float maxDownDeg = RoamLookMaxDownDeg)
+    {
+        float h = HDist(me, target), eye = me.Z + LookHeadAboveM, dz = target.Z - eye;
+        float deg = MathF.Atan2(dz, MathF.Max(h, 0.01f)) * 180f / MathF.PI;
+        if (deg > maxUpDeg) return new Vector3(target.X, target.Y, eye + MathF.Tan((maxUpDeg - 0.05f) * MathF.PI / 180f) * MathF.Max(h, 0.01f));
+        if (deg < -maxDownDeg) return new Vector3(target.X, target.Y, eye - MathF.Tan((maxDownDeg - 0.05f) * MathF.PI / 180f) * MathF.Max(h, 0.01f));
+        return target;
+    }
     /// <summary>Pure (tested): is <paramref name="target"/> within a natural up/down gaze from her eyes (me + LookHeadAboveM)?</summary>
     internal static bool RoamLookPitchOk(Vector3 me, Vector3 target, float maxUpDeg = RoamLookMaxUpDeg, float maxDownDeg = RoamLookMaxDownDeg)
     {
@@ -242,7 +254,7 @@ public static partial class Program
         return plan;
     }
 
-    static List<RoamPoi> RoamPoisNear(Simulator sim, Vector3 me, float radius)
+    static List<RoamPoi> RoamPoisNear(Simulator sim, Vector3 me, float radius, Func<Vector3, float> supportAt = null)
     {
         var res = new List<RoamPoi>();
         if (sim == null) return res;
@@ -252,8 +264,12 @@ public static partial class Program
             {
                 if (p == null || p.ParentID != 0 || p.PrimData.PCode != PCode.Prim) continue;
                 if (HDist(p.Position, me) > radius) continue;
+                var vis = SeatLinksetVisibility(sim, p, supportAt);
+                if (!RoamSeatPrimsVisible(vis)) continue;
                 float it = RoamPoiInterest(p.Properties?.Name, p.Scale);
-                if (it > 0) res.Add(new RoamPoi(p.ID, p.Properties?.Name ?? "", p.Position, it, false));
+                if (it <= 0) continue;
+                var lookPrims = vis.Select(v => new RoamLookPrim(v.pos, v.scale, !RoamPrimUnseen(v.scale, v.pos, v.supportZ, v.te, v.clickSit))).ToList();
+                res.Add(new RoamPoi(p.ID, p.Properties?.Name ?? "", RoamVisibleLookPoint(lookPrims, p.Position), it, false));
             }
         }
         catch { }
@@ -269,7 +285,7 @@ public static partial class Program
     }
 
     // the pause at a stop, with looks (ends early on chat / sit / follow / logout like the old pause)
-    static async Task RoamPauseWithLooks(int pause, CancellationToken ct, RoamStopPoi? stopPoi = null)
+    static async Task RoamPauseWithLooks(int pause, CancellationToken ct, RoamStopPoi? stopPoi = null, IReadOnlyDictionary<ulong, RoamRegionView> views = null)
     {
         var t0 = DateTime.Now; var plan = RoamLookPlan(pause, roamRnd); int step = 0; UUID last = UUID.Zero;
         (RoamPoi poi, DateTime until, ulong handle, (double x, double y) g)? looking = null; DateTime lastSend = DateTime.MinValue;
@@ -284,17 +300,21 @@ public static partial class Program
             {
                 var (at, len) = plan[step++];
                 var me = client.Self.SimPosition;
-                var pois = RoamPoisNear(client.Network.CurrentSim, me, 15f);
-                try { await EnsureProperties(client.Network.CurrentSim, client.Network.CurrentSim.ObjectsPrimitives.Values.Where(p => p != null && p.ParentID == 0 && HDist(p.Position, me) <= 15f && p.Properties == null).Take(40).ToList()); } catch { }
-                pois = RoamPoisNear(client.Network.CurrentSim, me, 15f);
+                var lookSim = client.Network.CurrentSim;
+                var supportAt = RoamSupportFn(lookSim, views, me.Z);
+                var pois = RoamPoisNear(lookSim, me, 15f, supportAt);
+                try { await EnsureProperties(lookSim, lookSim.ObjectsPrimitives.Values.Where(p => p != null && p.ParentID == 0 && HDist(p.Position, me) <= 15f && p.Properties == null).Take(40).ToList()); } catch { }
+                pois = RoamPoisNear(lookSim, me, 15f, supportAt);
                 lock (roamLookRecent) pois = pois.Where(q => !roamLookRecent.Contains(q.Id)).ToList();
                 // RoamPoiStops.cs: the first look is at what the stop was chosen for, when it can be seen from here
                 RoamPoi? pick = null;
-                if (step == 1 && stopPoi is { } sp && client.Network.CurrentSim is { } simL)
+                if (step == 1 && stopPoi is { } sp && lookSim is { } simL)
                 {
                     var spLocal = RoamFromGlobal(simL.Handle, sp.X, sp.Y, float.IsNaN(sp.Z) ? me.Z : sp.Z);
+                    if (sp.Id != UUID.Zero) spLocal = RoamObjectLookPoint(simL, sp.Id, spLocal, supportAt);
+                    spLocal = RoamClampLookPitch(me, spLocal, RoamStopLookMaxUpDeg, RoamStopLookMaxDownDeg);
                     List<UUID> recentNow; lock (roamLookRecent) recentNow = roamLookRecent.ToList();
-                    pick = RoamFirstLook(sp, spLocal, me, RoamAvatarPois(), recentNow);
+                    pick = RoamFirstLook(sp, spLocal, me, RoamAvatarPois(), recentNow, RoamStopLookMaxUpDeg);
                     if (pick == null) RoamLog($"look: the stop's {sp.Kind} '{sp.Name}' is not in view from here ({HDist(spLocal, me):F0} m); picking another");
                 }
                 bool forStop = pick != null;
@@ -302,8 +322,14 @@ public static partial class Program
                 if (pick is { } t)
                 {
                     last = t.Id;
+                    if (!t.IsAvatar)
+                    {
+                        var lookPt = RoamClampLookPitch(me, t.Pos, forStop ? RoamStopLookMaxUpDeg : RoamLookMaxUpDeg,
+                            forStop ? RoamStopLookMaxDownDeg : RoamLookMaxDownDeg);
+                        t = t with { Pos = lookPt };
+                        pick = t;
+                    }
                     int hold = RoamLookHoldS(t, len);
-                    var lookSim = client.Network.CurrentSim;
                     looking = (t, DateTime.Now.AddSeconds(hold), lookSim?.Handle ?? 0, lookSim == null ? (0, 0) : RoamToGlobal(lookSim.Handle, t.Pos.X, t.Pos.Y));
                     if (!t.IsAvatar) lock (roamLookRecent) { roamLookRecent.Add(t.Id); while (roamLookRecent.Count > RoamLookRecentN) roamLookRecent.RemoveAt(0); }
                     if (!t.IsAvatar)
@@ -419,9 +445,8 @@ public static partial class Program
             var g = RoamToGlobal(sim.Handle, p.Position.X, p.Position.Y);
             var reg = RoamRegionAt(views, g.x, g.y, out var loc);
             bool pathOk = reg != null && RoamSeatPathOk(views, me, p.Position, sim.Handle);
-            float supportZ = p.Position.Z;
-            if (reg != null) supportZ = RoamSupportAt(reg, loc, me.Z);
-            bool visible = !RoamPrimUnseen(p.Scale, p.Position, supportZ, p.Textures, p.ClickAction == ClickAction.Sit);
+            var supportAt = RoamSupportFn(sim, views, me.Z);
+            bool visible = RoamSeatPrimsVisible(SeatLinksetVisibility(sim, p, supportAt));
             var s = new RoamSeatSeen(p.ID, name, p.Position, sitters.ContainsKey(p.LocalID), PoseSeatIsAdult(p.ID.ToString(), name) || PoseAdultSeatName(name),
                 nearest, RoamDistToSegment(p.Position, me, legTo), pathOk, reg != null && Math.Abs(p.Position.Z - me.Z) < 2.5f, visible);
             bool bad; lock (roamSeatBad) bad = roamSeatBad.Contains(p.ID);

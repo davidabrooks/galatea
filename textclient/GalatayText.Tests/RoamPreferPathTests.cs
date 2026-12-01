@@ -4,6 +4,9 @@ using Xunit;
 
 // 2026-12-01 David in Xaara: walked off the path onto the hillside for meadow/flower decor; sat on an invisible
 // 'Xaara Sky Classroom Cushion'; stopped and bumped a follower; walked through the phantom 'JACK AND THE OLD JAIL CART'.
+// Later the same day after that fix shipped: an invisible cushion was still the reason for a leg and a look; a stop
+// landed past 'Kensington Pillar with sphere' and the look aimed at the root, not the sphere; then she walked into a
+// wall/corner at 'Kensington Pillar 2' and stood pressed into it (arrived 1 m short, still counted as arrived).
 public class RoamPreferPathTests
 {
     static ulong H(uint gx, uint gy) => SimGeo.Handle(gx * 256, gy * 256);
@@ -151,9 +154,10 @@ public class RoamPreferPathTests
 
         var rej = new Program.RoamRejectCounts();
         var c = Program.RoamSelectTargets(start, 40f, 22.9f, Region((_, _) => 20.91f), null, null, rej, keep: 500, pois: new[] { cart }, from: start);
-        Assert.True(rej.Get(Program.RoamRejPathPoi) > 0);
+        Assert.True(rej.Get(Program.RoamRejPathPoi) + rej.Get(Program.RoamRejPoiFar) > 0);
         Assert.DoesNotContain(c, k => Program.RoamPathHitsPoi(start, (k.X, k.Y), k.Poi!.Value));
-        // a side approach remains available
+        Assert.All(c, k => Assert.True(Program.RoamStopOnApproachSide(start, (k.X, k.Y), G(71.9f, 140.1f))));
+        // a side (or near-side) approach remains available
         Assert.Contains(c, k => Dist((k.X, k.Y), G(71.9f, 140.1f)) <= Program.RoamPoiStopMaxM(cart) + 0.2f);
     }
 
@@ -195,5 +199,157 @@ public class RoamPreferPathTests
         }
         Assert.True(Program.RoamIsReversal(came, me, (through.X, through.Y)));
         Assert.False(Program.RoamIsReversal(came, me, (clear.X, clear.Y)));
+    }
+
+
+    static Primitive.TextureEntry TeTransparentTex(float colourA = 1f)
+    {
+        var te = new Primitive.TextureEntry(Program.TextureTransparent);
+        te.DefaultTexture.RGBA = new Color4(1f, 1f, 1f, colourA);
+        return te;
+    }
+
+    // ---- 10:51 / 10:54: invisible cushion must not be a stop reason or a look target -------------
+    [Fact]
+    public void Live_10_51_invisible_cushion_is_not_a_stop_reason_or_look_target()
+    {
+        // the sit check already knew both 'Xaara Sky Classroom Cushion' prims were "not visible", but the
+        // 10:51:52 and 10:54:21 scans still listed them as seat POIs (seat 9) and walked / looked "for the seat".
+        // Root: collect only checked colour alpha and the root prim, and used TerrainHeightAtPoint instead of
+        // roam's support surface; the standard SL transparent texture (opaque colour A) was treated as visible.
+        var teInv = TeTransparentTex(1f);
+        var teSolid = Te(1f);
+        var cushionScale = new Vector3(1f, 1f, 0.2f);
+        var cushionPos = new Vector3(59f, 144.2f, 20.0f);   // 69b56038… (look target at 10:52:03)
+        var cushion2Pos = new Vector3(54.1f, 154.9f, 20.1f); // a7f842ce… (look target at 10:54:38)
+        const float terrain = 20.28f;
+
+        Assert.True(Program.RoamTexturesFullyTransparent(teInv));
+        Assert.True(Program.RoamFaceInvisible(teInv.DefaultTexture));
+        Assert.False(Program.RoamTexturesFullyTransparent(teSolid));
+
+        Assert.True(Program.RoamPrimUnseen(cushionScale, cushionPos, terrain, teInv));
+        Assert.True(Program.RoamPrimUnseen(cushionScale, cushion2Pos, terrain, teInv));
+        // the same classification is what decides whether a named seat enters the POI set at all
+        var cushionLink = new[] { (cushionScale, cushionPos, terrain, teInv, true) };
+        Assert.False(Program.RoamObjectIsStopPoi("Xaara Sky Classroom Cushion", cushionScale, false, cushionLink));
+        Assert.False(Program.RoamSeatPrimsVisible(cushionLink));
+
+        var benchScale = new Vector3(1.2f, 0.6f, 0.9f);
+        var benchPos = new Vector3(66f, 111f, 20.8f);
+        var benchLink = new[] { (benchScale, benchPos, terrain, teSolid, false) };
+        Assert.True(Program.RoamObjectIsStopPoi("Xaara Community Servant's Cookbook Vendor", new Vector3(1, 1, 1), false, benchLink));
+
+        var cushionPoi = Poi(59f, 144.2f, 20.0f, "Xaara Sky Classroom Cushion", Program.RoamPoiSeat, 1.5f, radius: 0.5f);
+        var vendorPoi = Poi(62.8f, 110.0f, 21.5f, "Xaara Community Servant's Cookbook Vendor", Program.RoamPoiFeature, 2.2f, radius: 0.6f);
+        // production collect (RoamObjectIsStopPoi) drops the cushion before the scan, so the seat count and
+        // every leg/look reason are computed from the visible set only.
+        var visible = new[] { vendorPoi };
+        var all = new[] { cushionPoi, vendorPoi };
+        Assert.DoesNotContain(Program.RoamPoiSummary(visible), "seat");
+        Assert.Contains("seat 1", Program.RoamPoiSummary(all));
+        Assert.Contains("feature", Program.RoamPoiSummary(visible));
+
+        float? Terrain(float x, float y) => 20.28f;
+        var regs = Region(Terrain);
+        var start = G(55.9f, 117.0f);
+        var cands = Program.RoamSelectTargets(start, 40f, 21.1f, regs, null, null, new(), keep: 200, pois: visible, from: start);
+        Assert.DoesNotContain(cands, c => c.Poi is { } q && q.Name.Contains("Cushion", StringComparison.OrdinalIgnoreCase));
+        // the live 10:51 stop at <57.2,141.1> was 3.5 m from the cushion: with the cushion removed, that cannot be the reason
+        var liveStop = G(57.2f, 141.1f);
+        var why = Program.RoamBestStopPoi(visible, liveStop.x, liveStop.y, 20.28f);
+        Assert.True(why is null || !why.Value.poi.Name.Contains("Cushion", StringComparison.OrdinalIgnoreCase));
+        var whyIfKept = Program.RoamBestStopPoi(all, liveStop.x, liveStop.y, 20.28f);
+        Assert.Equal("Xaara Sky Classroom Cushion", whyIfKept!.Value.poi.Name); // the bug, if it were still in the set
+    }
+
+    // ---- 10:52: stop on the near side, look at the visible centre/top (the sphere) --------------
+    [Fact]
+    public void Live_10_52_stop_is_on_the_approach_side_and_look_aims_at_the_sphere()
+    {
+        var from = G(57.3f, 141.0f);          // arrival of leg 1, start of leg 2
+        var pillar = G(31.1f, 143.3f);        // 'Kensington Pillar with sphere' look target 10:52:38
+        var farStop = G(29.5f, 141.2f);       // the live dest: past the pillar
+        var nearStop = G(34.5f, 141.5f);      // on the approach, object ahead
+        Assert.False(Program.RoamStopOnApproachSide(from, farStop, pillar));
+        Assert.True(Program.RoamStopOnApproachSide(from, nearStop, pillar));
+
+        var shaft = new Program.RoamLookPrim(new Vector3(31.1f, 143.3f, 21.6f), new Vector3(0.4f, 0.4f, 3f), true);
+        var sphere = new Program.RoamLookPrim(new Vector3(31.1f, 143.3f, 23.5f), new Vector3(0.8f, 0.8f, 0.8f), true);
+        var look = Program.RoamVisibleLookPoint(new[] { shaft, sphere }, shaft.Pos);
+        Assert.InRange(look.Z, 22.6f, 23.9f);          // up toward the sphere, not the root at 21.6
+        Assert.InRange(look.X, 31.0f, 31.2f);
+        Assert.InRange(look.Y, 143.2f, 143.4f);
+        Assert.Equal(shaft.Pos, Program.RoamVisibleLookPoint(Array.Empty<Program.RoamLookPrim>(), shaft.Pos));
+
+        var me = new Vector3(34.5f, 141.5f, 21.1f);
+        var poi = new Program.RoamStopPoi(pillar.x, pillar.y, 21.6f, "Kensington Pillar with sphere", Program.RoamPoiFeature, 2.3f, UUID.Random(), 0.4f);
+        var first = Program.RoamFirstLook(poi, look, me, null, maxUpDeg: Program.RoamStopLookMaxUpDeg);
+        Assert.NotNull(first);
+        Assert.Equal("Kensington Pillar with sphere", first!.Value.Name);
+        Assert.InRange(first.Value.Pos.Z, 22.6f, 23.9f);
+        // a sphere well above the eyes from a close stop is clamped to a natural up angle, still toward the pillar
+        var high = new Vector3(31.1f, 143.3f, 28f);
+        var clamped = Program.RoamClampLookPitch(me, high, Program.RoamStopLookMaxUpDeg, Program.RoamStopLookMaxDownDeg);
+        Assert.True(clamped.Z < high.Z - 0.5f);
+        Assert.Equal(high.X, clamped.X);
+        Assert.Equal(high.Y, clamped.Y);
+        Assert.True(Program.RoamLookPitchOk(me, clamped, Program.RoamStopLookMaxUpDeg, Program.RoamStopLookMaxDownDeg));
+        Assert.False(Program.RoamLookPitchOk(me, high, Program.RoamStopLookMaxUpDeg, Program.RoamStopLookMaxDownDeg));
+
+        float? Terrain(float x, float y) => 20.28f;
+        var regs = Region(Terrain);
+        var rej = new Program.RoamRejectCounts();
+        var cands = Program.RoamSelectTargets(from, 40f, 21.1f, regs, null, null, rej, keep: 200, pois: new[] { poi }, from: from);
+        if (rej.Get(Program.RoamRejPoiFar) <= 0)
+            Assert.Fail($"poi_far=0 considered={rej.Considered} kept={cands.Count} rejects={rej} cands={string.Join(" | ", cands.Take(5).Select(c => c.Why + " " + (c.Poi?.Name ?? "")))}");
+        Assert.NotEmpty(cands);
+        Assert.All(cands, c =>
+        {
+            if (c.Poi is { } q && q.Name.Contains("Pillar", StringComparison.Ordinal))
+                Assert.True(Program.RoamStopOnApproachSide(from, (c.X, c.Y), pillar));
+        });
+        // the live far-side dest would have been considered a stop near the pillar, but is now rejected
+        Assert.DoesNotContain(cands, c => Math.Abs(c.X - farStop.x) < 0.4 && Math.Abs(c.Y - farStop.y) < 0.4);
+    }
+
+    // ---- 10:55: pillar base / side wall is an obstacle; arrived-short backs off -----------------
+    [Fact]
+    public void Live_10_55_pillar_plinth_and_side_wall_are_caught_and_a_short_arrival_backs_off()
+    {
+        // a 1 m-high, 2 m-wide plinth used to be skipped as a "floor" (level top, within 2 m of the avatar)
+        Assert.False(Program.RoamFloorIsWalkableStep(21.28f, 20.28f, 20.28f));
+        Assert.True(Program.RoamFloorIsWalkableStep(20.48f, 20.28f, 20.28f)); // 0.2 m plaza slab
+        Assert.True(Program.RoamFloorIsWalkableStep(20.28f + 0.5f, 20.28f + 0.3f, 20.28f)); // a step she can walk onto
+
+        var from = G(58.8f, 155.2f);     // start of leg 5
+        var dest = G(32.8f, 149.0f);     // planned stop, 1.9 m from Kensington Pillar 2
+        var arrived = G(31.8f, 148.7f);  // 1.0 m past/short, pressed in
+        var pillar = G(31.1f, 148.0f);
+        Assert.True(Program.RoamArrivedPressedIntoWall(1.0f, 0.2f));
+        Assert.False(Program.RoamArrivedPressedIntoWall(0.2f, 0.2f));
+        Assert.False(Program.RoamArrivedPressedIntoWall(1.0f, 1.2f));
+        var back = Program.RoamBackoffAlongApproach(arrived, from, dest);
+        // back along the approach is east, away from the pillar / corner, not further into it
+        Assert.True(back.x > arrived.x);
+        Assert.True(Dist(back, pillar) > Dist(arrived, pillar));
+
+        // a wall just beside a straight west path: height check used to pass, prim-obstacle sides now fail
+        float? Terrain(float x, float y) => 20.28f;
+        var wall = new Program.RoamObstacle(24f, 100.55f, 36f, 101.4f, 20.28f, 23.5f);
+        var regs = Region(Terrain, obstacles: new[] { wall });
+        var a = G(40f, 100f);
+        var b = G(20f, 100f);
+        Assert.False(Program.RoamPathSidesClear(regs, a, b, 21.1f));
+        Assert.True(Program.RoamPathSidesClear(Region(Terrain), a, b, 21.1f));
+
+        // a stop in a corner (two walls 0.8 m away) is wall_clearance
+        var wallS = new Program.RoamObstacle(20f, 20f, 40f, 32.0f, 20.28f, 24f); // south wall, top edge y=32
+        var wallW = new Program.RoamObstacle(20f, 20f, 32.0f, 40f, 20.28f, 24f); // west wall, right edge x=32
+        var corner = G(32.8f, 32.8f);
+        var gCorner = corner;
+        // local 32.8, 32.8 is 0.8 m from both walls
+        var regsC = Region(Terrain, obstacles: new[] { wallS, wallW });
+        Assert.Equal(Program.RoamRejWallClear, Program.RoamStopClearWhy(regsC, gCorner.x, gCorner.y, 20.28f, 21.1f));
     }
 }

@@ -430,7 +430,7 @@ public static partial class Program
         // 17:09 Xaara: the roam stopped at its first plan while the reply said "roam on". Wait for the start plan (a few
         // seconds) and say so when it ended there.
         var started = roamTask;
-        await Task.WhenAny(started, Task.Delay(RoamStartWaitMs));
+        await Task.WhenAny(started, Task.Delay(Jitter.Of(RoamStartWaitMs)));
         if (started.IsCompleted) return $"roam NOT running: it stopped at the start: {roamLastLog}";
         return $"roam on, radius {radius:F0} m (watching [roam] lines; 'roam status' / 'roam off')";
     }

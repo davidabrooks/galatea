@@ -186,7 +186,7 @@ public static partial class Program
             loginPasswordCache,
             fileRetries: LoginSecretsFileBackoffMs.Length,
             LoginSecretsFileBackoffMs,
-            ms => { try { System.Threading.Thread.Sleep(ms); } catch { } });
+            ms => { try { System.Threading.Thread.Sleep(Jitter.Of(ms)); } catch { } });
         if (r.Ok)
         {
             if (r.Source == "cache")
@@ -773,7 +773,7 @@ public static partial class Program
                         // gets a "still running" reply; the command continues and its late result is logged as [cmd-late].
                         var cmdLine = line.Trim();
                         var exec = Task.Run(() => { ExplicitCmd.Value = true; return Exec(cmdLine); }); // operator socket = explicit (MaturityPref.cs)
-                        if (await Task.WhenAny(exec, Task.Delay(CmdReplyCap)) == exec)
+                        if (await Task.WhenAny(exec, Task.Delay(Jitter.Of(CmdReplyCap))) == exec)
                         {
                             try { resp = await exec; }
                             catch (Exception ex) { resp = "error: " + ex.Message; }

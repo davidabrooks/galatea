@@ -670,7 +670,7 @@ public static class Webhook
         int? lastStatus = null; string lastErr = null;
         for (int attempt = 0; attempt < RetryBackoffMs.Length; attempt++)
         {
-            if (RetryBackoffMs[attempt] > 0) await Task.Delay(RetryBackoffMs[attempt]);
+            if (RetryBackoffMs[attempt] > 0) await Task.Delay(GalatayText.Jitter.Of(RetryBackoffMs[attempt]));
             (lastStatus, lastErr) = await PostOnce(url, key, body);
             if (lastStatus is >= 200 and < 300) { ClearPostError(); return (lastStatus, null); }
             bool more = attempt < RetryBackoffMs.Length - 1 && RetriableStatus(lastStatus);

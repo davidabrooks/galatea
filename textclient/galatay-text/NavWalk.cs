@@ -119,7 +119,7 @@ public static partial class Program
             int gen = Interlocked.Increment(ref walkStopGen);
             _ = Task.Run(async () =>
             {
-                await Task.Delay(WalkStopHoldMs);
+                await Task.Delay(Jitter.Of(WalkStopHoldMs));
                 if (gen != Volatile.Read(ref walkStopGen)) return;
                 var mm = client.Self.Movement;
                 WalkApplyFlags(WalkStopFlags(mm.AgentControls, hold: false)); mm.SendUpdate(true);

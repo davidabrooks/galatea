@@ -252,7 +252,7 @@ public static partial class Program
     {
         readonly string label; public LiveGestureIo(string label) { this.label = label; }
         public DateTime Now => DateTime.Now;
-        public Task Delay(int ms, CancellationToken ct) => Task.Delay(ms, ct);
+        public Task Delay(int ms, CancellationToken ct) => Task.Delay(Jitter.Of(ms), ct);
         public bool AnimPlaying(UUID id) => client.Self.SignaledAnimations.ContainsKey(id);
         public bool AnimSeenSince(UUID id, DateTime t) => animStartSeenAt.TryGetValue(id, out var at) && at >= t;
         public void AnimStart(UUID id) { gestureAnimUntil[id] = DateTime.MaxValue; client.Self.AnimationStart(id, true); }
@@ -329,7 +329,7 @@ public static partial class Program
     // load the not yet decoded ones, 4 at a time, within a time budget
     static async Task<int> GestureLoadAll(IEnumerable<GestureItem> items, TimeSpan budget, CancellationToken ct)
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(budget);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(Jitter.Of(budget));
         int n = 0; using var gate = new SemaphoreSlim(4);
         var tasks = items.Where(x => x.Asset != UUID.Zero && !gestureDefs.ContainsKey(x.Asset)).Select(async x =>
         {

@@ -300,7 +300,7 @@ public static partial class Program
                     });
                 }
             }
-            _ = Task.Run(async () => { await Task.Delay(TypingMax); if (gen == typingGen && typingOn) TypingStop("90 s without a reply"); });
+            _ = Task.Run(async () => { await Task.Delay(Jitter.Of(TypingMax)); if (gen == typingGen && typingOn) TypingStop("90 s without a reply"); });
         }
         catch (Exception ex) { Log("typing", "start error: " + ex.Message); }
     }

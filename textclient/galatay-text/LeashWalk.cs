@@ -176,7 +176,7 @@ partial class Program
                     leashLat.HolderStopped(); leashLat.HolderMoved(now);
                     holderMotionAt = now; holderDelayMs = LeashReactionDelayMs(Random.Shared.NextDouble());
                     var d = holderDelayMs;
-                    _ = Task.Run(async () => { await Task.Delay(d); try { LeashWalkStep($"he moved, after {d} ms"); } catch { } if (!leashDriving) leashLat.HolderStopped(); });
+                    _ = Task.Run(async () => { await Task.Delay(Jitter.Of(d)); try { LeashWalkStep($"he moved, after {d} ms"); } catch { } if (!leashDriving) leashLat.HolderStopped(); });
                 } }
             else { holderSlowSince ??= now; holderMotionAt = null; if (was) leashLat.HolderStopped(); if (leashDriving) LeashWalkStep("he slowed"); }
         }

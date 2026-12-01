@@ -392,7 +392,7 @@ public static partial class Program
             WatchDoorRead(d, d.LastTouch);
         }
         // Fixed short delay then GO — do not wait for every leaf; one opening is enough to pass
-        await Task.Delay(DoorThroughDelayMs, ct);
+        await Task.Delay(Jitter.Of(DoorThroughDelayMs), ct);
         // standing at the door (start of a walk): stay until a leaf has actually swung (or waitOpenMs after the touch)
         var tw = DateTime.Now.AddMilliseconds(-DoorThroughDelayMs);
         while (waitOpenMs > 0 && (DateTime.Now - tw).TotalMilliseconds < waitOpenMs && !need.Any(n => DoorState(n.d).open)) await Task.Delay(Jitter.Of(100), ct);

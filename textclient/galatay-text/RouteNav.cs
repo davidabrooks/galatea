@@ -739,7 +739,7 @@ public static partial class Program
             if (shut.Count > 0) await EnsureDoorsOpen(shut, ct, DoorPreOpenWaitFor(dist));
         }
         int rest = h.Ms - (int)(DateTime.Now - t0).TotalMilliseconds;
-        if (rest > 0) await Task.Delay(rest, ct);
+        if (rest > 0) await Task.Delay(Jitter.Of(rest), ct);
         var took = (DateTime.Now - t0).TotalSeconds;
         RLogR($"{o.Label}: DOOR HOLD done after {took:F1} s, walking on");
         return took;

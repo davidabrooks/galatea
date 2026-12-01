@@ -81,7 +81,7 @@ public static partial class Program
         {
             foreach (var (wait, at) in new[] { (2000, "2 s"), (3000, "5 s") })
             {
-                await Task.Delay(wait);
+                await Task.Delay(Jitter.Of(wait));
                 if (gen != Volatile.Read(ref sitEndGen) || client.Self.SittingOn != 0) return;
                 StopSeatLingerers($"re-check {at} after standing", srcs, anims, false, recheck: true);
             }

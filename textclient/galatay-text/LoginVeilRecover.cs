@@ -140,7 +140,7 @@ public static partial class Program
             }
             catch (OperationCanceledException) { break; }
             catch (Exception ex) { Log("login-veil", $"veil on at login, try {t} failed: " + ex.GetBaseException().Message); }
-            try { await Task.Delay(VeilRecover.RetryDelayMs(t), ct); } catch { break; }
+            try { await Task.Delay(Jitter.Of(VeilRecover.RetryDelayMs(t)), ct); } catch { break; }
         }
         Log("login-veil", $"veil NOT on at login after {VeilRecover.LoginVeilOnTries} tries: the body pieces are re-sent by login-cover");
         return false;

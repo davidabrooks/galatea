@@ -75,7 +75,7 @@ public static partial class Program
             if (v is not double sv) { Log("height", $"footwear {feet} pressed: no saved hover applied ({(kind != "stand" || client.Self.SittingOn != 0 ? "not standing" : "none saved")})"); return; }
             var r = await PostHover(sv, $"footwear {feet} pressed: saved hover for it");
             Log("height", $"footwear {feet} pressed: saved hover {I(sv)} applied ({r.info}); the measuring check runs once the fit is verified");
-            await Task.Delay(FootwearFitTimeoutMs);
+            await Task.Delay(Jitter.Of(FootwearFitTimeoutMs));
             if (!LoggedIn || client.Self.SittingOn != 0 || hoverSvc.PoseNow().kind != "stand") return;
             var saved = LoadFootwearHovers(); if (!saved.TryGetValue(feet, out var sv2)) return;
             if (FootwearTimeoutReapply(feet, FootwearKeyNow(), feetSvc.VerifiedFeet, EffectiveHoverNow(), sv2))

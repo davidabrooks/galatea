@@ -103,7 +103,7 @@ internal static class EvoxHide
         {
             var v = await get(); if (v != null || i >= tries - 1) return v;
             if (i % 8 == 0) { try { poke?.Invoke(); } catch { } }
-            await Task.Delay(ms);
+            await Task.Delay(Jitter.Of(ms));
         }
     }
     internal const int NoHeadWaitMs = 2500;
@@ -342,7 +342,7 @@ public static partial class Program
             if (!await evoxGate.WaitAsync(Jitter.Of(5000))) { Log("login-veil", $"evox prep: HUD gate busy at {At()}"); return false; }
             try
             {
-                using var cts = new CancellationTokenSource(EvoxHide.PrepTimeoutMs); var ct = cts.Token;
+                using var cts = new CancellationTokenSource(Jitter.Of(EvoxHide.PrepTimeoutMs)); var ct = cts.Token;
                 var item = evoxHudItemCache ??= EvoxHide.HudRecord(EvoxHudItem, client.Self.AgentID);   // no fetch: it hung 15 s at login
                 // 15:49 login: attach-to-seen took 5.3 s; send it now, from the known id, while the head and outfit are still coming
                 if (!WornPrims().Any(p => AttachItemId(p) == EvoxHudItem)) { client.Appearance.Attach(item, AttachmentPoint.Default, false); Log("login-veil", $"evox prep try 1: HUD attach sent at {At()} (before the head)"); }

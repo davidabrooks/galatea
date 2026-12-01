@@ -79,7 +79,7 @@ wait_hydrated() {
       say "no copy-in status file; uptime past ${GT_AUTOSTART_NOSTATUS_S:-600} s: treating the disk as restored"; return 0; fi
     (( noted )) || { say "waiting for the box-store copy-in to finish before checking the deliberate-stop marker"; noted=1; }
     (( SECONDS - t0 >= limit )) && return 1
-    sleep "${GT_AUTOSTART_POLL_S:-5}"
+    sleep "$(jitter "${GT_AUTOSTART_POLL_S:-5}")"
   done
   (( noted )) && say "copy-in finished after $(( SECONDS - t0 )) s"
   return 0

@@ -26,7 +26,7 @@ public static partial class Program
         try
         {
             client.Parcels.RequestParcelProperties(sim, y + 0.5f, x + 0.5f, y - 0.5f, x - 0.5f, seq, false);
-            if (await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)) == tcs.Task) return tcs.Task.Result;
+            if (await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(timeoutMs))) == tcs.Task) return tcs.Task.Result;
             return null;
         }
         finally { client.Parcels.ParcelProperties -= H; }

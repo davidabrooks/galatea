@@ -14,7 +14,7 @@ public static class CofRetry
     public static async Task<string> Run(Func<CancellationToken, Task<string>> op, CancellationToken ct, int tries = 20, int delayMs = 3000,
         Func<int, CancellationToken, Task> delay = null)
     {
-        delay ??= (ms, c) => Task.Delay(ms, c);
+        delay ??= (ms, c) => Task.Delay(Jitter.Of(ms), c);
         string r = null;
         for (int i = 1; i <= Math.Max(1, tries); i++)
         {

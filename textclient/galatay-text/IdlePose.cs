@@ -427,7 +427,7 @@ public static partial class Program
         {
             try
             {
-                await Task.Delay((int)StuckSitWaitMs);
+                await Task.Delay(Jitter.Of((int)StuckSitWaitMs));
                 var after = SelfAnims().ToList();
                 aoForceSitInferred = PoseEvidence.ForceSitAfterPress(after, client.Self.SittingOn != 0, AoSitIdsNow(), AoStandIdsNow(), AoUnclassifiedNow(after).Count);
                 aoLastPressReport = PoseEvidence.ForceSitReport(aoForceSitInferred, before, after);
@@ -632,7 +632,7 @@ public static partial class Program
                 // the AO may start its held force sit after the reset: re-check, and stand (toggle off) if a learned AO sit plays
                 foreach (var ms in LoginAoRecheckDelaysMs)
                 {
-                    await Task.Delay(ms);
+                    await Task.Delay(Jitter.Of(ms));
                     if (!LoginAoRecheckNeeded(LoggedIn, AoSitReallyOn(), client.Self.SittingOn != 0, idlePosed != null)) continue;
                     Log("idlepose", "login recheck: AO sit playing after the login reset: " + await AoGroundSitEnsureOff("login recheck"));
                 }
@@ -776,7 +776,7 @@ internal static class GroundSitEntry
         !poseSeen ? FallbackHoverDelayMs : Math.Max(HoverSettleMs, (int)Math.Ceiling(Hover.HoverCheckSettleSec * 1000 + 200 - msSincePostureChange));
     internal static async Task<Result> Run(IGroundSitSteps s, Func<int, Task> delay = null)
     {
-        delay ??= ms => Task.Delay(ms);
+        delay ??= ms => Task.Delay(Jitter.Of(ms));
         var (ok, pick) = await s.PreSelectPose();
         if (!ok) return new(false, pick, null, null, false, 0, null);
         var sit = await s.SitDown();

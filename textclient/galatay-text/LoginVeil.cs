@@ -104,7 +104,7 @@ internal static class LoginVeil
         if (earsAndLashes != null)
         {
             Task t; try { t = earsAndLashes(); } catch { t = Task.CompletedTask; }
-            try { await Task.WhenAny(t, Task.Delay(earsMaxMs)); } catch { }
+            try { await Task.WhenAny(t, Task.Delay(Jitter.Of(earsMaxMs))); } catch { }
         }
         if (collar != null) { try { await collar(); } catch { } }
     }
@@ -133,8 +133,8 @@ internal static class LoginVeil
         // still fully dressed; the hair wave goes right before the veil, so the bald moment is the veil bake only (~1 s).
         // Ears and lashes (EvoX head faces) are hidden through the head's HUD, capped so a stuck HUD never holds the logout.
         // 2026-10-31 15:27 relog (David): the collar must go FIRST; the 8 s ear/lash HUD step ran before it. Collar, then ears/lashes.
-        if (collarStealth != null) { try { await Task.WhenAny(collarStealth(), Task.Delay(collarMaxMs)); } catch { } }
-        if (hideHeadFaces != null) { try { await Task.WhenAny(hideHeadFaces(), Task.Delay(hideHeadFacesMaxMs)); } catch { } }
+        if (collarStealth != null) { try { await Task.WhenAny(collarStealth(), Task.Delay(Jitter.Of(collarMaxMs))); } catch { } }
+        if (hideHeadFaces != null) { try { await Task.WhenAny(hideHeadFaces(), Task.Delay(Jitter.Of(hideHeadFacesMaxMs))); } catch { } }
         // 15:31:45 logout: hair, teeth and earrings floated alone at the end (observers get their kills late), so they still come off
         // before the veil and the head / clothes stash.
         if (Gone("after the collar / ear-lash steps")) return false;
@@ -151,7 +151,7 @@ internal static class LoginVeil
             int d = VeilRecover.RetryDelayMs(tries, veilRetryBaseMs);
             if (!VeilRecover.RetryDue(sw.ElapsedMilliseconds, d, veilRetryBudgetMs)) break;
             try { veilRetry?.Invoke(tries + 1, d); } catch { }
-            await Task.Delay(d);
+            await Task.Delay(Jitter.Of(d));
             if (Gone("before a veil retry")) return false;
             tries++; ok = await veilOn();
             if (!ok && Gone("during a veil retry")) return false;
@@ -669,7 +669,7 @@ public static partial class Program
         {
             using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // the login veil's COF reads and links: priority lane
             string why = "?"; bool off = true, revealed = false;
-            using var cts = new CancellationTokenSource(LoginVeilLoopMaxMs); var ct = cts.Token;
+            using var cts = new CancellationTokenSource(Jitter.Of(LoginVeilLoopMaxMs)); var ct = cts.Token;
                         var pre = stash.GroupBy(x => x.Item).ToDictionary(g => g.Key, g => FetchItemRO(g.Key, ct));   // every stash item fetched once, in parallel, up front
             List<UUID> veilLinks = null;
             try
@@ -747,7 +747,7 @@ public static partial class Program
                     if (rel && (veilLinks == null || veilLinks.Count == 0))
                     {
                         if (cofRefresh == null || cofRefresh.IsCompleted) cofRefresh = Task.Run(async () => { try { await RefreshCof(); } catch { } });
-                        try { await Task.WhenAny(cofRefresh, Task.Delay(LoginVeil.VeilLinksWaitMs, ct)); } catch { }
+                        try { await Task.WhenAny(cofRefresh, Task.Delay(Jitter.Of(LoginVeil.VeilLinksWaitMs), ct)); } catch { }
                         Log("login-veil", $"release: veil link ids {(veilLinks?.Count > 0 ? "read" : "still unknown (verified path)")} at +{(DateTime.Now - t0).TotalSeconds:F1} s");
                     }
                     if (rel) break;
@@ -802,7 +802,7 @@ public static partial class Program
     static async Task LoginVeilHoldForEvox(DateTime t0)
     {
         var p = evoxPrepTask; if (p.IsCompleted) return;
-        var t = DateTime.Now; var w = await Task.WhenAny(p, Task.Delay(EvoxHide.VeilHoldCapMs));
+        var t = DateTime.Now; var w = await Task.WhenAny(p, Task.Delay(Jitter.Of(EvoxHide.VeilHoldCapMs)));
         Log("login-veil", $"veil-off held {(DateTime.Now - t).TotalSeconds:F1} s for the EvoX HUD prep at +{(t - t0).TotalSeconds:F1} s: {EvoxHide.HoldOutcome(w == p, w == p && p.Result)}");
     }
 
@@ -908,7 +908,7 @@ public static partial class Program
             // the sim sends our new appearance (what other viewers see); the offsets are from the start of the veil-off step, now stated.
             Log("login-veil", $"veil off at {At()} (seen by others; veil-off step began at +{(tStart - t0).TotalSeconds:F1} s): {why} (links removed +{rmMs:F0} ms, bake POST answered +{bakeMs:F0} ms, "
                 + (confirmed ? $"sim appearance COF v{simBefore} -> v{simAttCof} at +{confMs:F0} ms)" : $"no sim appearance for a newer COF than v{simBefore} in {LoginVeil.ConfirmMaxSec:F0} s)"));
-            { var g = loginVeilGen; _ = Task.Run(async () => { await Task.Delay(EvoxHide.PostVeilRebakeMs); if (!EvoxHide.PostVeilRebakeDue(LoggedIn, g, loginVeilGen)) return;
+            { var g = loginVeilGen; _ = Task.Run(async () => { await Task.Delay(Jitter.Of(EvoxHide.PostVeilRebakeMs)); if (!EvoxHide.PostVeilRebakeDue(LoggedIn, g, loginVeilGen)) return;
                 try { Log("login-veil", $"post-veil-off safeguard at {At()}: {await ForceRebakeCmd()}"); } catch (Exception ex) { Log("login-veil", "post-veil-off safeguard failed: " + ex.GetBaseException().Message); } }); }
             // read-back AFTER the bake request: only if the link is somehow still there, redo the verified slow path
             var (kids, ok) = await ReadFolderTimed(cofId, ct, 6000);

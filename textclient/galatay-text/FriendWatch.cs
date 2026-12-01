@@ -55,7 +55,7 @@ public static partial class Program
     // check his status (friend list + those notices, or ask the server) and wake if he is on. Same 10-min debounce.
     static async Task GalateaLoginCheck(int gen)
     {
-        await Task.Delay(LoginBaseline);
+        await Task.Delay(Jitter.Of(LoginBaseline));
         if (gen != loginGen || !LoggedIn) return;
         bool On() => davidOnline || client.Friends.FriendList.TryGetValue(DavidAgent, out var f) && f.IsOnline;
         if (!On()) { try { client.Friends.RequestOnlineNotification(DavidAgent); } catch { } await SimPace.Until(On, 3000); }   // ends on the online notification
@@ -101,7 +101,7 @@ public static partial class Program
     {
         _ = Task.Run(async () =>
         {
-            await Task.Delay(delay);
+            await Task.Delay(Jitter.Of(delay));
             var kind = simulated ? "david_login_test" : "david_login";
             if (!LoggedIn) { Log("friendwatch", $"{kind}: I'm not logged in any more, no wake"); return; }
             if (!simulated && !davidOnline) { Log("friendwatch", $"{kind}: he went offline again within {delay.TotalSeconds:F0} s, no wake"); return; }

@@ -314,7 +314,7 @@ public static partial class Program
             else rs.last_status = $"{now:HH:mm:ss} offline (reconnect pending)";
             var wait = rs.fast ? 15000 : 60000;
             if (now < rs.earliest_return) wait = (int)Math.Clamp((rs.earliest_return - now).TotalMilliseconds + 500, 1000, wait);
-            await Task.Delay(wait, ct);
+            await Task.Delay(Jitter.Of(wait), ct);
         }
     }
 
@@ -457,7 +457,7 @@ public static partial class Program
                 {
                     var d = EmbeddedReloginDelayAfterFailure(n, kicked, afterFork, lastResult);
                     Log("disconnect", $"auto-relogin {n}/{EmbeddedReloginMax} in {d.TotalSeconds:F0} s (MCP connector: no supervisor relaunch)");
-                    await Task.Delay(d);
+                    await Task.Delay(Jitter.Of(d));
                     string Decide() => EmbeddedReloginDecision(DeliberateStopRequested(), LoggedIn, gen, Interlocked.Read(ref reloginGen), loginGate.CurrentCount == 0);
                     var go = Decide();
                     for (int waited = 0; go.StartsWith("wait", StringComparison.Ordinal) && waited < EmbeddedReloginWaitMaxSec; waited += EmbeddedReloginWaitStepSec)
@@ -506,7 +506,7 @@ public static partial class Program
         RLog($"disconnected by region restart/shutdown ({reason}: {message}); logging in to 'home' in {delay.TotalMinutes:F0} min (try {reconnectTries}/3)");
         _ = Task.Run(async () =>
         {
-            try { await Task.Delay(delay, cts.Token); } catch { return; }
+            try { await Task.Delay(Jitter.Of(delay), cts.Token); } catch { return; }
             startOverride = "home";
             var r = await LoginAsync();
             RLog($"reconnect: {r}");

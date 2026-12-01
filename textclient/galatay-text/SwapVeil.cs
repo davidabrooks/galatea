@@ -203,7 +203,7 @@ public static partial class Program
                     run.Detach.Where(d => worn.Contains(d.Item)).Select(d => d.Name).ToList(), bake, (DateTime.Now - changedAt).TotalSeconds, failed ? null : (end - run.T0).TotalSeconds, failed);
             }
             return await SwapVeil.OffAfter(
-                () => SwapVeil.WaitSettled(Now, Sample, () => Task.Delay(TimeSpan.FromSeconds(SwapVeil.TickSec)), silent, w => Log("swap-veil", w)),
+                () => SwapVeil.WaitSettled(Now, Sample, () => Task.Delay(Jitter.Of(TimeSpan.FromSeconds(SwapVeil.TickSec))), silent, w => Log("swap-veil", w)),
                 async (why, timedOut) =>
                 {
                     var (ok, msg) = await SwapVeilTakeOff(run.Id, run.Item, run.CofId);

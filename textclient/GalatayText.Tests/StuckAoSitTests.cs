@@ -55,7 +55,7 @@ public class StuckAoSitTests
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(rel, @"AoGroundSitToggle\("));      // one press, no loop
         Assert.DoesNotContain("while", rel); Assert.DoesNotContain("for (", rel); Assert.DoesNotContain("StopAnim", rel); Assert.DoesNotContain("stop_animations", rel);
         var ip = Src("IdlePose.cs"); var tog = ip[ip.IndexOf("static async Task<string> AoGroundSitToggle(")..]; tog = tog[..tog.IndexOf("// 2026-10-23 (David): before a kneel")];
-        Assert.Contains("Task.Delay((int)StuckSitWaitMs)", tog); Assert.Equal(11000, Program.StuckSitWaitMs);   // the toggle itself waits ~11 s and re-reads the animations (2026-10-28)
+        Assert.Contains("Task.Delay(Jitter.Of((int)StuckSitWaitMs))", tog); Assert.Equal(11000, Program.StuckSitWaitMs);   // the toggle itself waits ~11 s and re-reads the animations (2026-10-28; +0..25% jitter since 2026-11-30)
         Assert.Contains("StuckSitNewLogin();", Src("LoginJoin.cs"));                                       // a new login re-arms the single press
         var ph = Src("PoseHover.cs"); var chk = ph[ph.IndexOf("async Task<string> PoseHoverCheck(")..];
         Assert.Contains("StuckSitReleaseOk(kind, why, requestWhy,", chk);

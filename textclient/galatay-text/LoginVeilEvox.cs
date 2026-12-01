@@ -158,7 +158,7 @@ public static partial class Program
     {
         if (!LoggedIn) return (null, null, "not logged in");
         if (!await evoxGate.WaitAsync(20000)) return (null, null, "busy");
-        bool attached = false; InventoryItem item = null;
+        bool attached = false; InventoryItem item = null; DateTime? hudSeenAt = null;
         try
         {
             // 2026-10-31 15:27:57: "head not worn" 3 s after the veil-off with the head (by item id) worn since +4 s: its prims were
@@ -175,6 +175,7 @@ public static partial class Program
                 attempt++;
                 var hud = WornPrims().FirstOrDefault(p => AttachItemId(p) == EvoxHudItem);
                 if (hud != null && evoxHudOursWorn) attached = true;
+                if (hud != null && hudSeenAt == null) hudSeenAt = DateTime.MinValue;   // worn before this step: long settled
                 DateTime noHeadAt = DateTime.MinValue;
                 EventHandler<ChatEventArgs> onChat = (s2, e) =>
                 {
@@ -187,7 +188,7 @@ public static partial class Program
                     {
                         if (item == null) return (before, before, "EvoX HUD not in inventory");
                         client.Appearance.Attach(item, AttachmentPoint.Default, false); attached = true;
-                        hud = await WaitWornItem(EvoxHudItem, 15000, cts.Token); if (hud == null) { notes.Add($"try {attempt}: HUD did not attach"); goto next; }
+                        hud = await WaitWornItem(EvoxHudItem, 15000, cts.Token); if (hud != null) hudSeenAt = DateTime.Now; if (hud == null) { notes.Add($"try {attempt}: HUD did not attach"); goto next; }
                         // its scripts start and handshake with the head; the failure line comes ~2 s after the attach
                         for (int i = 0; i < 10 && noHeadAt == DateTime.MinValue; i++) await Task.Delay(200, cts.Token);
                     }
@@ -216,8 +217,22 @@ public static partial class Program
         catch (Exception ex) { return (null, null, "failed: " + ex.GetBaseException().Message); }
         finally
         {
-            if (attached && item != null) { try { await Task.Delay(300); client.Appearance.Detach(item); } catch { } evoxHudOursWorn = false; }
+            if (attached && item != null) { try { await EvoxHudSettleBeforeDetach(hudSeenAt); await Task.Delay(300); client.Appearance.Detach(item); } catch { } evoxHudOursWorn = false; }
             evoxGate.Release();
+        }
+    }
+
+    /// <summary>2026-11-30 16:02:56 logout: the HUD rezzed in the same second the step hit its cap and was detached 0.3 s later; the sim answered
+    /// "Cannot create requested inventory" (its save-back). Wait until our HUD has been worn EvoxHudSettleMs (or up to EvoxHudSeenWaitMs for it to show).</summary>
+    static async Task EvoxHudSettleBeforeDetach(DateTime? knownSeenAt)
+    {
+        var t = DateTime.Now; DateTime? seenAt = knownSeenAt;
+        while (true)
+        {
+            if (seenAt == null && WornPrims().Any(p => AttachItemId(p) == EvoxHudItem)) seenAt = DateTime.Now;
+            int w = VeilRecover.EvoxDetachWaitMs(seenAt is DateTime s0 ? (DateTime.Now - s0).TotalMilliseconds : null, (DateTime.Now - t).TotalMilliseconds);
+            if (w <= 0) break;
+            await Task.Delay(Math.Min(w, 250));
         }
     }
 

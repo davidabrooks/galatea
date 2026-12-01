@@ -105,14 +105,35 @@ public static partial class Program
         foreach (var p in plan) { var it = await FetchItemRO(p.Id, ct); if (it != null && !it.IsLink()) invs.Add(it); else Log("login-cover", $"'{p.Name}' {p.Id}: not returned by the inventory fetch, left to the library pass"); }
         foreach (var it in invs) client.Appearance.Attach(it, AttachmentPoint.Default, false);   // ATTACHMENT_ADD at the item's own saved point, in plan order
         var want = invs.Select(i => i.UUID).ToList();
-        while (!ct.IsCancellationRequested && LoggedIn && since() < 30)
+        // 2026-11-30 16:03:44 login: 12 Kay body pieces sent, none seen after 30 s, the base body showed until a manual outfit_wear 'Android'
+        // (16:04:06) re-sent them. Missing pieces are now sent again at +30 s and the outfit is worn again at +50 s (VeilRecover.CoverResendStep).
+        int reattaches = 0; bool reworn = false; var veilId = LoginVeilItem();
+        while (gen == loginCoverGen && LoggedIn)
         {
             var have = WornPrims().Select(AttachItemId).ToHashSet();
-            if (want.All(have.Contains)) { Log("login-cover", $"cover items on at +{since():F1} s: {string.Join("; ", invs.Select(i => i.Name))}"); return; }
-            await Task.Delay(300);
+            var missing = invs.Where(i => !have.Contains(i.UUID)).ToList();
+            if (missing.Count == 0) { Log("login-cover", $"cover items on at +{since():F1} s{(reattaches > 0 || reworn ? $" (after {(reworn ? "re-wearing the outfit" : $"{reattaches} re-send(s)")})" : "")}: {string.Join("; ", invs.Select(i => i.Name))}"); return; }
+            var outfit = lastNamedOutfit ?? currentOutfit;
+            var step = VeilRecover.CoverResendStep(since(), missing.Count, reattaches, reworn, OutfitChangeActive || outfitJob is { Running: true }, loginManualOutfit != null, !string.IsNullOrWhiteSpace(outfit), LoginVeilWorn(veilId));
+            if (step == VeilRecover.CoverStep.Reattach)
+            {
+                reattaches++;
+                Log("login-cover", $"after +{since():F1} s not seen: {string.Join("; ", missing.Select(i => i.Name))}: sending them again (re-send {reattaches})");
+                foreach (var it in missing) client.Appearance.Attach(it, AttachmentPoint.Default, false);
+            }
+            else if (step == VeilRecover.CoverStep.WearOutfit)
+            {
+                reworn = true;
+                Log("login-cover", $"after +{since():F1} s still not seen: {string.Join("; ", missing.Select(i => i.Name))}: wearing outfit '{outfit}' again (what fixed the 16:04 login by hand)");
+                _ = Task.Run(async () => { try { Log("login-cover", $"re-wear '{outfit}': " + (await WearOutfitWithHuds(outfit, keepColor: true)).Replace("\n", " | ")); } catch (Exception ex) { Log("login-cover", $"re-wear '{outfit}' failed: " + ex.GetBaseException().Message); } });
+            }
+            else if (step == VeilRecover.CoverStep.GiveUp)
+            {
+                Log("warn", $"login-cover: after +{since():F1} s still not seen: {string.Join("; ", missing.Select(i => i.Name))} (re-sent{(reworn ? ", outfit re-worn" : "")}; giving up)");
+                return;
+            }
+            await Task.Delay(500);
         }
-        var have2 = WornPrims().Select(AttachItemId).ToHashSet();
-        Log("login-cover", $"after +{since():F1} s not seen: {string.Join("; ", invs.Where(i => !have2.Contains(i.UUID)).Select(i => i.Name))} (the library add-missing pass still covers them)");
     }
 
     /// <summary>Attach the real head and the body set right at login (before the restore-settle wait). Returns the item ids requested.</summary>

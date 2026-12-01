@@ -255,7 +255,7 @@ public static partial class Program
             var (resume, why) = WanderResumeDecision(en, at, stop, reason, DateTime.Now);
             if (!resume) { WLog($"state file: {why}: staying off"); SaveWanderFlag(false, "stale flag after a deliberate stop"); return; }
             WLog($"state file: {why}: auto-resume in 45 s");
-            await Task.Delay(Jitter.Of(45000), cts.Token); // let sit_home / objects settle
+            await SimPace.Settle(45000, cts.Token); // let sit_home / objects settle
             // the AO guard in StartWander may refuse while the AO comes back after login; re-check (never touches the HUD)
             for (int attempt = 1; attempt <= 5; attempt++)
             {
@@ -265,7 +265,7 @@ public static partial class Program
                 WLog($"auto-resume after {ctx} (state flag on){(attempt > 1 ? $", attempt {attempt}" : "")}");
                 var r = StartWander("auto-resume after " + ctx);
                 if (!r.StartsWith("refused: AO")) return;
-                if (attempt < 5) { WLog("auto-resume: AO not active yet; re-checking in 30 s"); await Task.Delay(Jitter.Of(30000), cts.Token); }
+                if (attempt < 5) { WLog("auto-resume: AO not active yet; re-checking when it is on (30 s at most)"); await SimPace.Until(() => AoStateNow().active, 30000, cts.Token); }
                 else { WLog("auto-resume gave up: AO still not active after 5 checks (flag kept; 'wander start' when the AO is on)"); SaveWanderFlag(true, "auto-resume waiting for the AO"); }
             }
         }
@@ -365,7 +365,7 @@ public static partial class Program
         wanderResumeAfterRestart = false;
         _ = Task.Run(async () =>
         {
-            await Task.Delay(Jitter.Of(10000));
+            await SimPace.Settle(10000);
             if (InWanderRegion && !WanderOn && !RestartActive) { WLog("resuming after the region restart return"); StartWander("resume after region restart"); }
             else WLog("not resuming after the restart return (not in Naberrie or already running)");
         });
@@ -857,7 +857,7 @@ public static partial class Program
         }
         var sitReq = DateTime.Now;
         var r = await Exec("sit " + c.p.ID);
-        await Task.Delay(Jitter.Of(1000), ct);
+        await UntilSeated(2000, ct);
         if (client.Self.SittingOn == 0) { MarkSeatFailed(c, "sit failed: " + r); await DressAfterSeatIfPending(); return false; }
         wLastSeat = c.p.ID; wSits++;
         if (boat) wOnBoatLocal = client.Self.SittingOn;
@@ -886,12 +886,12 @@ public static partial class Program
             try
             {
                 var pr = await SeatPose(c.p, c.name, sitReq, false, ct, preferPgSolo: true); menu = pr.Contains(" chose ");
-                if (pr.Contains(SkipSeatMarker)) { WLog($"'{c.name}': no clearly non-adult pose by name; standing up and skipping this seat for now"); StandFaceFirst(); await Task.Delay(Jitter.Of(1500), ct); MarkSeatFailed(c, "no clearly non-adult pose by name"); await DressAfterSeatIfPending(); return false; }
+                if (pr.Contains(SkipSeatMarker)) { WLog($"'{c.name}': no clearly non-adult pose by name; standing up and skipping this seat for now"); StandFaceFirst(); await UntilStood(1500, ct); MarkSeatFailed(c, "no clearly non-adult pose by name"); await DressAfterSeatIfPending(); return false; }
             }
             catch (OperationCanceledException) { throw; } catch (Exception ex) { WLog("POSE error: " + ex.GetBaseException().Message); }
         }
         if (info?.Special == "shower" && info.TouchChild != UUID.Zero && client.Self.SittingOn != 0)
-        { await Task.Delay(Jitter.Of(1500), ct); waterOn = TouchChildPrim(info.TouchChild, "shower water ON (valve)"); }
+        { await SimPace.Settle(1500, ct); waterOn = TouchChildPrim(info.TouchChild, "shower water ON (valve)"); }
         double changeAt = FirstPoseChangeAt(stay, menu, wRnd); bool changed = false;   // HomeSeats.cs: long soaks keep rotating
         try
         {
@@ -913,7 +913,7 @@ public static partial class Program
         finally
         {
             // water off before she stands (or whenever this sit ends while still seated)
-            if (waterOn && client.Self.SittingOn != 0) { TouchChildPrim(info.TouchChild, "shower water OFF (valve)"); waterOn = false; try { await Task.Delay(Jitter.Of(1000)); } catch { } }
+            if (waterOn && client.Self.SittingOn != 0) { TouchChildPrim(info.TouchChild, "shower water OFF (valve)"); waterOn = false; try { await SimPace.Settle(1000); } catch { } }
             else if (waterOn) WLog("shower: she was stood up before the valve could be turned off");
         }
         var sat = (DateTime.Now - t0).TotalSeconds;
@@ -1309,7 +1309,7 @@ public static partial class Program
         if (wanderPause != null) return false;
         var sitReq = DateTime.Now;
         var r = await Exec("sit " + c.p.ID);
-        await Task.Delay(Jitter.Of(1000), ct);
+        await UntilSeated(2000, ct);
         if (client.Self.SittingOn == 0) { MarkSeatFailed(c, "sit failed: " + r); return false; }
         wLastSeat = c.p.ID; wSits++;
         var stay = wRnd.Next(120, 241); // 120-240 s (was 60-120 s; doubled 2026-09-26 on David's request)
@@ -1321,7 +1321,7 @@ public static partial class Program
         try
         {
             var pr = await SeatPose(c.p, c.name, sitReq, false, ct, preferPgSolo: true); menu = pr.Contains(" chose ");
-            if (pr.Contains(SkipSeatMarker)) { WLog($"'{c.name}': no clearly non-adult pose by name; standing up and skipping this seat for now"); StandFaceFirst(); await Task.Delay(Jitter.Of(1500), ct); MarkSeatFailed(c, "no clearly non-adult pose by name"); return false; }
+            if (pr.Contains(SkipSeatMarker)) { WLog($"'{c.name}': no clearly non-adult pose by name; standing up and skipping this seat for now"); StandFaceFirst(); await UntilStood(1500, ct); MarkSeatFailed(c, "no clearly non-adult pose by name"); return false; }
         }
         catch (OperationCanceledException) { throw; } catch (Exception ex) { WLog("POSE error: " + ex.GetBaseException().Message); }
         double changeAt = FirstPoseChangeAt(stay, menu, wRnd); bool changed = false;   // HomeSeats.cs: long soaks keep rotating

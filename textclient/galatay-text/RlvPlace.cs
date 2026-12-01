@@ -144,7 +144,7 @@ public static partial class Program
             }
             if (d.leash != null && (d.leash.region == c.Network.CurrentSim?.Name || d.leash.mode == "leash")) LeashRestore(d.leash);   // Leash.cs
         }
-        _ = Task.Run(() => RlvRestoreRunAsync(doc, SessionUp, TryRestore, () => Task.Delay(Jitter.Of(2000)), RlvLog, Placement, RlvSaveState));
+        _ = Task.Run(() => RlvRestoreRunAsync(doc, SessionUp, TryRestore, () => SimPace.Settle(2000), RlvLog, Placement, RlvSaveState));
     }
 
     // @tpto:<global x>/<global y>/<z>=force

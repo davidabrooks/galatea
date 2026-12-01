@@ -83,7 +83,7 @@ public static partial class Program
         string what = $"'{t.p.Properties?.Name ?? "?"}'{(string.IsNullOrEmpty(t.p.Properties?.Description) ? "" : $" desc '{t.p.Properties.Description}'")} {t.p.ID}" +
                       (t.root != t.p ? $" (link of '{t.root.Properties?.Name ?? "?"}' {t.root.ID})" : "") + string.Format(CultureInfo.InvariantCulture, " at {0:F1} m", t.d);
         Log("door", "touched " + what);
-        await Task.Delay(Jitter.Of(2500));
+        await SimPace.Settle(2500);   // the door's swing time: stretches with server speed
         var pos1 = WorldPos(sim, t.p, out _); var rot1 = t.p.Rotation;
         double ang = Math.Acos(Math.Min(1.0, Math.Abs(Quaternion.Dot(rot0, rot1)))) * 2 * 180 / Math.PI;
         float mv = Vector3.Distance(pos0, pos1);
@@ -239,7 +239,7 @@ public static partial class Program
             for (int i = 0; i < 10; i++)
             {
                 await Task.Delay(Jitter.Of(300), ct); var dn = DoorNow();
-                if (MathF.Abs(dn.mv - before.mv) > 0.2f || Math.Abs(dn.ang - before.ang) > 5 || dn.ph != before.ph) { await Task.Delay(Jitter.Of(300), ct); break; }
+                if (MathF.Abs(dn.mv - before.mv) > 0.2f || Math.Abs(dn.ang - before.ang) > 5 || dn.ph != before.ph) { await SimPace.Settle(300, ct); break; }
             }
             var now = DoorNow();
             return DoorMoveOutcome(MathF.Abs(now.mv - before.mv), Math.Abs(now.ang - before.ang), before.ph, now.ph);
@@ -259,7 +259,7 @@ public static partial class Program
                 else if ((DateTime.Now - lastMove).TotalSeconds > 1.8) break;
             }
             client.Self.AutoPilotCancel();
-            await Task.Delay(Jitter.Of(300), ct);
+            await SimPace.Settle(300, ct);
             var after = DoorNow();
             bool moved = MathF.Abs(after.mv - before.mv) > 0.2f || Math.Abs(after.ang - before.ang) > 5 || after.ph != before.ph;
             return (DoorWalkOutcome(start, best, Prog()), moved);
@@ -314,14 +314,14 @@ public static partial class Program
             if (!through)
             {
                 Heard();
-                if (dlg == null && !OpenNow()) { var t = await Touch(); await Task.Delay(Jitter.Of(1200), ct); Note("touch again (menu? locked?)", t + (dlg != null ? ", a dialog came" : "") + Heard()); if (t != "nothing" && !through) { var (w, _) = await Walk(throughPt, 5); Note("walk through", w + Heard()); through = w.StartsWith("passed"); } }
+                if (dlg == null && !OpenNow()) { var t = await Touch(); await SimPace.Until(() => dlg != null, 1200, ct); Note("touch again (menu? locked?)", t + (dlg != null ? ", a dialog came" : "") + Heard()); if (t != "nothing" && !through) { var (w, _) = await Walk(throughPt, 5); Note("walk through", w + Heard()); through = w.StartsWith("passed"); } }
                 if (!through && dlg != null)
                 {
                     var d = dlg; int bi = PickDoorButton(d.ButtonLabels);
                     if (bi >= 0)
                     {
                         client.Self.ReplyToScriptDialog(d.Channel, bi, d.ButtonLabels[bi], d.ObjectID);
-                        await Task.Delay(Jitter.Of(1500), ct);
+                        await SimPace.Settle(1500, ct);
                         var (w, _) = await Walk(throughPt, 5);
                         Note($"dialog '{d.ButtonLabels[bi]}' -> walk through", (OpenNow() ? "door open, " : "no movement, ") + w + Heard());
                         through = w.StartsWith("passed");
@@ -338,7 +338,7 @@ public static partial class Program
                 var me = client.Self.SimPosition;
                 var back = me - n * 1.5f + side * lat;
                 AutoPilotTo(back);
-                for (int i = 0; i < 10 && HDist(client.Self.SimPosition, back) > 0.4f; i++) await Task.Delay(Jitter.Of(300), ct);
+                await SimPace.Until(() => HDist(client.Self.SimPosition, back) <= 0.4f, 3000, ct);   // ends when she is back
                 client.Self.AutoPilotCancel();
                 string t = OpenNow() ? "already open" : await Touch();
                 var (w, moved) = await Walk(throughPt - side * (lat * 0.6f), 6);   // aim across the opening: an oblique line

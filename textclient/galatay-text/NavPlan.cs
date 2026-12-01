@@ -602,7 +602,7 @@ public static partial class Program
         if (sub == "door" && a.Length >= 2)
         {
             var d = g.Doors.FirstOrDefault(d => d.Name.Equals(a[1], StringComparison.OrdinalIgnoreCase)); if (d == null) return $"no door '{a[1]}' (nav doors)";
-            if (a.Length >= 3 && a[2] == "touch") { var sim = Sim; var p = sim.ObjectsPrimitives.Values.FirstOrDefault(x => x != null && x.ID == d.Id); if (p == null) return "door not in view"; client.Self.Touch(p.LocalID); d.LastTouch = DateTime.Now; Log("door", $"touched nav door {d.Name} {d.Id} (explicit)"); await Task.Delay(Jitter.Of(2500)); }
+            if (a.Length >= 3 && a[2] == "touch") { var sim = Sim; var p = sim.ObjectsPrimitives.Values.FirstOrDefault(x => x != null && x.ID == d.Id); if (p == null) return "door not in view"; client.Self.Touch(p.LocalID); d.LastTouch = DateTime.Now; Log("door", $"touched nav door {d.Name} {d.Id} (explicit)"); await SimPace.Settle(2500); }
             return $"{d.Name}: {DoorState(d).how}";
         }
         if (sub is "plan" or "to")

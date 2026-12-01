@@ -58,7 +58,7 @@ public static partial class Program
         await Task.Delay(LoginBaseline);
         if (gen != loginGen || !LoggedIn) return;
         bool On() => davidOnline || client.Friends.FriendList.TryGetValue(DavidAgent, out var f) && f.IsOnline;
-        if (!On()) { try { client.Friends.RequestOnlineNotification(DavidAgent); } catch { } await Task.Delay(Jitter.Of(3000)); }
+        if (!On()) { try { client.Friends.RequestOnlineNotification(DavidAgent); } catch { } await SimPace.Until(On, 3000); }   // ends on the online notification
         if (gen != loginGen || !LoggedIn) return;
         if (!On()) { Log("friendwatch", $"galatea_login: {DavidName} is offline, no wake"); return; }
         davidOnline = true; if (davidOnlineAt == DateTime.MinValue) davidOnlineAt = DateTime.UtcNow;

@@ -39,7 +39,7 @@ def test_scanner_flags_literals_and_ignores_measured_waits(tmp_path):
 
 
 def test_check_reports_new_and_stale_entries(tmp_path):
-    root = _tree(tmp_path, 'await Task.Delay(1500, ct);\nawait Task.Delay(1500, ct);\n')
+    root = _tree(tmp_path, 'await Task.Delay(Jitter.Of(1500), ct);\nawait Task.Delay(Jitter.Of(1500), ct);\n')
     allow = tmp_path / 'allow.tsv'
     allow.write_text('textclient/galatay-text/X.cs\tTask.Delay(1500,ct)\t1\tkeep-human\tpause\n')
     p = ft.check(str(root), str(allow))
@@ -56,3 +56,22 @@ def test_every_allow_list_row_has_a_known_class_and_a_reason():
     for _, (_, rows) in ft.load_allow().items():
         for n, cls, why in rows:
             assert n > 0 and cls in ft.CLASSES and why.strip()
+
+
+def test_allow_listed_timers_must_carry_jitter(tmp_path):
+    """David 2026-11-30: a fixed timer that must stay gets random variance, never an exact constant interval."""
+    root = _tree(tmp_path, 'await Task.Delay(1500, ct);\nusing var c = new CancellationTokenSource(Jitter.Of(TimeSpan.FromSeconds(40)));\n',
+                 sh='sleep 5\nsleep "$(jitter 10)"\n')
+    allow = tmp_path / 'allow.tsv'
+    allow.write_text('textclient/galatay-text/X.cs\tTask.Delay(1500,ct)\t1\tkeep-poll\ttick\n'
+                     'textclient/galatay-text/X.cs\tnewCancellationTokenSource(TimeSpan.FromSeconds(40))\t1\tkeep-deadline\tdeadline\n'
+                     'textclient/run.sh\tsleep5\t1\tkeep-process\tgrace\n'
+                     'textclient/run.sh\tsleep10\t1\tkeep-process\tgrace\n')
+    p = ft.check(str(root), str(allow))
+    assert sorted(x.split(' in ')[0] for x in p) == ['UNJITTERED fixed timer Task.Delay(1500,ct)', 'UNJITTERED fixed timer sleep5']
+
+
+def test_jitter_wrappers_keep_the_allow_list_key():
+    assert ft._key('Task.Delay(Jitter.Of(Math.Min(15000, 2000 + 20 * n)), ct)') == 'Task.Delay(Math.Min(15000,2000+20*n),ct)'
+    assert ft._key('sleep "$(jitter 0.5)"') == 'sleep0.5'
+    assert ft._key('time.sleep(jitter(0.2))') == 'time.sleep(0.2)'

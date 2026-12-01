@@ -52,7 +52,7 @@ public static partial class Program
         {
             while (!shuttingDown)
             {
-                await Task.Delay(5000);
+                await Task.Delay(Jitter.Of(5000));
                 try { VisitorTick(); } catch (Exception ex) { Log("visitors", "tick error: " + ex.GetType().Name); }
             }
         }

@@ -51,7 +51,7 @@ public static partial class Program
             try { File.WriteAllText(HeartbeatFile, $"{DateTime.Now:o} pid {Environment.ProcessId} logged_in {LoggedIn} wander {(WanderOn ? "on" : "off")}\n"); } catch { }
             if (++n % 12 == 0 && WanderOn) SaveWanderFlag(true, "heartbeat (wander on)");
             if (n % 720 == 0) Log("watchdog", $"alive: logged_in {LoggedIn}, wander {(WanderOn ? "on" : "off")}, last packet {(Environment.TickCount64 - lastRecvTicks) / 1000.0:F0} s ago");
-            try { await Task.Delay(5000, cts.Token); } catch { }
+            try { await Task.Delay(Jitter.Of(5000), cts.Token); } catch { }
         }
     }
 
@@ -96,7 +96,7 @@ public static partial class Program
             var lastWall = DateTime.UtcNow; var lastMono = Environment.TickCount64;
             while (true)
             {
-                Thread.Sleep(2000);
+                Thread.Sleep(Jitter.Of(2000));
                 var nowWall = DateTime.UtcNow; var nowMono = Environment.TickCount64;
                 string why = null;
                 try
@@ -151,12 +151,12 @@ public static partial class Program
             try { if (WanderOn) StopWander("watchdog relogin (flag kept, resumes after the relaunch)", clearFlag: false); } catch { }
             shuttingDown = true; ExitCode = ExitRelaunch;
             try { LastOnlineHeartbeat(force: true); } catch { }
-            try { if (client?.Network?.Connected == true) { var l = Task.Run(() => client.Network.Logout()); l.Wait(10000); } } catch { }
+            try { if (client?.Network?.Connected == true) { var l = Task.Run(() => client.Network.Logout()); l.Wait(Jitter.Of(10000)); } } catch { }
             try { if (File.Exists(LockPath) && File.ReadAllText(LockPath).Trim() == Environment.ProcessId.ToString()) File.Delete(LockPath); } catch { }
             done.Set();
         }) { IsBackground = true };
         t.Start();
-        done.Wait(15000); // even if the logout or the thread pool hangs
+        done.Wait(Jitter.Of(15000)); // even if the logout or the thread pool hangs
         Log("exit", $"process exiting (watchdog, code {ExitRelaunch})");
         try { File.Delete(SockPath); } catch { }
         Environment.Exit(ExitRelaunch);

@@ -25,7 +25,7 @@ public static partial class Program
         if (body == null) return "Maitreya body not found among worn attachments";
         var itemId = AttachItemId(body); if (itemId == UUID.Zero) return "body item id unknown";
         var pt = body.PrimData.AttachmentPoint;
-        using var cts = new CancellationTokenSource(30000);
+        using var cts = new CancellationTokenSource(Jitter.Of(30000));
         var it = await FetchItemRO(itemId, cts.Token); if (it == null) return $"body item {itemId} not returned by inventory fetch";
         Log("body", $"BODY REATTACH: detaching '{it.Name}' {itemId} @{pt} to reset alpha segments; re-attaching immediately");
         client.Appearance.Detach(itemId);

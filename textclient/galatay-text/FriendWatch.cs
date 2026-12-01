@@ -58,11 +58,11 @@ public static partial class Program
         await Task.Delay(LoginBaseline);
         if (gen != loginGen || !LoggedIn) return;
         bool On() => davidOnline || client.Friends.FriendList.TryGetValue(DavidAgent, out var f) && f.IsOnline;
-        if (!On()) { try { client.Friends.RequestOnlineNotification(DavidAgent); } catch { } await Task.Delay(3000); }
+        if (!On()) { try { client.Friends.RequestOnlineNotification(DavidAgent); } catch { } await Task.Delay(Jitter.Of(3000)); }
         if (gen != loginGen || !LoggedIn) return;
         if (!On()) { Log("friendwatch", $"galatea_login: {DavidName} is offline, no wake"); return; }
         davidOnline = true; if (davidOnlineAt == DateTime.MinValue) davidOnlineAt = DateTime.UtcNow;
-        await Task.WhenAny(loginJoinDone.Task, Task.Delay(100000));   // the real placement first (LoginJoin.cs: waits for loaded-in (<= 75 s), then walks)
+        await Task.WhenAny(loginJoinDone.Task, Task.Delay(Jitter.Of(100000)));   // the real placement first (LoginJoin.cs: waits for loaded-in (<= 75 s), then walks)
         if (gen != loginGen || !LoggedIn) return;
         Log("friendwatch", $"galatea_login: {DavidName} is already online; wake now");
         Wake("galatea_login (I just logged in and he was already online)", false, true, TimeSpan.Zero);
@@ -74,7 +74,7 @@ public static partial class Program
         {
             while (!shuttingDown)
             {
-                await Task.Delay(60000);
+                await Task.Delay(Jitter.Of(60000));
                 if (!LoggedIn) continue;
                 bool listed = client.Friends.FriendList.TryGetValue(DavidAgent, out var f) && f.IsOnline;
                 if (listed && !davidOnline) DavidCameOnline("status poll", false); // the notification handler missed it

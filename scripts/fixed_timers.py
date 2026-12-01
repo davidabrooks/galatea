@@ -8,6 +8,10 @@ textclient/fixed-timers-allowlist.tsv, where every remaining one is listed with 
   fixed_timers.py list [--json]    every fixed timer: file, line, call
   fixed_timers.py counts           allow-list totals per class
 
+Every allow-listed timer must also carry random variance (David, 2026-11-30: "if a fixed timer is truly unavoidable, build random
+variance (jitter) into it; never use an exact constant interval"): C# wraps its value in Jitter.Of(..) (textclient/galatay-text/Jitter.cs),
+shell scripts use sleep "$(jitter N)" / timeout "$(jitter N)", Python uses time.sleep(jitter(N)). The check fails on an unjittered one.
+
 A new wait should use SimPace.Until(cond, nominalMs) (ends on the state itself) or SimPace.Settle(nominalMs) (stretches with
 the measured server speed); see textclient/galatay-text/SimPace.cs. Only a wait that really must stay fixed (SL protocol or
 rate limit, David's own duration, deliberate human pacing, a poll tick inside a loop that ends on its state, a safety deadline
@@ -35,9 +39,24 @@ CLASSES = {
 CS_DIRS = ['textclient/galatay-text', 'textclient/galatay-mcp']
 SCRIPT_DIRS = ['textclient', 'scripts', 'textclient/galatay-voice']
 CS_CALL = re.compile(r'Task\.Delay\(|Thread\.Sleep\(|\.CancelAfter\(|new CancellationTokenSource\(|\.WaitAsync\(|\.Wait\(')
+JIT = re.compile(r'(?:GalatayText\.)?Jitter\.Of\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)')
 MEASURED = re.compile(r'(SimPace\.\w+|LoginPace\.Scaled)\((?:[^()]|\([^()]*\))*\)')
 NUM = re.compile(r'(?<![\w.])\d[\d_]*(\.\d+)?(?![\w])')
-SH_SLEEP = re.compile(r'(?<![\w.-])(sleep\s+[\d.]+[smh]?|timeout\s+[\d.]+[smh]?(?=\s)|time\.sleep\(\s*[\d.]+\s*\))')
+SH_SLEEP = re.compile(r'(?<![\w.-])((?:sleep|timeout)\s+(?:(?P<j1>"?\$\(jitter\s+)[\d.]+\)"?|[\d.]+[smh]?(?=[\s;)]|$))'
+                      r'|time\.sleep\(\s*(?:(?P<j2>jitter\(\s*)[\d.]+\s*\)|[\d.]+)\s*\))')
+
+
+def _key(call):
+    """The allow-list key: whitespace removed and any jitter wrapper taken off, so jittering a timer keeps its row."""
+    k = re.sub(r'\s+', '', call)
+    for _ in range(3):
+        k2 = re.sub(r'(?:GalatayText\.)?Jitter\.Of\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)', r'\1', k)
+        k2 = re.sub(r'"?\$\(jitter([\d.]+)\)"?', r'\1', k2)
+        k2 = re.sub(r'jitter\(([\d.]+)\)', r'\1', k2)
+        if k2 == k:
+            break
+        k = k2
+    return k
 
 
 def _args(line, start):
@@ -77,9 +96,10 @@ def scan(root=ROOT):
                     nums = [n.group(0) for n in NUM.finditer(inner)]
                     if not nums:
                         continue
+                    jittered = not any(NUM.finditer(JIT.sub('', inner)))   # every literal sits inside Jitter.Of(..)
                     if m.group(0) in ('.WaitAsync(', '.Wait(') and all(float(n.replace('_', '')) == 0 for n in nums):
                         continue   # WaitAsync(0): a try-lock, not a wait
-                    hits.append(dict(file=rel, line=i, call=re.sub(r'\s+', '', call)))
+                    hits.append(dict(file=rel, line=i, call=_key(call), jittered=jittered))
     seen = set()
     for d in SCRIPT_DIRS:
         base = os.path.join(root, d)
@@ -97,7 +117,8 @@ def scan(root=ROOT):
                 if l.startswith('#'):
                     continue
                 for m in SH_SLEEP.finditer(l.split(' #')[0]):
-                    hits.append(dict(file=rel, line=i, call=re.sub(r'\s+', '', m.group(0))))
+                    j = bool(m.group('j1') or m.group('j2'))
+                    hits.append(dict(file=rel, line=i, call=_key(m.group(0)), jittered=j))
     return hits
 
 
@@ -132,6 +153,10 @@ def check(root=ROOT, allow_path=ALLOW):
             lines = [str(h['line']) for h in hits if (h['file'], h['call']) == k]
             probs.append(f'NEW fixed timer {k[1]} in {k[0]} (line {", ".join(lines)}): {n} in code, {a} allowed. Use SimPace.Until / '
                          f'SimPace.Settle (SimPace.cs), or add it to fixed-timers-allowlist.tsv with its class and the reason it must stay fixed.')
+    for h in hits:
+        if not h.get('jittered'):
+            probs.append(f'UNJITTERED fixed timer {h["call"]} in {h["file"]} (line {h["line"]}): a timer that must stay fixed needs random '
+                         f'variance: Jitter.Of(..) in C#, sleep "$(jitter N)" in shell, time.sleep(jitter(N)) in Python.')
     for k, (a, _) in sorted(allow.items()):
         if have.get(k, 0) < a:
             probs.append(f'STALE allow-list entry {k[1]} in {k[0]}: {a} allowed, {have.get(k, 0)} in code. Lower or remove the entry.')

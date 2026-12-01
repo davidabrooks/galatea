@@ -244,7 +244,7 @@ public static partial class Program
 
     static async Task<bool> WaitFor(Func<bool> cond, int ms)
     {
-        for (int t = 0; t < ms; t += 250) { if (cond()) return true; await Task.Delay(250); }
+        for (int t = 0; t < ms; t += 250) { if (cond()) return true; await Task.Delay(Jitter.Of(250)); }
         return cond();
     }
     // turn the AO ground sit off, judged from what really plays: stand, then (only while an AO sit still plays and she is believed to be
@@ -261,7 +261,7 @@ public static partial class Program
             // render is retried (attachments still loading at +20 s) so a sitting render is never skipped there.
             for (int tries = 0; why != "logout" && hoverSvc.RenderEvidenceNow().call == null && tries < (why == "login" ? 3 : 1); tries++)
             {
-                try { await Task.WhenAny(hoverSvc.PoseProbe(), Task.Delay(20000)); } catch { }
+                try { await Task.WhenAny(hoverSvc.PoseProbe(), Task.Delay(Jitter.Of(20000))); } catch { }
                 if (hoverSvc.RenderEvidenceNow().call == null && why == "login") await SimPace.Settle(10000);
             }
             if (hoverSvc.RenderEvidenceNow() is { call: PoseCall.Sitting } rr)

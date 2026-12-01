@@ -401,7 +401,7 @@ public static partial class Program
             }
             if (ok || !ShouldRetryGhostLogin(client.Network.LoginMessage, ghostPending, ++ghostTries)) break;
             Log("ghost", $"login refused while the ghost session of the dead connector is still on the grid ({client.Network.LoginMessage}); retrying in 20 s (attempt {ghostTries + 1}/3)");
-            await Task.Delay(20000);
+            await Task.Delay(Jitter.Of(20000));
         }
         lp.Password = "";
         if (!ok)
@@ -468,7 +468,7 @@ public static partial class Program
         CancelPendingRelogin("logout: " + why);
         if (shuttingDown) return; shuttingDown = true;
         bool wasLoggedIn = LoggedIn;   // 2026-11-02: a session lost during the stand still owes the next login a covered start
-        try { if (LoggedIn) await Task.WhenAny(IdleExplicitStand("logout"), Task.Delay(15000)); } catch { }   // IdlePose.cs: stand up (pose + AO force sit off) before every logout
+        try { if (LoggedIn) await Task.WhenAny(IdleExplicitStand("logout"), Task.Delay(Jitter.Of(15000))); } catch { }   // IdlePose.cs: stand up (pose + AO force sit off) before every logout
         bool deliberate = why == "logout command" || DeliberateStopRequested();
         // 2026-09-26: a signal without a stop request (hang monitor's TERM, a stray kill) exits 75 so the supervisor relaunches
         ExitCode = ShutdownExitCode(why, deliberate, ExitCode);
@@ -484,7 +484,7 @@ public static partial class Program
             {
                 LastOnlineHeartbeat(force: true);
                 var t = Task.Run(() => client.Network.Logout());
-                await Task.WhenAny(t, Task.Delay(15000));
+                await Task.WhenAny(t, Task.Delay(Jitter.Of(15000)));
             }
         }
         catch (Exception ex) { Log("error", "logout: " + ex.Message); }
@@ -739,7 +739,7 @@ public static partial class Program
             TickerStepBegin("ScriptsWatchTick"); try { ScriptsWatchTick(); } catch (Exception ex) { Log("scripts", "tick error: " + ex.GetBaseException().Message); } TickerStepEnd(); // ScriptsWatch.cs
             TickerStepBegin("NeighborTick"); try { NeighborTick(); } catch (Exception ex) { Log("regions", "tick error: " + ex.GetBaseException().Message); } TickerStepEnd(); // Neighbors.cs crossing watch + neighbor cap
             TickerStepBegin("OutfitZoneTick"); try { await OutfitZoneTick(); } catch (Exception ex) { Log("outfit-zone", "tick error: " + ex.GetBaseException().Message); } TickerStepEnd(); // OutfitZones.cs beach/house
-            try { await Task.Delay(1000, cts.Token); } catch { }
+            try { await Task.Delay(Jitter.Of(1000), cts.Token); } catch { }
         }
     }
 
@@ -879,7 +879,7 @@ public static partial class Program
         if (uri == null) return (null, "AgentProfile capability not available");
         try
         {
-            using var t = new CancellationTokenSource(15000);
+            using var t = new CancellationTokenSource(Jitter.Of(15000));
             var (resp, data) = await client.HttpCapsClient.GetAsync(uri, t.Token);
             if (!resp.IsSuccessStatusCode) return (null, $"AgentProfile GET HTTP {(int)resp.StatusCode}");
             if (data == null || data.Length == 0) return (null, "AgentProfile GET empty body");
@@ -897,7 +897,7 @@ public static partial class Program
         try
         {
             client.Avatars.RequestAvatarProperties(me);
-            return await Task.WhenAny(tcs.Task, Task.Delay(10000)) == tcs.Task ? tcs.Task.Result : null;
+            return await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(10000))) == tcs.Task ? tcs.Task.Result : null;
         }
         finally { client.Avatars.AvatarPropertiesReply -= H; }
     }
@@ -944,7 +944,7 @@ public static partial class Program
         about ??= "";
         about = about.Replace("\r\n", "\n");
         if (about.Length > MaxAboutChars) return new { ok = false, result = $"about_text too long ({about.Length} > {MaxAboutChars} chars)" };
-        if (!await profileLock.WaitAsync(30000)) return new { ok = false, result = "another profile update is in progress" };
+        if (!await profileLock.WaitAsync(Jitter.Of(30000))) return new { ok = false, result = "another profile update is in progress" };
         try
         {
             var backupDir = Path.GetDirectoryName(LogPath)!;
@@ -961,14 +961,14 @@ public static partial class Program
                 int status;
                 try
                 {
-                    using var t = new CancellationTokenSource(15000);
+                    using var t = new CancellationTokenSource(Jitter.Of(15000));
                     var (resp, _) = await client.HttpCapsClient.PutAsync(ProfileCapUri(), OSDFormat.Xml, payload, t.Token);
                     status = (int)resp.StatusCode;
                 }
                 catch (Exception ex) { return new { ok = false, via = "AgentProfile capability (PUT)", result = "PUT failed: " + ex.GetBaseException().Message, backup }; }
                 Log("profile", $"About text PUT via AgentProfile cap: HTTP {status} ({about.Length} chars)");
                 if (status < 200 || status >= 300) return new { ok = false, via = "AgentProfile capability (PUT)", result = $"PUT returned HTTP {status}", backup };
-                await Task.Delay(1500);
+                await Task.Delay(Jitter.Of(1500));
                 var (after, err2) = await CapGetProfile();
                 if (after == null) return new { ok = false, via = "AgentProfile capability (PUT)", http_status = status, result = "written, but read-back failed: " + err2, backup };
                 var got = after["sl_about_text"].AsString();
@@ -992,7 +992,7 @@ public static partial class Program
                 upd.AllowPublish = p.AllowPublish; upd.MaturePublish = p.MaturePublish;
                 client.Self.UpdateProfileUdp(upd);
                 Log("profile", $"About text sent via legacy AvatarPropertiesUpdate ({about.Length} chars)");
-                await Task.Delay(2000);
+                await Task.Delay(Jitter.Of(2000));
                 var after = await UdpGetProfile();
                 if (after is not { } a) return new { ok = false, via = "legacy UDP AvatarPropertiesUpdate", result = "sent, but read-back timed out", backup };
                 var diffs = new List<string>();
@@ -1020,7 +1020,7 @@ public static partial class Program
         try
         {
             client.Self.RequestBalance();
-            return await Task.WhenAny(tcs.Task, Task.Delay(8000)) == tcs.Task ? tcs.Task.Result : (int?)null;
+            return await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(8000))) == tcs.Task ? tcs.Task.Result : (int?)null;
         }
         finally { client.Self.MoneyBalance -= H; }
     }
@@ -1041,7 +1041,7 @@ public static partial class Program
         try
         {
             client.Network.SendPacket(new EconomyDataRequestPacket());
-            if (await Task.WhenAny(tcs.Task, Task.Delay(5000)) == tcs.Task) econ = tcs.Task.Result;
+            if (await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(5000))) == tcs.Task) econ = tcs.Task.Result;
         }
         finally { client.Network.UnregisterCallback(PacketType.EconomyData, H); }
         var b = client.Self.Benefits;
@@ -1085,14 +1085,14 @@ public static partial class Program
         try
         {
             var msg = new LibreMetaverse.Messages.Linden.SetDisplayNameMessage { OldDisplayName = cur.DisplayName, NewDisplayName = newName };
-            using (var t = new CancellationTokenSource(15000))
+            using (var t = new CancellationTokenSource(Jitter.Of(15000)))
             {
                 var (resp, _) = await client.HttpCapsClient.PostAsync(cap, OSDFormat.Xml, msg.Serialize(), t.Token);
                 http = (int)resp.StatusCode;
             }
             Log("profile", $"SetDisplayName '{cur.DisplayName}' -> '{newName}': HTTP {http}");
-            var got = await Task.WhenAny(tcs.Task, Task.Delay(20000)) == tcs.Task ? tcs.Task.Result : null;
-            await Task.Delay(1500);
+            var got = await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(20000))) == tcs.Task ? tcs.Task.Result : null;
+            await Task.Delay(Jitter.Of(1500));
             var after = await DisplayNameObj();
             Log("profile", $"SetDisplayNameReply: {(got == null ? "none" : $"{got.Status} {got.Reason}")}");
             return new
@@ -1123,7 +1123,7 @@ public static partial class Program
         var cap = client.Network.CurrentSim?.Caps?.CapabilityURI("UploadAgentProfileImage");
         if (cap == null) return new { ok = false, result = "UploadAgentProfileImage capability not offered by this region; NOT falling back to a paid upload" };
         if (ProfileCapUri() == null) return new { ok = false, result = "AgentProfile capability missing; cannot verify" };
-        if (!await imageLock.WaitAsync(1000)) return new { ok = false, result = "another image upload is in progress" };
+        if (!await imageLock.WaitAsync(Jitter.Of(1000))) return new { ok = false, result = "another image upload is in progress" };
         try
         {
             var (before, err0) = await CapGetProfile();
@@ -1135,7 +1135,7 @@ public static partial class Program
             // stage 1
             OSDMap r1;
             int s1;
-            using (var t = new CancellationTokenSource(20000))
+            using (var t = new CancellationTokenSource(Jitter.Of(20000)))
             {
                 var (resp, data) = await client.HttpCapsClient.PostAsync(cap, OSDFormat.Xml, new OSDMap { ["profile-image-asset"] = OSD.FromString("sl_image_id") }, t.Token);
                 s1 = (int)resp.StatusCode;
@@ -1151,7 +1151,7 @@ public static partial class Program
             var uploader = r1["uploader"].AsUri();
             // stage 2
             int s2; OSDMap r2; string raw2 = null;
-            using (var t = new CancellationTokenSource(60000))
+            using (var t = new CancellationTokenSource(Jitter.Of(60000)))
             {
                 var (resp, data) = await client.HttpCapsClient.PostAsync(uploader, "application/jp2", bytes, t.Token);
                 s2 = (int)resp.StatusCode;
@@ -1165,17 +1165,17 @@ public static partial class Program
                 var bf = await BalanceAsync();
                 return new { ok = false, stage = 2, http_status = s2, state, message = r2?["message"].AsString(), raw = raw2, response_keys = r2?.Keys.ToList(), balance_before = balBefore, balance_after = bf };
             }
-            await Task.Delay(2000);
+            await Task.Delay(Jitter.Of(2000));
             var (after, err1) = await CapGetProfile();
             string putNote = null;
             if (after != null && after["sl_image_id"].AsUUID() != newAsset)
             {
                 // server did not attach it itself; set only sl_image_id (partial PUT, like the viewer's "Change Photo")
-                using var t = new CancellationTokenSource(15000);
+                using var t = new CancellationTokenSource(Jitter.Of(15000));
                 var (resp, _) = await client.HttpCapsClient.PutAsync(ProfileCapUri(), OSDFormat.Xml, new OSDMap { ["sl_image_id"] = OSD.FromUUID(newAsset) }, t.Token);
                 putNote = $"server had not set sl_image_id; PUT sl_image_id -> HTTP {(int)resp.StatusCode}";
                 Log("profile", putNote);
-                await Task.Delay(1500);
+                await Task.Delay(Jitter.Of(1500));
                 (after, err1) = await CapGetProfile();
             }
             var balAfter = await BalanceAsync();
@@ -1198,7 +1198,7 @@ public static partial class Program
     {
         if (!LoggedIn) return new { ok = false, result = "not logged in" };
         if (ProfileCapUri() == null) return new { ok = false, result = "AgentProfile capability missing" };
-        if (!await imageLock.WaitAsync(1000)) return new { ok = false, result = "another image operation is in progress" };
+        if (!await imageLock.WaitAsync(Jitter.Of(1000))) return new { ok = false, result = "another image operation is in progress" };
         try
         {
             var (before, err0) = await CapGetProfile();
@@ -1207,14 +1207,14 @@ public static partial class Program
             var backup = Path.Combine(Path.GetDirectoryName(LogPath)!, $"profile-backup-{stamp}.json");
             try { File.WriteAllText(backup, OSDParser.SerializeJsonString(before, true)); } catch { backup = null; }
             int status;
-            using (var t = new CancellationTokenSource(15000))
+            using (var t = new CancellationTokenSource(Jitter.Of(15000)))
             {
                 var (resp, _) = await client.HttpCapsClient.PutAsync(ProfileCapUri(), OSDFormat.Xml, new OSDMap { ["sl_image_id"] = OSD.FromUUID(UUID.Zero) }, t.Token);
                 status = (int)resp.StatusCode;
             }
             Log("profile", $"clear profile image: PUT sl_image_id=00000000-... via AgentProfile cap: HTTP {status}");
             if (status < 200 || status >= 300) return new { ok = false, via = "AgentProfile capability (PUT sl_image_id only)", http_status = status, backup };
-            await Task.Delay(1500);
+            await Task.Delay(Jitter.Of(1500));
             var (after, err1) = await CapGetProfile();
             if (after == null) return new { ok = false, http_status = status, result = "written, but read-back failed: " + err1, backup };
             var changed = ChangedKeys(before, after).Where(k => k != "sl_image_id").ToList();
@@ -1259,7 +1259,7 @@ public static partial class Program
     static async Task<(int cost, object info)> TextureCostFor(int w, int h)
     {
         LibreMetaverse.Messages.Linden.ViewerBenefitsMessage vbm = null;
-        try { using var t = new CancellationTokenSource(15000); vbm = await client.Self.GetViewerBenefitsAsync(t.Token); } catch { }
+        try { using var t = new CancellationTokenSource(Jitter.Of(15000)); vbm = await client.Self.GetViewerBenefitsAsync(t.Token); } catch { }
         var vb = vbm?.AccountLevelBenefits;
         var lb = client.Self.Benefits;
         int std = vb?.TextureUploadCost ?? lb?.TextureUploadCost ?? -1;
@@ -1296,7 +1296,7 @@ public static partial class Program
         if (f != UUID.Zero && f != root) return f;
         try
         {
-            using var t = new CancellationTokenSource(20000);
+            using var t = new CancellationTokenSource(Jitter.Of(20000));
             var items = await client.Inventory.FolderContentsAsync(root, client.Self.AgentID, true, false, InventorySortOrder.ByName, t.Token);
             var tf = items?.OfType<InventoryFolder>().FirstOrDefault(x => x.PreferredType == FolderType.Texture);
             if (tf != null) return tf.UUID;
@@ -1336,7 +1336,7 @@ public static partial class Program
             if (cap == null) stage1 = "NewFileAgentInventory cap missing";
             else
             {
-                using var t = new CancellationTokenSource(20000);
+                using var t = new CancellationTokenSource(Jitter.Of(20000));
                 var (resp, data) = await client.HttpCapsClient.PostAsync(cap, OSDFormat.Xml, PaidStage1Body(folder, "(probe - not uploaded)", cost), t.Token);
                 OSDMap r = null; try { r = data != null && data.Length > 0 ? OSDParser.Deserialize(data) as OSDMap : null; } catch { }
                 stage1 = new { http_status = (int)resp.StatusCode, reply = SafeKeys(r) };
@@ -1364,7 +1364,7 @@ public static partial class Program
         if (bytes.Length > 8_000_000) return new { ok = false, result = "file too large" };
         var cap = client.Network.CurrentSim?.Caps?.CapabilityURI("NewFileAgentInventory");
         if (cap == null) return new { ok = false, result = "NewFileAgentInventory capability missing" };
-        if (!await paidLock.WaitAsync(1000)) return new { ok = false, result = "another paid upload is in progress" };
+        if (!await paidLock.WaitAsync(Jitter.Of(1000))) return new { ok = false, result = "another paid upload is in progress" };
         try
         {
             var (cost, info) = await TextureCostFor(w, h);
@@ -1380,7 +1380,7 @@ public static partial class Program
             if (balBefore < cost) return new { ok = false, result = $"balance L${balBefore} < price L${cost}; nothing uploaded" };
             // stage 1
             OSDMap r1; int s1;
-            using (var t = new CancellationTokenSource(20000))
+            using (var t = new CancellationTokenSource(Jitter.Of(20000)))
             {
                 var (resp, data) = await client.HttpCapsClient.PostAsync(cap, OSDFormat.Xml, PaidStage1Body(folder, name, cost), t.Token);
                 s1 = (int)resp.StatusCode;
@@ -1399,7 +1399,7 @@ public static partial class Program
             int s2; OSDMap r2 = null; string raw2 = null;
             try
             {
-                using var t = new CancellationTokenSource(80000);
+                using var t = new CancellationTokenSource(Jitter.Of(80000));
                 var (resp, data) = await client.HttpCapsClient.PostAsync(uploader, "application/octet-stream", bytes, t.Token);
                 s2 = (int)resp.StatusCode;
                 if (data != null && data.Length > 0) { try { r2 = OSDParser.Deserialize(data) as OSDMap; } catch { } if (r2 == null) raw2 = Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, 300)); }
@@ -1410,7 +1410,7 @@ public static partial class Program
             var newItem = r2 != null ? r2["new_inventory_item"].AsUUID() : UUID.Zero;
             var price = r2 != null && r2.ContainsKey("upload_price") ? r2["upload_price"].AsInteger() : (int?)null;
             Log("upload", $"paid texture stage 2: HTTP {s2}, state {state}, new_asset {newAsset}, item {newItem}, upload_price {price?.ToString() ?? "-"}, {bytes.Length} bytes");
-            await Task.Delay(2000);
+            await Task.Delay(Jitter.Of(2000));
             var balAfter = await BalanceAsync();
             File.AppendAllText(PaidMarker, $"result: HTTP {s2} state {state} asset {newAsset} item {newItem} upload_price {price} balance {balBefore} -> {balAfter}\n");
             // fee mismatch = server refused before charging: re-arm the guard (marker kept as a record under another name)
@@ -1434,7 +1434,7 @@ public static partial class Program
     {
         if (!UUID.TryParse((idText ?? "").Trim(), out var id) || id == UUID.Zero) return new { ok = false, result = "usage: profile image-id <texture asset uuid>" };
         if (ProfileCapUri() == null) return new { ok = false, result = "AgentProfile capability missing" };
-        if (!await imageLock.WaitAsync(1000)) return new { ok = false, result = "another image operation is in progress" };
+        if (!await imageLock.WaitAsync(Jitter.Of(1000))) return new { ok = false, result = "another image operation is in progress" };
         try
         {
             var (before, err0) = await CapGetProfile();
@@ -1443,14 +1443,14 @@ public static partial class Program
             var backup = Path.Combine(Path.GetDirectoryName(LogPath)!, $"profile-backup-{stamp}.json");
             try { File.WriteAllText(backup, OSDParser.SerializeJsonString(before, true)); } catch { backup = null; }
             int status; string body = null;
-            using (var t = new CancellationTokenSource(15000))
+            using (var t = new CancellationTokenSource(Jitter.Of(15000)))
             {
                 var (resp, data) = await client.HttpCapsClient.PutAsync(ProfileCapUri(), OSDFormat.Xml, new OSDMap { ["sl_image_id"] = OSD.FromUUID(id) }, t.Token);
                 status = (int)resp.StatusCode;
                 if (data != null && data.Length > 0) body = Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, 300));
             }
             Log("profile", $"set profile image: PUT sl_image_id={id} via AgentProfile cap: HTTP {status}");
-            await Task.Delay(1500);
+            await Task.Delay(Jitter.Of(1500));
             var (after, err1) = await CapGetProfile();
             if (after == null) return new { ok = false, http_status = status, response = body, result = "read-back failed: " + err1, backup };
             var changed = ChangedKeys(before, after).Where(k => k != "sl_image_id").ToList();
@@ -1483,7 +1483,7 @@ public static partial class Program
         text = text.Replace("\r\n", "\n");
         if (text.Length > MaxAboutChars) return new { ok = false, result = $"fl_about_text too long ({text.Length} > {MaxAboutChars} chars)" };
         if (ProfileCapUri() == null) return new { ok = false, result = "AgentProfile capability missing (no legacy fallback for First Life)" };
-        if (!await profileLock.WaitAsync(30000)) return new { ok = false, result = "another profile update is in progress" };
+        if (!await profileLock.WaitAsync(Jitter.Of(30000))) return new { ok = false, result = "another profile update is in progress" };
         try
         {
             var (before, err) = await CapGetProfile();
@@ -1495,14 +1495,14 @@ public static partial class Program
             int status;
             try
             {
-                using var t = new CancellationTokenSource(15000);
+                using var t = new CancellationTokenSource(Jitter.Of(15000));
                 var (resp, _) = await client.HttpCapsClient.PutAsync(ProfileCapUri(), OSDFormat.Xml, payload, t.Token);
                 status = (int)resp.StatusCode;
             }
             catch (Exception ex) { return new { ok = false, via = "AgentProfile capability (PUT)", result = "PUT failed: " + ex.GetBaseException().Message, backup }; }
             Log("profile", $"First Life text PUT via AgentProfile cap: HTTP {status} ({text.Length} chars)");
             if (status < 200 || status >= 300) return new { ok = false, via = "AgentProfile capability (PUT)", result = $"PUT returned HTTP {status}", backup };
-            await Task.Delay(1500);
+            await Task.Delay(Jitter.Of(1500));
             var (after, err2) = await CapGetProfile();
             if (after == null) return new { ok = false, via = "AgentProfile capability (PUT)", http_status = status, result = "written, but read-back failed: " + err2, backup };
             var got = after["fl_about_text"].AsString();
@@ -1526,7 +1526,7 @@ public static partial class Program
         if (!UUID.TryParse((idText ?? "").Trim(), out var id) || id == UUID.Zero) return new { ok = false, result = "usage: profile fl-image-id <texture asset uuid>" };
         if (!LoggedIn) return new { ok = false, result = "not logged in" };
         if (ProfileCapUri() == null) return new { ok = false, result = "AgentProfile capability missing" };
-        if (!await imageLock.WaitAsync(1000)) return new { ok = false, result = "another image operation is in progress" };
+        if (!await imageLock.WaitAsync(Jitter.Of(1000))) return new { ok = false, result = "another image operation is in progress" };
         try
         {
             var (before, err0) = await CapGetProfile();
@@ -1535,14 +1535,14 @@ public static partial class Program
             var backup = Path.Combine(Path.GetDirectoryName(LogPath)!, $"profile-backup-{stamp}.json");
             try { File.WriteAllText(backup, OSDParser.SerializeJsonString(before, true)); } catch { backup = null; }
             int status; string body = null;
-            using (var t = new CancellationTokenSource(15000))
+            using (var t = new CancellationTokenSource(Jitter.Of(15000)))
             {
                 var (resp, data) = await client.HttpCapsClient.PutAsync(ProfileCapUri(), OSDFormat.Xml, new OSDMap { ["fl_image_id"] = OSD.FromUUID(id) }, t.Token);
                 status = (int)resp.StatusCode;
                 if (data != null && data.Length > 0) body = Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, 300));
             }
             Log("profile", $"set first life image: PUT fl_image_id={id} via AgentProfile cap: HTTP {status}");
-            await Task.Delay(1500);
+            await Task.Delay(Jitter.Of(1500));
             var (after, err1) = await CapGetProfile();
             if (after == null) return new { ok = false, http_status = status, response = body, result = "read-back failed: " + err1, backup };
             var changed = ChangedKeysExcept(before, after, "fl_image_id");
@@ -1594,7 +1594,7 @@ public static partial class Program
         {
             foreach (var chunk in need.Chunk(50))
                 client.Objects.SelectObjects(sim, chunk.Select(p => p.LocalID).ToArray(), true);
-            await Task.WhenAny(tcs.Task, Task.Delay(Math.Min(15000, 2000 + 20 * need.Count)));
+            await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(Math.Min(15000, 2000 + 20 * need.Count))));
         }
         finally
         {
@@ -1603,7 +1603,7 @@ public static partial class Program
         }
         var owners = need.Where(p => p.Properties != null).Select(p => p.Properties!.OwnerID).Distinct()
             .Where(o => o != UUID.Zero && !idToName.ContainsKey(o)).ToList();
-        if (owners.Count > 0) { client.Avatars.RequestAvatarNames(owners); await Task.Delay(700); }
+        if (owners.Count > 0) { client.Avatars.RequestAvatarNames(owners); await Task.Delay(Jitter.Of(700)); }
     }
 
     static Dictionary<uint, List<string>> Sitters(Simulator sim)
@@ -1709,7 +1709,7 @@ public static partial class Program
         try
         {
             q = client.Directory.StartPeopleSearch(norm, 0);
-            var done = await Task.WhenAny(tcs.Task, Task.Delay(8000));
+            var done = await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(8000)));
             return done == tcs.Task ? tcs.Task.Result : UUID.Zero;
         }
         finally { client.Directory.DirPeopleReply -= H; }
@@ -2064,7 +2064,7 @@ public static partial class Program
                 try
                 {
                     client.Self.RequestSit(id, Vector3.Zero);
-                    var got = await Task.WhenAny(tcs.Task, Task.Delay(6000)) == tcs.Task;
+                    var got = await Task.WhenAny(tcs.Task, Task.Delay(Jitter.Of(6000))) == tcs.Task;
                     client.Self.Sit();
                     await UntilSeated(2500);   // ends the moment the sim has her seated (SimPace.cs)
                     var on = client.Self.SittingOn;
@@ -2156,12 +2156,12 @@ public static partial class Program
             {   // 2026-09-27 (David's gift): READ-ONLY - print the text of one of her own notecards (never modifies anything)
                 if (!UUID.TryParse(a[1], out var nid)) return "usage: inv read <notecard item uuid>";
                 InventoryItem nit;
-                try { using var t = new CancellationTokenSource(15000); nit = await client.Inventory.FetchItemAsync(nid, client.Self.AgentID, t.Token); }
+                try { using var t = new CancellationTokenSource(Jitter.Of(15000)); nit = await client.Inventory.FetchItemAsync(nid, client.Self.AgentID, t.Token); }
                 catch (Exception ex) { return "fetch failed: " + ex.GetBaseException().Message; }
                 if (nit == null) return "item not found";
                 if (nit.AssetType != AssetType.Notecard) return $"'{nit.Name}' is a {nit.AssetType}, not a notecard";
                 LibreMetaverse.Assets.Asset asset;
-                try { using var t2 = new CancellationTokenSource(30000); asset = await client.Assets.RequestInventoryAssetAsync(nit, true, UUID.Random(), t2.Token); }
+                try { using var t2 = new CancellationTokenSource(Jitter.Of(30000)); asset = await client.Assets.RequestInventoryAssetAsync(nit, true, UUID.Random(), t2.Token); }
                 catch (Exception ex) { return "download failed: " + ex.GetBaseException().Message; }
                 if (asset is not LibreMetaverse.Assets.AssetNotecard nc) return $"download returned {(asset == null ? "nothing" : asset.GetType().Name)}";
                 try { nc.Decode(); } catch (Exception ex) { return "decode failed: " + ex.GetBaseException().Message; }
@@ -2410,8 +2410,8 @@ public static partial class Program
                 if (a.Length > 0 && a[0].Equals("quick", StringComparison.OrdinalIgnoreCase)) QuickRelogMark(QuickRelogPath, "logout quick");   // AdultRedress.cs: no re-dress on the way out
                 // 2026-11-02: the collar Stealth outcome (confirmed, or NOT CONFIRMED) goes into the logout result
                 var rep = logoutCollarReport = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                _ = Task.Run(async () => { await Task.Delay(200); await Shutdown("logout command"); rep.TrySetResult("collar step did not run (not logged in, not worn, or turned off)"); });
-                var done = await Task.WhenAny(rep.Task, Task.Delay(15000 + LoginVeil.CollarStealthMaxMs + 3000));
+                _ = Task.Run(async () => { await Task.Delay(Jitter.Of(200)); await Shutdown("logout command"); rep.TrySetResult("collar step did not run (not logged in, not worn, or turned off)"); });
+                var done = await Task.WhenAny(rep.Task, Task.Delay(Jitter.Of(15000 + LoginVeil.CollarStealthMaxMs + 3000)));
                 return "logging out; " + (done == rep.Task ? rep.Task.Result : "collar step still running (no answer yet)");
             }
             default:

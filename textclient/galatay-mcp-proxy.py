@@ -27,6 +27,13 @@ GT_PROXY_STOP_S (30), GT_PROXY_INIT_TIMEOUT_S (60), GT_PROXY_RESPAWN_WINDOW_S (6
 """
 import hashlib, json, os, shlex, signal, subprocess, sys, threading, time
 
+import random
+
+
+def jitter(sec):
+    """Fixed waits get +0..25% random variance (David 2026-11-30; scripts/fixed_timers.py)."""
+    return sec * (1 + 0.25 * random.random())
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOCK = os.environ.get("GT_SOCK", "/home/box/viewers/textclient/run/galatay.sock")
 RUN_DIR = os.path.dirname(SOCK)
@@ -241,7 +248,7 @@ def settle_state(c):
         try: exe = os.path.basename(os.readlink(f"/proc/{c.pid}/exe"))
         except OSError: return
         if exe not in LAUNCHER_EXES: break
-        time.sleep(0.1)
+        time.sleep(jitter(0.1))
     if c is child: write_state()
 
 

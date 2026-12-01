@@ -98,7 +98,7 @@ public static partial class Program
                         catch { }
                         break;
                 }
-            await Task.Delay(1000, ct);
+            await Task.Delay(Jitter.Of(1000), ct);
         }
         finally { outfitChangeUntil = DateTime.Now.AddSeconds(15); }
         var res = sb.Length == 0 ? "nothing on the legs" : sb.ToString().TrimEnd(' ', ';');
@@ -116,7 +116,7 @@ public static partial class Program
         outfitChangeUntil = DateTime.Now.AddSeconds(60);
         try
         {
-            using var cts = new CancellationTokenSource(60000); var ct = cts.Token;
+            using var cts = new CancellationTokenSource(Jitter.Of(60000)); var ct = cts.Token;
             var wornBefore = WornLayerTypes();
             var attInv = new List<(InventoryItem, AttachmentPoint)>(); var layerInv = new List<InventoryItem>();
             foreach (var (id, pt, _) in st.Atts) { var it = await FetchItemRO(id, ct); if (it != null) attInv.Add((it, pt)); }

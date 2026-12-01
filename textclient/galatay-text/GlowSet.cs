@@ -78,7 +78,7 @@ public static partial class Program
         var te = ApplyGlow(p.Textures, n, a.Faces, a.Value);
         client.Objects.SetTextures(Sim, p.LocalID, te);
         Log("glow", $"set local {p.LocalID} obj {p.ID} faces {(a.Faces == null ? "all" : string.Join(',', a.Faces))} -> {a.Value:0.00}; BEFORE {before}");
-        await Task.Delay(1200);
+        await Task.Delay(Jitter.Of(1200));
         return $"glow {a.Value:0.00} sent for local {p.LocalID} faces {(a.Faces == null ? "all" : string.Join(',', a.Faces))}\n  before: {before}\n  now:    {FormatGlow(p.Textures, n)}";
     }
 }

@@ -15,6 +15,7 @@
 # /workspace/galatea-sl-repo (the old pr-automerge.sh behaviour; skipped with a note if that tree is dirty).
 # Exit: 0 merged (or opened with --no-merge), 1 CI failed / merge refused, 2 usage or tree not ready, 3 CI timeout.
 set -uo pipefail
+jitter() { awk -v b="$1" -v s="$RANDOM" 'BEGIN { srand(s); printf "%.2f", b * (1 + 0.25 * rand()) }'; }   # fixed waits get +0..25% random variance (David 2026-11-30; scripts/fixed_timers.py)
 export GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0
 TITLE=""; BODY=""; MERGE=1; WAITCI=1; CLEAN=0; TIMEOUT=30; SYNC=0; PR=""; WT=""
 CLEANUP_SH=${GALATEA_WT_CLEANUP:-/home/box/tools/bin/galatea-wt-cleanup.sh}
@@ -69,13 +70,13 @@ while :; do
     if (( pend == 0 )); then say "CI green: $(jq -r '[.[] | "\(.name)=\(.bucket)"] | join(", ")' <<<"$js")"; break; fi
   fi
   (( $(date +%s) < deadline )) || { say "timed out waiting for CI on #$PR ($([[ $seen == 1 ]] && echo 'checks still pending' || echo 'no checks reported'))"; exit 3; }
-  sleep 20
+  sleep "$(jitter 20)"
 done
 (( MERGE )) || { say "PR #$PR green, not merging (--no-merge): $URL"; exit 0; }
 gh pr merge "$PR" --merge --match-head-commit "$HEADSHA" || { say "merge refused"; exit 1; }
 for _ in 1 2 3 4 5 6; do
   read -r state mc < <(gh pr view "$PR" --json state,mergeCommit -q '"\(.state) \(.mergeCommit.oid // "")"')
-  [[ $state == MERGED && -n $mc ]] && break; sleep 5
+  [[ $state == MERGED && -n $mc ]] && break; sleep "$(jitter 5)"
 done
 say "merged #$PR as $mc ($URL)"
 git -C "$HOSTCLONE" fetch -q origin

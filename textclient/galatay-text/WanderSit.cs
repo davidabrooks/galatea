@@ -74,7 +74,7 @@ public static partial class Program
 
         { var mr = MoverClaim(MoverKind.WanderSit, $"wander sit '{info.Name}'"); if (mr != null) { WLog("wander sit " + mr); return mr; } }   // Movers.cs: e.g. stops a follow (16:55 fight)
         bool wasOn = WanderOn; var prevPause = wanderPause;
-        if (wasOn) { StopWander("wander sit visit", clearFlag: false); try { await Task.WhenAny(wanderTask, Task.Delay(5000)); } catch { } }
+        if (wasOn) { StopWander("wander sit visit", clearFlag: false); try { await Task.WhenAny(wanderTask, Task.Delay(Jitter.Of(5000))); } catch { } }
         wanderPause = null;
         wSitCts = new CancellationTokenSource(); var ct = wSitCts.Token;
         WLog($"WANDER SIT: one visit to '{info.Name}' {info.Id}{(info.Special != null ? ", special " + info.Special : "")} (wander was {(wasOn ? "on" : "off")})");

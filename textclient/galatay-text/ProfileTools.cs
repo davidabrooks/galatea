@@ -50,7 +50,7 @@ public static partial class Program
         catch (Exception ex) { return new { ok = false, result = "backup failed, nothing deleted: " + ex.Message }; }
         Log("pick", $"deleting pick {id} '{before[id]}' (backup {backup})");
         client.Self.PickDelete(id);
-        await Task.Delay(2000);
+        await Task.Delay(Jitter.Of(2000));
         var after = await FetchPicks(client.Self.AgentID);
         bool gone = after == null || !after.ContainsKey(id);   // no reply = list now empty
         return new { ok = gone, deleted = id.ToString(), name = before[id], still_listed = after?.ContainsKey(id), remaining = after?.Values.ToList(), backup };

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+jitter() { awk -v b="$1" -v s="$RANDOM" 'BEGIN { srand(s); printf "%.2f", b * (1 + 0.25 * rand()) }'; }   # fixed waits get +0..25% random variance (David 2026-11-30; scripts/fixed_timers.py)
 # The real connector launch (2026-10-28, split out of galatay-mcp.sh): staged-build swap, then exec mcp-app/galatay-mcp.
 # galatay-mcp-proxy.py runs this for every child it spawns (first start and every restart). stdout = MCP protocol only;
 # nothing here prints to stdout.
@@ -40,7 +41,7 @@ if [[ -f "$TCD/mcp-app-next/READY" && -x "$TCD/mcp-app-next/galatay-mcp" ]]; the
       echo "$(date '+%F %T') [mcp-launch] staged build NOT installed: another $PNAME is still running; starting the current build" >>"$SWAPLOG" 2>/dev/null
       break
     fi
-    sleep 0.5
+    sleep "$(jitter 0.5)"
   done
   exec 9>&-
 fi

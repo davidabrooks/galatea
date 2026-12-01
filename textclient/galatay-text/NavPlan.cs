@@ -363,7 +363,7 @@ public static partial class Program
         {
             try { client.Self.AutoPilotCancel(); } catch { }
             var tw0 = DateTime.Now;
-            while (DoorUnknownStep((DateTime.Now - tw0).TotalMilliseconds, doors.All(d => DoorState(d).known)) == GuardStep.Wait) await Task.Delay(150, ct);
+            while (DoorUnknownStep((DateTime.Now - tw0).TotalMilliseconds, doors.All(d => DoorState(d).known)) == GuardStep.Wait) await Task.Delay(Jitter.Of(150), ct);
             var missing = doors.Where(d => !DoorState(d).known).Select(d => d.Name).ToList();
             if (missing.Count > 0)
             {
@@ -395,7 +395,7 @@ public static partial class Program
         await Task.Delay(DoorThroughDelayMs, ct);
         // standing at the door (start of a walk): stay until a leaf has actually swung (or waitOpenMs after the touch)
         var tw = DateTime.Now.AddMilliseconds(-DoorThroughDelayMs);
-        while (waitOpenMs > 0 && (DateTime.Now - tw).TotalMilliseconds < waitOpenMs && !need.Any(n => DoorState(n.d).open)) await Task.Delay(100, ct);
+        while (waitOpenMs > 0 && (DateTime.Now - tw).TotalMilliseconds < waitOpenMs && !need.Any(n => DoorState(n.d).open)) await Task.Delay(Jitter.Of(100), ct);
         foreach (var (d, _, _) in need) Log("nav", $"door {d.Name}: {DoorState(d).how} (through after {(int)(DateTime.Now - tw).TotalMilliseconds} ms)");
         return need.Count;
     }
@@ -414,7 +414,7 @@ public static partial class Program
             {
                 while ((DateTime.Now - t0).TotalMilliseconds < DoorWatchMaxMs)
                 {
-                    await Task.Delay(50);
+                    await Task.Delay(Jitter.Of(50));
                     if (!doorWatch.TryGetValue(d.Id, out var cur) || cur != t0) { Log("door", $"{d.Name} touched again before it read open (first touch {(int)(DateTime.Now - t0).TotalMilliseconds} ms ago)"); return; }
                     var st = DoorState(d);
                     if (st.known && st.open) { Log("door", $"{d.Name} read open {(int)(DateTime.Now - t0).TotalMilliseconds} ms after the touch ({st.how})"); doorWatch.TryRemove(new KeyValuePair<UUID, DateTime>(d.Id, t0)); return; }
@@ -602,7 +602,7 @@ public static partial class Program
         if (sub == "door" && a.Length >= 2)
         {
             var d = g.Doors.FirstOrDefault(d => d.Name.Equals(a[1], StringComparison.OrdinalIgnoreCase)); if (d == null) return $"no door '{a[1]}' (nav doors)";
-            if (a.Length >= 3 && a[2] == "touch") { var sim = Sim; var p = sim.ObjectsPrimitives.Values.FirstOrDefault(x => x != null && x.ID == d.Id); if (p == null) return "door not in view"; client.Self.Touch(p.LocalID); d.LastTouch = DateTime.Now; Log("door", $"touched nav door {d.Name} {d.Id} (explicit)"); await Task.Delay(2500); }
+            if (a.Length >= 3 && a[2] == "touch") { var sim = Sim; var p = sim.ObjectsPrimitives.Values.FirstOrDefault(x => x != null && x.ID == d.Id); if (p == null) return "door not in view"; client.Self.Touch(p.LocalID); d.LastTouch = DateTime.Now; Log("door", $"touched nav door {d.Name} {d.Id} (explicit)"); await Task.Delay(Jitter.Of(2500)); }
             return $"{d.Name}: {DoorState(d).how}";
         }
         if (sub is "plan" or "to")

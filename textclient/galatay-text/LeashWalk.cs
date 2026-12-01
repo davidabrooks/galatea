@@ -201,7 +201,7 @@ partial class Program
         {
             while (true)
             {
-                await Task.Delay(100);
+                await Task.Delay(Jitter.Of(100));
                 try { if (LoggedIn) LeashWalkTick(); } catch { }
             }
         });

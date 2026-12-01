@@ -53,7 +53,7 @@ public static partial class Program
     static async Task<string> InvCopyCmd(string rest)
     {
         var (id, name, err) = ParseInvCopyArgs(rest); if (err != null) return err;
-        using var cts = new CancellationTokenSource(60000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(60000)); var ct = cts.Token;
         var it = await FetchItemRO(id, ct);
         if (it == null) return $"item {id} not found";
         if (it.IsLink()) return $"'{it.Name}' is a link; copy the original item";
@@ -63,7 +63,7 @@ public static partial class Program
         var sibs = await ReadFolderRO(it.ParentUUID, ct);
         if (sibs.Any(k => string.Equals(k.Name, name, StringComparison.OrdinalIgnoreCase))) return $"refused: '{name}' already exists in that folder";
         InventoryBase made;
-        try { using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(30000); made = await client.Inventory.CopyItemAsync(it.UUID, it.ParentUUID, name, t.Token); }
+        try { using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(Jitter.Of(30000)); made = await client.Inventory.CopyItemAsync(it.UUID, it.ParentUUID, name, t.Token); }
         catch (Exception ex) { return "copy failed: " + ex.GetBaseException().Message; }
         if (made == null) return "copy failed: the server returned no item";
         string note = "";
@@ -83,7 +83,7 @@ public static partial class Program
     internal static async Task<string> BodyPartWearCmd(string arg, WearableType? want)
     {
         if (!UUID.TryParse((arg ?? "").Trim(), out var id)) return "usage: wear bodypart <item uuid> | shape wear <shape item uuid>";
-        using var cts = new CancellationTokenSource(60000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(60000)); var ct = cts.Token;
         var it = await FetchItemRO(id, ct);
         if (it is not InventoryWearable w || w.AssetType != AssetType.Bodypart) return $"item {id} is not a body part";
         if (want != null && w.WearableType != want) return $"'{it.Name}' is a {w.WearableType}, not a {want}";
@@ -96,7 +96,7 @@ public static partial class Program
         if (!links.Any(l => l.AssetUUID == it.UUID))
         {
             InventoryItem made = null;
-            try { using var lt = CancellationTokenSource.CreateLinkedTokenSource(ct); lt.CancelAfter(20000); made = await client.Inventory.CreateLinkAsync(cof.UUID, it.UUID, it.Name, "", it.InventoryType, UUID.Random(), lt.Token); }
+            try { using var lt = CancellationTokenSource.CreateLinkedTokenSource(ct); lt.CancelAfter(Jitter.Of(20000)); made = await client.Inventory.CreateLinkAsync(cof.UUID, it.UUID, it.Name, "", it.InventoryType, UUID.Random(), lt.Token); }
             catch (Exception ex) { return $"COF link for '{it.Name}' failed: {ex.GetBaseException().Message}; nothing removed"; }
             if (made == null) return $"COF link for '{it.Name}' was not created; nothing removed";
             note += "; COF link added";

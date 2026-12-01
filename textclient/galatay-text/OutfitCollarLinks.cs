@@ -11,7 +11,7 @@ public static partial class Program
 
     static async Task<string> OutfitsCollarCmd(bool checkOnly)
     {
-        using var cts = new CancellationTokenSource(180000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(180000)); var ct = cts.Token;
         var mo = await FindMyOutfits(ct); if (mo == null) return "My Outfits not found";
         var collar = await FetchItemRO(N9CollarItem, ct); if (collar == null) return "collar item not found";
         var sb = new System.Text.StringBuilder();

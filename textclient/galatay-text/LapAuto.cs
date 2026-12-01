@@ -41,7 +41,7 @@ public static partial class Program
             try
             {
                 if (WanderOn && wanderPause is not "hold") Log("lap", "wander: " + await Exec("wander hold"));
-                if (walkTask != null && !walkTask.IsCompleted) { walkCts?.Cancel(); await Task.Delay(800); }
+                if (walkTask != null && !walkTask.IsCompleted) { walkCts?.Cancel(); await Task.Delay(Jitter.Of(800)); }
                 Log("lap", "sit_lap: " + await SitLapCmd("David Nightingale"));
             }
             catch (Exception ex) { Log("lap", "auto sit_lap error: " + ex.GetBaseException().Message); }

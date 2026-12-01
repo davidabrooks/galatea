@@ -63,7 +63,7 @@ public static partial class Program
         p.StandardInput.Close();                               // sudo -n never prompts; a closed stdin makes sure
         var err = p.StandardError.ReadToEndAsync(); _ = p.StandardOutput.ReadToEndAsync();
         if (!p.WaitForExit(5000)) { try { p.Kill(true); } catch { } return (-1, "timed out after 5 s"); }
-        return (p.ExitCode, err.Wait(1000) ? err.Result : "");
+        return (p.ExitCode, err.Wait(Jitter.Of(1000)) ? err.Result : "");
     }
 
     /// <summary>Process start + before each login: re-apply rmem_max (lost at every box reboot). Logs only when it acted or failed.</summary>

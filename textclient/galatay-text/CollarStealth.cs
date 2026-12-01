@@ -98,7 +98,7 @@ public static partial class Program
             for (int attempt = 1; ; attempt++)
             {
                 var prev = lastDialog; t = await Exec("touch-attachment \"Premium Collar\" 1");
-                if (CollarTouchRetry(t, attempt)) { await Task.Delay(1500); continue; }
+                if (CollarTouchRetry(t, attempt)) { await Task.Delay(Jitter.Of(1500)); continue; }
                 main = await CollarDialogAfter(prev, 8000); break;
             }
             if (main == null || !(main.ButtonLabels ?? new()).Contains("About")) return $"menu did not open ({t}); the reveal opens it";
@@ -155,7 +155,7 @@ public static partial class Program
             {
                 var prev = lastDialog;
                 t = await Exec("touch-attachment \"Premium Collar\" 1");
-                if (CollarTouchRetry(t, attempt)) { await Task.Delay(2000); continue; }
+                if (CollarTouchRetry(t, attempt)) { await Task.Delay(Jitter.Of(2000)); continue; }
                 // every retry used and still no name resolved: the session has no inventory (13:57 seed 404), say so plainly
                 if (WornNamesUnresolved(t)) { var m = $"collar stopped: no worn attachment name has resolved after {attempt} tries ({t}); the session has no inventory, a fresh login is needed"; Log("collar", m); return (m, null); }
                 main = await CollarDialogAfter(prev, menuWaitMs);

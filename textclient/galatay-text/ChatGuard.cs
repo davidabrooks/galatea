@@ -205,7 +205,7 @@ public static partial class Program
         var late = NoteChatInbound(idD, "and windows too");
         int race = 0;
         var go = new ManualResetEventSlim(false);
-        var rt = Enumerable.Range(0, 3).Select(_ => Task.Run(() => { go.Wait(); return ChatGuardedSay(ChatType.Normal, "reply", false, new long[] { late }, null, () => { Interlocked.Increment(ref race); Thread.Sleep(40); }); })).ToArray();
+        var rt = Enumerable.Range(0, 3).Select(_ => Task.Run(() => { go.Wait(); return ChatGuardedSay(ChatType.Normal, "reply", false, new long[] { late }, null, () => { Interlocked.Increment(ref race); Thread.Sleep(Jitter.Of(40)); }); })).ToArray();
         go.Set(); var rr = await Task.WhenAll(rt);
         C(race == 1 && rr.Count(x => x.sent) == 1, $"race: 3 concurrent say --re {late} -> {race} said");
         C(ChatAnsweredExplicitly(idD, late) && ChatAnsweredExplicitly(idD, d1), "answered ids marked Explicit for webhook drop");

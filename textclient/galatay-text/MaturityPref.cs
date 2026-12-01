@@ -87,7 +87,7 @@ public static partial class Program
 
     static async Task<string?> AgentPrefsAccessMax()
     {
-        using var t = new CancellationTokenSource(10000);
+        using var t = new CancellationTokenSource(Jitter.Of(10000));
         var m = await client.Self.GetAgentPreferencesAsync(t.Token);
         return m == null ? null : MaturityPrefsMax(m.RawData);
     }
@@ -120,7 +120,7 @@ public static partial class Program
         Log("maturity", $"SET to {code} requested by the operator (David's OK given)");
         var res = await MaturitySetCore(code!, client.Network.LoginResponseData?.AgentAccessMax, async c =>
         {
-            using var t = new CancellationTokenSource(20000);
+            using var t = new CancellationTokenSource(Jitter.Of(20000));
             var (resp, data) = await client.HttpCapsClient.PostAsync(cap, OSDFormat.Xml, new OSDMap { ["access_prefs"] = new OSDMap { ["max"] = c } }, t.Token);
             return ((int)resp.StatusCode, resp.ReasonPhrase ?? "", data ?? Array.Empty<byte>());
         }, AgentPrefsAccessMax);

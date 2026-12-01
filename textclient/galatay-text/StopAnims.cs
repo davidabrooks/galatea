@@ -14,7 +14,7 @@ public static partial class Program
         var lines = new List<string>();
         foreach (var kv in cur) { client.Self.AnimationStop(kv.Key, true); lines.Add($"stopped {AnimName(kv.Key)} (from {SrcDesc(kv.Value.src)})"); }
         string w; try { w = await WanderCmds(new[] { "pause" }); } catch (Exception ex) { w = "wander pause failed: " + ex.Message; }
-        await Task.Delay(4000);
+        await Task.Delay(Jitter.Of(4000));
         Dictionary<UUID, (int seq, UUID src)> after; lock (animLock) after = new(ownAnims);
         var msg = $"stopanims: sent stop for {cur.Count} animation(s); wander: {w.Split('\n')[0]}\n" + string.Join("\n", lines) +
                   $"\nplaying 4 s later ({after.Count}): " + string.Join("; ", after.Select(kv => $"{AnimName(kv.Key)} from {SrcDesc(kv.Value.src)}"));

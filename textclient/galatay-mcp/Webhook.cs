@@ -234,7 +234,7 @@ public static class Webhook
             int? lastStatus = null; string lastErr = null; string body = "{\"kind\":\"test\",\"events\":[{\"msg_id\":42}]}";
             for (int attempt = 0; attempt < RetryBackoffMs.Length; attempt++)
             {
-                if (RetryBackoffMs[attempt] > 0) await Task.Delay(Math.Min(RetryBackoffMs[attempt], 50)); // short in test
+                if (RetryBackoffMs[attempt] > 0) await Task.Delay(GalatayText.Jitter.Of(Math.Min(RetryBackoffMs[attempt], 50))); // short in test
                 var r = await PostOverride(body);
                 lastStatus = r.Item1; lastErr = r.Item2;
                 if (lastStatus is >= 200 and < 300) break;
@@ -481,7 +481,7 @@ public static class Webhook
         {
             while (true)
             {
-                await Task.Delay(250);
+                await Task.Delay(GalatayText.Jitter.Of(250));
                 List<Ev> batch = null; int overflow = 0, nconv = 0;
                 lock (gate)
                 {
@@ -628,32 +628,32 @@ public static class Webhook
             // 1) single IM line -> POSTed right after the 1 s detect window (not the 2 s quiet gap)
             lock (posts) before = posts.Count; s0 = Now();
             Enqueue("im", "Test Sender", "11111111-1111-1111-1111-111111111111", "just one line", T(), null);
-            await Task.Delay(1800);
+            await Task.Delay(GalatayText.Jitter.Of(1800));
             lock (posts) Check(posts.Count == before + 1 && posts[^1].body.Contains("\"batched\":1") && posts[^1].t - s0 < 1.8,
                 $"single line -> 1 POST after {(posts.Count > before ? (posts[^1].t - s0).ToString("F1") : "-")} s (want ~1 s detect window)");
             // 2) burst of 4 IM lines 0.5 s apart -> nothing at the detect window, ONE post with 4 events ~2 s after the last line
             lock (posts) before = posts.Count; s0 = Now();
-            for (int i = 0; i < 4; i++) { Enqueue("im", "Test Sender", "11111111-1111-1111-1111-111111111111", $"line {i + 1}", T(), null); await Task.Delay(500); }
+            for (int i = 0; i < 4; i++) { Enqueue("im", "Test Sender", "11111111-1111-1111-1111-111111111111", $"line {i + 1}", T(), null); await Task.Delay(GalatayText.Jitter.Of(500)); }
             lock (posts) Check(posts.Count == before, "burst: nothing POSTed while lines keep coming (detect window did not fire)");
-            await Task.Delay(2500);
+            await Task.Delay(GalatayText.Jitter.Of(2500));
             lock (posts) Check(posts.Count == before + 1 && posts[^1].body.Contains("\"batched\":4") && posts[^1].t - s0 >= 3.4,
                 $"burst of 4 lines -> {posts.Count - before} POST(s) at +{(posts.Count > before ? (posts[^1].t - s0).ToString("F1") : "-")} s (want 1 with 4 events, ~3.5 s = last line + 2 s quiet)");
             // 3) urgent teleport offer -> immediate
             lock (posts) before = posts.Count;
             Enqueue("teleport_offer", "Test Sender", "11111111-1111-1111-1111-111111111111", "join me", T(), null);
-            await Task.Delay(300);
+            await Task.Delay(GalatayText.Jitter.Of(300));
             lock (posts) Check(posts.Count == before + 1 && posts[^1].body.Contains("\"urgent\":true"), "urgent teleport_offer POSTed within 0.3 s");
             // 4) steady burst every 0.8 s (never quiet 2 s): 7 lines over 4.8 s -> forced out by the 5 s cap, ONE POST with all 7
             lock (posts) before = posts.Count; s0 = Now();
-            for (int i = 0; i < 7; i++) { Enqueue("local_chat", "Chatty Resident", "22222222-2222-2222-2222-222222222222", $"chat {i}", T(), 3); if (i < 6) await Task.Delay(800); }
-            await Task.Delay(2200);
+            for (int i = 0; i < 7; i++) { Enqueue("local_chat", "Chatty Resident", "22222222-2222-2222-2222-222222222222", $"chat {i}", T(), 3); if (i < 6) await Task.Delay(GalatayText.Jitter.Of(800)); }
+            await Task.Delay(GalatayText.Jitter.Of(2200));
             lock (posts) Check(posts.Count == before + 1 && posts[before].body.Contains("\"batched\":7") && posts[before].t - s0 >= 4.9 && posts[before].t - s0 < 6,
                 $"never-quiet burst -> {posts.Count - before} POST(s), first at +{(posts.Count > before ? (posts[before].t - s0).ToString("F1") : "-")} s (want 1 with 7 lines at ~5 s max hold)");
             // 5) two senders, one line each, same moment -> both due after the detect window -> one POST with 2 conversations
             lock (posts) before = posts.Count;
             Enqueue("im", "A Resident", "33333333-3333-3333-3333-333333333333", "hi", T(), null);
             Enqueue("im", "B Resident", "44444444-4444-4444-4444-444444444444", "hello", T(), null);
-            await Task.Delay(1800);
+            await Task.Delay(GalatayText.Jitter.Of(1800));
             lock (posts) Check(posts.Count == before + 1 && posts[^1].body.Contains("\"conversations\":2"), "two single-line senders due together -> 1 POST, conversations=2");
         }
         finally { Detect = d0; Quiet = q0; MaxHold = m0; MinInterval = i0; PostOverride = p0; Lease = l0; lock (gate) leases.Clear(); }
@@ -752,13 +752,13 @@ public static class Webhook
         var t0 = DateTime.Now;
         void Say(string s) => Console.WriteLine($"+{(DateTime.Now - t0).TotalSeconds,5:F1}s {s}");
         Say("fire local_chat A"); Fire("local_chat", "Alice Resident", "hello", 3.2);
-        await Task.Delay(3000); Say("fire im B"); Fire("im", "Bob Resident", "hi via IM", null);
-        await Task.Delay(3000); Say("fire local_chat C"); Fire("local_chat", "Carol Resident", "third", 7.5);
-        await Task.Delay(Quiet + TimeSpan.FromSeconds(3));
+        await Task.Delay(GalatayText.Jitter.Of(3000)); Say("fire im B"); Fire("im", "Bob Resident", "hi via IM", null);
+        await Task.Delay(GalatayText.Jitter.Of(3000)); Say("fire local_chat C"); Fire("local_chat", "Carol Resident", "third", 7.5);
+        await Task.Delay(GalatayText.Jitter.Of(Quiet + TimeSpan.FromSeconds(3)));
         Say("fire local_chat D (single line: POST after the detect window)"); Fire("local_chat", "Dave Resident", "later", 1.0);
-        await Task.Delay(Detect + MinInterval + TimeSpan.FromSeconds(2));
+        await Task.Delay(GalatayText.Jitter.Of(Detect + MinInterval + TimeSpan.FromSeconds(2)));
         Say("webhook_test (expected rate limited or ok): " + await Test());
-        await Task.Delay(MinInterval + TimeSpan.FromSeconds(1));
+        await Task.Delay(GalatayText.Jitter.Of(MinInterval + TimeSpan.FromSeconds(1)));
         Say("webhook_test: " + await Test());
         Console.WriteLine("config: " + ConfigSummary());
         return 0;

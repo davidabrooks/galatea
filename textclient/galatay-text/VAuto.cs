@@ -74,8 +74,8 @@ public static partial class Program
         {
             try
             {
-                await Task.Delay(4000); if (g != vGen || !LoggedIn) return;   // debounce a burst of removals
-                using var cts = new CancellationTokenSource(40000);
+                await Task.Delay(Jitter.Of(4000)); if (g != vGen || !LoggedIn) return;   // debounce a burst of removals
+                using var cts = new CancellationTokenSource(Jitter.Of(40000));
                 var roots = WornPrims(); await EnsureProperties(Sim, roots);
                 var atts = roots.Where(r => !IsHudAttachPoint(r.PrimData.AttachmentPoint)).Select(r => r.Properties?.Name ?? "").ToList();
                 var layers = new List<(WearableType, string)>();

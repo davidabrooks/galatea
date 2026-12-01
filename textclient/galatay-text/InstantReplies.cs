@@ -294,7 +294,7 @@ public static partial class Program
                     {
                         for (int i = 0; i < 10 && gen == typingGen && typingOn && !typingIm; i++)
                         {
-                            await Task.Delay(200);
+                            await Task.Delay(Jitter.Of(200));
                             TypingStopPlayingTypistAnims();
                         }
                     });

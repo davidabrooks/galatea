@@ -50,7 +50,7 @@ public static partial class Program
             alphaFollowing.Value = true;
             try
             {
-                using var cts = new CancellationTokenSource(60000); var ct = cts.Token;
+                using var cts = new CancellationTokenSource(Jitter.Of(60000)); var ct = cts.Token;
                 await SimPace.Settle(1500, ct);
                 var removed = new List<AlphaCand>();
                 foreach (var id in ids) { var it = await FetchItemRO(id, ct); if (it != null) removed.Add(new(it.UUID, it.Name, it.ParentUUID)); }

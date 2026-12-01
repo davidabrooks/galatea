@@ -270,7 +270,7 @@ public static partial class Program
             var done = pr.WaitForExitAsync().ContinueWith(_ => { var r = Result(); Log("look", $"{mode} {string.Join(" ", w.Skip(1))}: {r.Replace('\n', ' ')}"); lookGate.Release(); return r; });
             keepHeld();   // look.py owns the gate until it exits, including the 'still rendering after N s' path
             int wait = hd != null ? 5 : int.TryParse(Env("GT_LOOK_WAIT_S", "75"), out var ws) && ws > 0 ? ws : 75;
-            if (await Task.WhenAny(done, Task.Delay(TimeSpan.FromSeconds(Math.Max(1, wait - sw.Elapsed.TotalSeconds)))) == done) return await done;
+            if (await Task.WhenAny(done, Task.Delay(Jitter.Of(TimeSpan.FromSeconds(Math.Max(1, wait - sw.Elapsed.TotalSeconds))))) == done) return await done;
             return $"look: still rendering after {sw.Elapsed.TotalSeconds:F0} s (pid {pr.Id}); the image path(s) will be logged as [look] in the client log";
         });
     }

@@ -167,7 +167,7 @@ public static partial class Program
         public async Task TouchPrim(Primitive prim, Vector3 st, int face)
         {
             var none = AgentManager.TOUCH_INVALID_VECTOR;
-            Program.client.Self.Grab(prim.LocalID, Vector3.Zero, st, st, face, none, none, none); await Task.Delay(150);
+            Program.client.Self.Grab(prim.LocalID, Vector3.Zero, st, st, face, none, none, none); await Task.Delay(Jitter.Of(150));
             Program.client.Self.DeGrab(prim.LocalID, st, st, face, none, none, none);
         }
         public async Task<string> FeetCloseupJson(double exposure)

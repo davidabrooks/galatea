@@ -6,6 +6,7 @@
 # (/home/box/agent-data/box-secrets.json, key card.SECONDLIFE_PASSWORD). It is never
 # placed in argv, env of this script, or any file.
 set -euo pipefail
+jitter() { awk -v b="$1" -v s="$RANDOM" 'BEGIN { srand(s); printf "%.2f", b * (1 + 0.25 * rand()) }'; }   # fixed waits get +0..25% random variance (David 2026-11-30; scripts/fixed_timers.py)
 # 2026-10-11: client + supervisor logs in PT even if the box environment comes up in UTC (after the 17:27 box update)
 export TZ="${TZ:-America/Los_Angeles}"
 BASE=/home/box/viewers/textclient
@@ -82,7 +83,7 @@ case "${1:-}" in
     for _ in $(seq 1 120); do
       if grep -q "\[ready\]" "$CONSOLE" 2>/dev/null; then grep -E "\[login\]" "$CONSOLE" | tail -1; echo "started (pid $(cat "$PIDF"), supervisor pid $(cat "$SUPF"))"; exit 0; fi
       if ! supervising; then echo "supervisor exited:"; tail -5 "$SUPLOG"; tail -5 "$CONSOLE"; exit 1; fi
-      sleep 1
+      sleep "$(jitter 1)"
     done
     echo "still starting after 120 s; see $CONSOLE / $SUPLOG"; exit 1 ;;
   supervise)
@@ -115,13 +116,13 @@ case "${1:-}" in
       child=$!; echo "$child" > "$PIDF"; slog "client started (pid $child, launch $n)"
       ( stale=0; t0=$(date +%s)
         while kill -0 "$child" 2>/dev/null && [[ "$(ps -o stat= -p "$child" 2>/dev/null)" != Z* ]]; do
-          sleep 15
+          sleep "$(jitter 15)"
           (( $(date +%s) - t0 < 180 )) && continue
           hb=$(stat -c %Y "$RUN/heartbeat" 2>/dev/null || echo 0)
           if (( $(date +%s) - hb > 120 )); then stale=$(( stale + 1 )); else stale=0; fi
           if (( stale >= 2 )); then
             echo "$(date '+%F %T') [supervisor] heartbeat file stale > 120 s: killing hung client pid $child" | tee -a "$GT_LOG"
-            kill -TERM "$child" 2>/dev/null; sleep 10; kill -KILL "$child" 2>/dev/null; break
+            kill -TERM "$child" 2>/dev/null; sleep "$(jitter 10)"; kill -KILL "$child" 2>/dev/null; break
           fi
         done ) &
       mon=$!
@@ -139,10 +140,10 @@ case "${1:-}" in
     touch "$STOPF"
     echo "stopped deliberately at $(date '+%F %T') by text-galatay.sh stop (uid $(id -un))" > "$MARK"
     alog "deliberate-stop marker set by text-galatay.sh stop (autostart will not start her until a manual start)"
-    if ! running; then echo "not running"; rm -f "$PIDF"; for _ in $(seq 1 10); do supervising || break; sleep 1; done; supervising && kill -TERM "$(cat "$SUPF")" 2>/dev/null; rm -f "$SUPF"; exit 0; fi
+    if ! running; then echo "not running"; rm -f "$PIDF"; for _ in $(seq 1 10); do supervising || break; sleep "$(jitter 1)"; done; supervising && kill -TERM "$(cat "$SUPF")" 2>/dev/null; rm -f "$SUPF"; exit 0; fi
     send "logout" || true
-    for _ in $(seq 1 25); do running || { for _ in $(seq 1 10); do supervising || break; sleep 1; done; echo "stopped"; rm -f "$PIDF"; exit 0; }; sleep 1; done
-    kill -TERM "$(cat "$PIDF")" 2>/dev/null || true; sleep 5
+    for _ in $(seq 1 25); do running || { for _ in $(seq 1 10); do supervising || break; sleep "$(jitter 1)"; done; echo "stopped"; rm -f "$PIDF"; exit 0; }; sleep "$(jitter 1)"; done
+    kill -TERM "$(cat "$PIDF")" 2>/dev/null || true; sleep "$(jitter 5)"
     running && kill -KILL "$(cat "$PIDF")" 2>/dev/null || true
     rm -f "$PIDF"; echo "stopped (forced)" ;;
   status)

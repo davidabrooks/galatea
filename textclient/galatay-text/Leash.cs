@@ -76,7 +76,7 @@ public static partial class Program
                 if (followId == l.holder) { followId = UUID.Zero; followDistThis = null; }
                 AutoPilotTo(tgt);
                 var start = client.Self.SimPosition;
-                await Task.Delay(4000);
+                await Task.Delay(Jitter.Of(4000));
                 try { client.Self.AutoPilotCancel(); } catch { }   // stop trying: never fight the pull
                 RlvLog($"leash: stopped trying after {Vector3.Distance(start, client.Self.SimPosition):F1} m (tugged back)");
                 if (!rlv.Has("sendchat") && QuietChatGuard() == null)
@@ -270,7 +270,7 @@ public static partial class Program
     {
         while (true)
         {
-            await Task.Delay(2000);
+            await Task.Delay(Jitter.Of(2000));
             try { if (LoggedIn) LeashTick(); } catch { }
         }
     });
@@ -374,7 +374,7 @@ public static partial class Program
         if (s.mode == "leash") { try { SetPauseNow("rlv", $"relog: leash to {s.holderName}"); } catch { } afSnoozeUntil = DateTime.MaxValue; }
         _ = Task.Run(async () =>
         {   // the NX Remote README: after a relog "you may need to press the button twice". If no chain comes back in 2 min, end it.
-            await Task.Delay(120000);
+            await Task.Delay(Jitter.Of(120000));
             var l = leash;
             if (l != null && l.how == "relog" && s.mode == "leash" && LeashParticleTarget() == null) LeashEnd("no chain came back within 2 min of the relog");
         });

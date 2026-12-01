@@ -101,7 +101,7 @@ public static partial class Program
         var r = await Exec(FormattableString.Invariant($"teleport {HomeWanderRegion} {s.Pos.X:F2} {s.Pos.Y:F2} {s.Pos.Z:F2}"));
         // a same-region teleport can report "Teleport started" as a failure while it lands fine: judge by position (up to 6 s)
         bool ok = false;
-        for (int i = 0; i < 12 && !ok; i++) { await Task.Delay(500); ok = InPeronaut && NearBoatSpot(client.Self.SimPosition, s); }
+        for (int i = 0; i < 12 && !ok; i++) { await Task.Delay(Jitter.Of(500)); ok = InPeronaut && NearBoatSpot(client.Self.SimPosition, s); }
         WLog($"BOAT teleport to the pier spot{(s.Landmark != null ? $" ('{s.Landmark}')" : "")} ({why}): {r}; {(ok ? "there" : "NOT there")} at {P3(client.Self.SimPosition)}");
         return ok;
     }
@@ -221,7 +221,7 @@ public static partial class Program
         {
             wanderPhase = "moving from the boat to a pier bench";
             var r = await Exec("sit " + b.Id);
-            for (int i = 0; i < 12; i++) { await Task.Delay(250); if (client.Self.SittingOn != 0 && !OnBoatWater(client.Self.SimPosition) && HDist(client.Self.SimPosition, b.Pos) < 3f) break; }
+            for (int i = 0; i < 12; i++) { await Task.Delay(Jitter.Of(250)); if (client.Self.SittingOn != 0 && !OnBoatWater(client.Self.SimPosition) && HDist(client.Self.SimPosition, b.Pos) < 3f) break; }
             bool ok = client.Self.SittingOn != 0 && HDist(client.Self.SimPosition, b.Pos) < 3f;
             WLog($"BOAT leave ({why}): sit on the pier bench {b.Id} ('{b.Name}'): {r}; {(ok ? "seated" : "NOT seated")} at {P3(client.Self.SimPosition)}");
             if (ok) { wLastSeat = b.Id; return true; }

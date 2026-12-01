@@ -17,6 +17,7 @@
 #        galatay-autostart.sh --detach   re-launch itself in the background (used by galatay-mcp.sh)
 # Log: /workspace/secondlife/textclient.autostart.log (+ one-line [autostart] entries in textclient.log). Never logs secrets.
 set -uo pipefail
+jitter() { awk -v b="$1" -v s="$RANDOM" 'BEGIN { srand(s); printf "%.2f", b * (1 + 0.25 * rand()) }'; }   # fixed waits get +0..25% random variance (David 2026-11-30; scripts/fixed_timers.py)
 SELF=$(readlink -f "$0")
 CTL=/home/box/viewers/text-galatay.sh
 RUN=${GT_RUN:-/home/box/viewers/textclient/run}
@@ -89,14 +90,14 @@ if ! wait_hydrated; then log "box-store copy-in not finished after ${GT_AUTOSTAR
 if why=$(check_down_reasons); then log "$why"; decide "$why"; exit 0; fi
 
 # boot settle: the box sets its timezone/clock ~1-2 min after boot (10:23:46 today); logs should be in PT
-while (( $(cut -d. -f1 /proc/uptime) < 90 )); do sleep 5; done
+while (( $(cut -d. -f1 /proc/uptime) < 90 )); do sleep "$(jitter 5)"; done
 
 # wait for the network: TCP connect to the SL login server (DNS + route), up to 10 min
 net_ok=0
 for i in $(seq 1 60); do
-  if timeout 8 bash -c "exec 3<>/dev/tcp/$LOGIN_HOST/443" 2>/dev/null; then net_ok=1; break; fi
+  if timeout "$(jitter 8)" bash -c "exec 3<>/dev/tcp/$LOGIN_HOST/443" 2>/dev/null; then net_ok=1; break; fi
   (( i == 1 )) && log "network not ready yet (no TCP to $LOGIN_HOST:443); waiting up to 10 min"
-  sleep 10
+  sleep "$(jitter 10)"
 done
 (( net_ok )) || { log "network still down after 10 min: giving up this run (a later hook call this boot will retry)"; exit 1; }
 say "network OK ($LOGIN_HOST:443 reachable)"

@@ -78,7 +78,7 @@ public static partial class Program
         _ = Task.Run(async () =>
         {
             var t0 = DateTime.Now;
-            while (routeInDoorZone && (DateTime.Now - t0).TotalMilliseconds < DeferredPauseMaxMs) await Task.Delay(150);
+            while (routeInDoorZone && (DateTime.Now - t0).TotalMilliseconds < DeferredPauseMaxMs) await Task.Delay(Jitter.Of(150));
             if (gen != Volatile.Read(ref wDeferredPauseGen) || !WanderOn || wanderPause != null) return;
             apply(reason, why + string.Format(CultureInfo.InvariantCulture, " (deferred {0:F1} s past the doorway)", (DateTime.Now - t0).TotalSeconds));
         });

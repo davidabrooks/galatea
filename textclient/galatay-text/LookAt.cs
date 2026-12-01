@@ -53,7 +53,7 @@ public static partial class Program
             long seen = 0;
             while (true)
             {
-                await Task.Delay(1000);
+                await Task.Delay(Jitter.Of(1000));
                 try
                 {
                     long tx = client.Stats.GetStatistics().TryGetValue("ViewerEffect", out var st) ? st.TxCount : 0;

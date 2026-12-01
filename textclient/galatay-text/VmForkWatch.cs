@@ -70,7 +70,7 @@ public static partial class Program
         if (prev < 0) return;
         while (true)
         {
-            Thread.Sleep(VmForkPollSec * 1000);
+            Thread.Sleep(Jitter.Of(VmForkPollSec * 1000));
             int now = ReadVmForkCount();
             if (now < 0) continue;
             if (VmForkRose(prev, now))
@@ -99,7 +99,7 @@ public static partial class Program
         {
             for (int i = 0; i < VmForkHealthWaitSec; i++)
             {
-                await Task.Delay(1000);
+                await Task.Delay(Jitter.Of(1000));
                 if (!LoggedIn || shuttingDown) { Log("keepalive", $"{label}: session already gone; auto-relogin handles it"); return; }
                 if (!VmForkSessionDead(client?.Network?.Connected == true, Interlocked.Read(ref lastRecvTicks), seen)) { Log("keepalive", $"{label}: session alive (sim packets flowing)"); return; }
             }

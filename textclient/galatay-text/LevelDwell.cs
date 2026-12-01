@@ -256,7 +256,7 @@ public static partial class Program
     // back into the remembered outfit (colors kept), bikini HUD off. The wander calls this in the bedroom.
     static async Task RestoreFromBeach(string where)
     {
-        for (int i = 0; i < 120 && beachOutfitBusy; i++) await Task.Delay(500);
+        for (int i = 0; i < 120 && beachOutfitBusy; i++) await Task.Delay(Jitter.Of(500));
         if (!beachMode) return;
         beachOutfitBusy = true;
         try { wanderPhase = "changing back from the bikini"; await RestoreFromBeachCore(where); }

@@ -88,7 +88,7 @@ public static partial class Program
         oldName = (oldName ?? "").Trim().Trim('"'); newName = (newName ?? "").Trim().Trim('"');
         if (oldName.Length == 0 || newName.Length == 0) return "usage: outfit rename <old> <new>";
         if (!Regex.IsMatch(newName, @"^[A-Za-z0-9][A-Za-z0-9 _'.-]{0,62}$")) return $"refused: new name '{newName}' looks unsafe";
-        using var cts = new CancellationTokenSource(30000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(30000)); var ct = cts.Token;
         var mo = await FindMyOutfits(ct); if (mo == null) return "My Outfits folder not found";
         var kids = (await ReadFolderRO(mo.UUID, ct)).OfType<InventoryFolder>().Where(f => f.ParentUUID == mo.UUID).ToList();
         var src = kids.FirstOrDefault(f => f.Name.Equals(oldName, StringComparison.OrdinalIgnoreCase))
@@ -112,7 +112,7 @@ public static partial class Program
     static async Task<string> OutfitWearNamed(string name, bool replace)
     {
         if (!LoggedIn) return "not logged in";
-        using var cts = new CancellationTokenSource(150000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(150000)); var ct = cts.Token;
         var (folder, ambiguous) = await FindOutfitFolderChecked(name, ct);
         if (folder == null) return ambiguous.Count > 0
             ? $"outfit '{name}' is ambiguous under My Outfits ({string.Join(", ", ambiguous.Select(a => $"'{a}'"))}): say the exact name"
@@ -147,7 +147,7 @@ public static partial class Program
     {
         if (!LoggedIn) return "not logged in";
         if (BikiniSwapSkipped(auto, AndroidWorn())) { Log("outfit", "bikini skipped: android body worn"); return "bikini skipped: android body worn (the Bikini is a LaraX outfit)"; }
-        using var cts = new CancellationTokenSource(120000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(120000)); var ct = cts.Token;
         var sb = new StringBuilder();
         // Prefer full My Outfits Bikini (or Spicy pre-rename); else clothing swap. Then HUD random among all D/W/T.
         var folder = await FindOutfitFolder("Bikini", ct) ?? await FindOutfitFolder("Spicy", ct);

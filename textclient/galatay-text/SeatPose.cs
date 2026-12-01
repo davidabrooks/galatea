@@ -1153,7 +1153,7 @@ public static partial class Program
             if (p.ParentID != 0 && sim.ObjectsPrimitives.TryGetValue(p.ParentID, out var root) && root != null) p = root;
             if (p.Properties == null) await EnsureProperties(sim, new() { p });
             var name = p.Properties?.Name ?? p.ID.ToString();
-            using var cts = new CancellationTokenSource(45000);
+            using var cts = new CancellationTokenSource(Jitter.Of(45000));
             if (wLastSoloPosePath.Count > 0)
             {
                 var r = await SeatPosePath(p, name, wLastSoloPosePath.ToList(), cts.Token);
@@ -1180,7 +1180,7 @@ public static partial class Program
         if (p.ParentID != 0 && sim.ObjectsPrimitives.TryGetValue(p.ParentID, out var root)) p = root;
         if (p.Properties == null) await EnsureProperties(sim, new() { p });
         var name = p.Properties?.Name ?? p.ID.ToString();
-        using var cts = new CancellationTokenSource(30000);
+        using var cts = new CancellationTokenSource(Jitter.Of(30000));
         if (a.Length > 0 && a[0].Equals("path", StringComparison.OrdinalIgnoreCase))
         {
             var raw = string.Join(" ", a.Skip(1)).Trim();

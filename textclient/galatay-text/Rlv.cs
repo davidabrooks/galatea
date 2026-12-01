@@ -205,7 +205,7 @@ public static partial class Program
         // RlvRestoreAtLogin (RlvPlace.cs) is started by LoginCoreAsync only after the grid login succeeded (2026-11-29)
         if (Interlocked.Exchange(ref rlvLoopsStarted, 1) == 0)
         {
-            _ = Task.Run(async () => { while (true) { await Task.Delay(15000); try { RlvSweep(); } catch { } } });
+            _ = Task.Run(async () => { while (true) { await Task.Delay(Jitter.Of(15000)); try { RlvSweep(); } catch { } } });
             RlvHoldLoopRun();
             LeashLoopRun();    // Leash.cs
             LeashPullLoopRun(); // LeashPull.cs: invisible leash = the collar pulls me
@@ -217,7 +217,7 @@ public static partial class Program
     static async Task RlvHandle(UUID srcPrim, string srcName, string msg)
     {
         Primitive root = null;
-        for (int i = 0; i < 20 && (root = RlvOwnAttachmentRoot(srcPrim)) == null; i++) await Task.Delay(500); // just-attached: prims may lag
+        for (int i = 0; i < 20 && (root = RlvOwnAttachmentRoot(srcPrim)) == null; i++) await Task.Delay(Jitter.Of(500)); // just-attached: prims may lag
         if (root == null) { RlvLog($"IGNORED (not one of my worn attachments) '{srcName}' ({srcPrim}): {msg}"); return; }
         var cmds = RlvParse(msg) ?? new();
         var res = new List<string>(); rlvSrcItem[srcPrim] = AttachItemId(root);
@@ -271,7 +271,7 @@ public static partial class Program
 
     static async Task<string> RlvForce(string b, string o)
     {
-        using var cts = new CancellationTokenSource(90000);
+        using var cts = new CancellationTokenSource(Jitter.Of(90000));
         switch (b)
         {
             case "sit":
@@ -283,7 +283,7 @@ public static partial class Program
                 rlvForcing.Value = true; rlvReleasing = true;
                 try { RlvRelease("rlv unsit"); var ur = await Exec("stand"); RlvPlaced("stand", "", UUID.Zero); return ur; } finally { rlvReleasing = false; }
             case "tpto":
-                { var tr = RlvTpTo(o); if (tr.StartsWith("teleport")) _ = Task.Run(async () => { await Task.Delay(8000); RlvPlaced("teleport", "", UUID.Zero); }); return tr; }
+                { var tr = RlvTpTo(o); if (tr.StartsWith("teleport")) _ = Task.Run(async () => { await Task.Delay(Jitter.Of(8000)); RlvPlaced("teleport", "", UUID.Zero); }); return tr; }
             case "remoutfit":
             {
                 bool isLayer = o.Length == 0 || RlvLayers.Any(x => x.name == o.ToLowerInvariant());
@@ -341,13 +341,13 @@ public static partial class Program
     static string RlvFolderName(UUID f) { try { return client.Inventory.Store.Contains(f) && client.Inventory.Store[f] is InventoryFolder x ? x.Name : ""; } catch { return ""; } }
     static async Task<bool> RlvWornLayerNamed(string o)
     {
-        using var c = new CancellationTokenSource(20000);
+        using var c = new CancellationTokenSource(Jitter.Of(20000));
         foreach (var w in SafeWearables()) { var it = await FetchItemRO(w.ItemID, c.Token); if (it != null && it.Name.Contains(o, StringComparison.OrdinalIgnoreCase)) return true; }
         return false;
     }
     static async Task<string> RlvLayersReport()
     {
-        using var c = new CancellationTokenSource(30000); var sb = new List<string>();
+        using var c = new CancellationTokenSource(Jitter.Of(30000)); var sb = new List<string>();
         foreach (var w in SafeWearables().Where(w => w.WearableType is WearableType.Tattoo or WearableType.Alpha).GroupBy(w => w.ItemID).Select(g => g.First()))
         { var it = await FetchItemRO(w.ItemID, c.Token); if (it != null) sb.Add($"{w.WearableType} '{it.Name}' (folder '{RlvFolderName(it.ParentUUID)}'): {(IsClothingLayer(it.Name, RlvFolderName(it.ParentUUID)) ? "CLOTHING (removable)" : "protected")}"); }
         return sb.Count == 0 ? "no tattoo/alpha layers worn" : string.Join("\n", sb);
@@ -357,7 +357,7 @@ public static partial class Program
     // "" when they are not under #RLV (an answer is always sent, the collar's strip menu waits for it)
     static async Task<string> RlvGetPath(string o)
     {
-        using var c = new CancellationTokenSource(30000);
+        using var c = new CancellationTokenSource(Jitter.Of(30000));
         var ids = new List<UUID>();
         if (UUID.TryParse(o, out var u)) { var p = WornPrims().FirstOrDefault(x => x.ID == u); if (p != null) ids.Add(AttachItemId(p)); }
         else if (o.Length == 0) { }
@@ -389,7 +389,7 @@ public static partial class Program
     // @getinvworn[:path]: "|xy,sub|xy,..." (x = this folder, y = subfolders; 0 none, 1 none worn, 2 some, 3 all)
     static async Task<string> RlvGetInvWorn(string path)
     {
-        using var c = new CancellationTokenSource(30000);
+        using var c = new CancellationTokenSource(Jitter.Of(30000));
         var f = await RlvFolder(path, c.Token); if (f == null) return "";
         var worn = WornPrims().Select(AttachItemId).Concat(SafeWearables().Select(w => w.ItemID)).ToHashSet();
         async Task<(int tot, int on)> Count(UUID id, bool deep)
@@ -414,7 +414,7 @@ public static partial class Program
     }
     static async Task<string> RlvFindFolders(string o, bool all)
     {
-        using var c = new CancellationTokenSource(30000);
+        using var c = new CancellationTokenSource(Jitter.Of(30000));
         var root = await RlvFolder("", c.Token); if (root == null) return "";
         var terms = o.Split("&&", StringSplitOptions.RemoveEmptyEntries); var hits = new List<string>(); var q = new Queue<InventoryFolder>(); q.Enqueue(root);
         while (q.Count > 0 && hits.Count < 50)
@@ -470,7 +470,7 @@ public static partial class Program
     }
     static async Task<string> RlvGetInv(string path)
     {
-        using var cts = new CancellationTokenSource(30000);
+        using var cts = new CancellationTokenSource(Jitter.Of(30000));
         var f = await RlvFolder(path, cts.Token); if (f == null) return "";
         return string.Join(",", (await ReadFolderRO(f.UUID, cts.Token)).OfType<InventoryFolder>().Select(x => x.Name).Where(n => !n.StartsWith(".")));
     }

@@ -45,7 +45,7 @@ public static partial class Program
         if (client.Self.SittingOn != 0) { StandFaceFirst(); await UntilStood(2500); }
         var g = LoadGraph(sim.Name);
         if (g == null) { Log("outfit-zone", "no path graph: no change"); return; }
-        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromMinutes(4)));
         await WalkToChangeSpot(g, "to put the bikini on", cts.Token, manual: true);
         var p = client.Self.SimPosition;
         if (!InBedroom(p) && !IndoorsAtHome(p)) { Log("outfit-zone", $"did not reach the bedroom (at {p.X:F1},{p.Y:F1},{p.Z:F1}): no change (retry in 3 min)"); return; }
@@ -81,7 +81,7 @@ public static partial class Program
         var r = await Exec($"sit {seat.ID}");
         for (int i = 0; i < 25; i++)
         {
-            await Task.Delay(200);
+            await Task.Delay(Jitter.Of(200));
             if (client.Self.SittingOn != 0) return (true, r);
             if (lastSitAlertAt >= t0) return (false, r + $"; refused: {lastSitAlert}");
         }

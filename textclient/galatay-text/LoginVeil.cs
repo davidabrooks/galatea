@@ -246,7 +246,7 @@ internal static class LoginVeil
         {
             var w = waves[i]; foreach (var x in w) detach(x);
             var sent = (DateTime.Now - t0).TotalMilliseconds; bool gone = false;
-            for (int t = 0; t <= confirmMs; t += 100) { var on = worn(); if (!w.Any(x => on.Contains(x.Item))) { gone = true; break; } await Task.Delay(100); }
+            for (int t = 0; t <= confirmMs; t += 100) { var on = worn(); if (!w.Any(x => on.Contains(x.Item))) { gone = true; break; } await Task.Delay(Jitter.Of(100)); }
             var conf = (DateTime.Now - t0).TotalMilliseconds;
             log.Add($"wave {i + 1}/{waves.Count} sent +{sent:F0} ms, {(gone ? "confirmed gone" : "NOT all gone")} +{conf:F0} ms: {string.Join("; ", w.Select(x => x.Name))}");
             await Task.Delay(SimPace.Ms(i == waves.Count - 1 ? finalSettleMs : settleMs));   // stretched by the measured server speed (SimPace.cs)
@@ -429,7 +429,7 @@ public static partial class Program
             connected: () => LoggedIn && client?.Network?.Connected == true, veilMissed: LoginVeilMissedWrite, veilFailed: LoginVeilNotOnFallback,
             veilRetry: (n, d) => Log("login-veil", $"veil not on for logout yet: try {n} in {d / 1000.0:F0} s (the inventory server is slow; the logout waits for the veil)"));
         // the logout hold must never outlive an aborted logout: the outfit send would skip those items for the rest of the session
-        _ = Task.Run(async () => { await Task.Delay(120000); if (LoggedIn && Volatile.Read(ref loginVeilGen) == gen0) { loginVeilHeld.Clear(); logoutHoverFreeze = false; } });
+        _ = Task.Run(async () => { await Task.Delay(Jitter.Of(120000)); if (LoggedIn && Volatile.Read(ref loginVeilGen) == gen0) { loginVeilHeld.Clear(); logoutHoverFreeze = false; } });
     }
 
     static readonly string LoginVeilMissedPath = Env("GT_VEIL_MISSED", "/home/box/viewers/textclient/run/veil-missed");
@@ -453,7 +453,7 @@ public static partial class Program
         {
             var prims = WornPrims().Where(p => AttachItemId(p) != UUID.Zero).ToList();
             var noProps = prims.Where(p => p.Properties == null).ToList();
-            if (noProps.Count > 0) { try { await Task.WhenAny(EnsureProperties(client.Network.CurrentSim, noProps), Task.Delay(3000)); } catch { } }
+            if (noProps.Count > 0) { try { await Task.WhenAny(EnsureProperties(client.Network.CurrentSim, noProps), Task.Delay(Jitter.Of(3000))); } catch { } }
             var loose = LoginVeilStashCandidates(prims).Where(x => LoginVeil.IsLooseHeadPart(x.Name)).ToList();
             if (loose.Count == 0) return;
             var tmp = LoginVeilStashFile + ".tmp";
@@ -527,9 +527,9 @@ public static partial class Program
         try
         {
             var f = LoginVeilCollarFile; if (!File.Exists(f) || !LoginVeil.CollarShowAfterLogin(File.ReadAllText(f))) return;
-            for (int i = 0; i < 120 && LoggedIn && loginVeilOffAt == DateTime.MaxValue && !WornPrims().Any(p => AttachItemId(p) == N9CollarItem); i++) await Task.Delay(250);
+            for (int i = 0; i < 120 && LoggedIn && loginVeilOffAt == DateTime.MaxValue && !WornPrims().Any(p => AttachItemId(p) == N9CollarItem); i++) await Task.Delay(Jitter.Of(250));
             if (!LoggedIn || loginVeilOffAt != DateTime.MaxValue) return;
-            await Task.Delay(1500);   // its scripts start after the attach (17:34 login: no menu when touched at once)
+            await Task.Delay(Jitter.Of(1500));   // its scripts start after the attach (17:34 login: no menu when touched at once)
             if (loginVeilOffAt != DateTime.MaxValue) return;
             Log("login-veil", $"collar prep at +{(DateTime.Now - t0).TotalSeconds:F1} s: " + await CollarStealthPrepare(false, "login veil off"));
         }
@@ -567,7 +567,7 @@ public static partial class Program
         {
             var prims = WornPrims().Where(p => AttachItemId(p) != UUID.Zero).ToList();
             var noProps = prims.Where(p => p.Properties == null).ToList();
-            if (noProps.Count > 0) { try { await Task.WhenAny(EnsureProperties(client.Network.CurrentSim, noProps), Task.Delay(3000)); } catch { } }
+            if (noProps.Count > 0) { try { await Task.WhenAny(EnsureProperties(client.Network.CurrentSim, noProps), Task.Delay(Jitter.Of(3000))); } catch { } }
             var late = LoginVeilStashCandidates(prims);
             var stash = LoginVeil.MergeStash(loginVeilEarlyStash, late);   // as worn; the usual outfit is chosen at login (LoginVeilUsual.cs)
             await LoginVeilUsualSave();
@@ -817,7 +817,7 @@ public static partial class Program
             try
             {
                 LoginVeilAttachDirect(late.Where(x => !loginVeilBurstSent.ContainsKey(x.Item)), "after the veil-off bake");
-                for (int i = 0; i < 12; i++) { var w = WornPrims().Select(AttachItemId).ToHashSet(); if (late.All(x => w.Contains(x.Item))) break; await Task.Delay(250, ct); }
+                for (int i = 0; i < 12; i++) { var w = WornPrims().Select(AttachItemId).ToHashSet(); if (late.All(x => w.Contains(x.Item))) break; await Task.Delay(Jitter.Of(250), ct); }
                 await LoginVeilAttach(late, "after the veil-off bake, fetched retry", ct, pre);   // only what the direct attach did not bring
             }
             catch (Exception ex) { Log("login-veil", "head parts attach failed: " + ex.GetBaseException().Message); }
@@ -827,7 +827,7 @@ public static partial class Program
         // the veil), the collar only after that step AND the head parts (David: the collar is the last thing to appear).
         _ = Task.Run(async () =>
         {
-            async Task HeadParts() { for (int i = 0; i < 40; i++) { var w = WornPrims().Select(AttachItemId).ToHashSet(); if (late.All(x => w.Contains(x.Item))) break; await Task.Delay(250); } }
+            async Task HeadParts() { for (int i = 0; i < 40; i++) { var w = WornPrims().Select(AttachItemId).ToHashSet(); if (late.All(x => w.Contains(x.Item))) break; await Task.Delay(Jitter.Of(250)); } }
             try
             {
                 var parts = HeadParts();
@@ -860,7 +860,7 @@ public static partial class Program
         if (!LoggedIn || cofId == UUID.Zero || veilLinks == null || veilLinks.Count == 0) return await LoginVeilOff(id, t0, why, it, once);
         try
         {
-            using var cts = new CancellationTokenSource(30000); var ct = cts.Token;
+            using var cts = new CancellationTokenSource(Jitter.Of(30000)); var ct = cts.Token;
             int simBefore = simAttCof; var tStart = DateTime.Now;
             int verBefore = (client.Inventory.Store.Contains(cofId) ? client.Inventory.Store[cofId] as InventoryFolder : null)?.Version ?? -1, specVer = -1;
             double rmMs = 0, bakeMs = 0;
@@ -868,14 +868,14 @@ public static partial class Program
                 () => { client.Appearance.RemoveFromOutfit(new List<InventoryItem> { LoginVeil.LayerRecord(id, it, SafeWearables().FirstOrDefault(w => w.ItemID == id)?.WearableType) }); },
                 async () =>
                 {
-                    using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(5000);
+                    using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(Jitter.Of(5000));
                     try { await client.Inventory.RemoveItemsAsync(veilLinks, t.Token); rmMs = (DateTime.Now - tStart).TotalMilliseconds; Log("wear", $"COF link(s) removed (login veil off, known ids, no read): {veilLinks.Count}"); return true; }
                     catch (Exception ex) { Log("login-veil", "known-link removal failed: " + ex.GetBaseException().Message); return false; }
                 },
                 async () => { await LoginVeilBakePost(cofId, ct); bakeMs = (DateTime.Now - tStart).TotalMilliseconds; },
                 async () =>
                 {
-                    for (int i = 0; i < LoginVeil.ConfirmMaxSec * 10; i++) { if (LoginVeil.BakeConfirmed(simBefore, simAttCof)) return true; await Task.Delay(100, ct); }
+                    for (int i = 0; i < LoginVeil.ConfirmMaxSec * 10; i++) { if (LoginVeil.BakeConfirmed(simBefore, simAttCof)) return true; await Task.Delay(Jitter.Of(100), ct); }
                     return false;
                 }, once,
                 async rm => {
@@ -885,7 +885,7 @@ public static partial class Program
                     {
                         try
                         {
-                            using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(3000);
+                            using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(Jitter.Of(3000));
                             var (_, data) = await client.HttpCapsClient.PostAsync(cap, OSDFormat.Xml, new OSDMap { ["cof_version"] = verBefore + 1 }, t.Token);
                             var res = data == null ? null : OSDParser.Deserialize(data) as OSDMap;
                             if (res != null && res.ContainsKey("success") && res["success"].AsBoolean())
@@ -896,7 +896,7 @@ public static partial class Program
                             }
                         }
                         catch { }
-                        try { await Task.WhenAny(rm, Task.Delay(700, ct)); } catch { }
+                        try { await Task.WhenAny(rm, Task.Delay(Jitter.Of(700), ct)); } catch { }
                     }
                     return false;
                 },
@@ -929,7 +929,7 @@ public static partial class Program
         if (cap == null || ver <= 0) { await RebakeNow("login veil off (no direct POST)"); return; }
         try
         {
-            using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(5000);
+            using var t = CancellationTokenSource.CreateLinkedTokenSource(ct); t.CancelAfter(Jitter.Of(5000));
             for (int i = 0; i < 2; i++)
             {
                 var (_, data) = await client.HttpCapsClient.PostAsync(cap, OSDFormat.Xml, new OSDMap { ["cof_version"] = ver }, t.Token);
@@ -950,7 +950,7 @@ public static partial class Program
         try
         {
             if (!LoggedIn) { Log("login-veil", $"veil NOT off at {At()}: logged out ({why})"); return false; }
-            using var cts = new CancellationTokenSource(30000); var ct = cts.Token;
+            using var cts = new CancellationTokenSource(Jitter.Of(30000)); var ct = cts.Token;
             var cof = await CofFolder(ct); if (cof == null) { Log("login-veil", $"veil NOT off at {At()}: Current Outfit not found ({why})"); return false; }
             async Task<bool> Linked() => (await ReadFolderRO(cof.UUID, ct, 5000)).OfType<InventoryItem>().Any(l => l.ParentUUID == cof.UUID && l.IsLink() && l.AssetUUID == id);
             int CofVer() => (client.Inventory.Store[cof.UUID] as InventoryFolder)?.Version ?? cof.Version;
@@ -970,7 +970,7 @@ public static partial class Program
             if (ok) { if (burst != null) await burst(); await RebakeNow("login veil off"); loginVeilOffAt = DateTime.Now; }
             Log("login-veil", ok ? $"veil off at {At()}: {why} ({v}; {rm})" : $"veil NOT off at {At()}: {v} ({rm}); trigger: {why}");
             if (!ok) return false;
-            for (int i = 0; i < LoginVeil.ConfirmMaxSec * 10; i++) { if (LoginVeil.BakeConfirmed(simBefore0, simAttCof)) return true; await Task.Delay(100); }
+            for (int i = 0; i < LoginVeil.ConfirmMaxSec * 10; i++) { if (LoginVeil.BakeConfirmed(simBefore0, simAttCof)) return true; await Task.Delay(Jitter.Of(100)); }
             return false;
         }
         catch (Exception ex) { Log("login-veil", $"veil NOT off at {At()}: " + ex.GetBaseException().Message); return false; }

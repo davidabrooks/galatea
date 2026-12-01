@@ -134,7 +134,7 @@ public static partial class Program
     static async Task WalkStopHard(string why)
     {
         WalkStopNow(why);
-        await Task.Delay(WalkStopHoldMs + 30);
+        await Task.Delay(Jitter.Of(WalkStopHoldMs + 30));
     }
 
     static async Task WalkArriveStop(WalkStop mode, string label, CancellationToken ct)
@@ -146,7 +146,7 @@ public static partial class Program
         var here = client.Self.SimPosition;
         for (int attempt = 1; attempt <= 2; attempt++)
         {
-            await Task.Delay(700, ct);
+            await Task.Delay(Jitter.Of(700), ct);
             var now = client.Self.SimPosition; var vel = client.Self.Velocity;
             if (WalkSettled(HDist(here, now), new Vector2(vel.X, vel.Y).Length())) return;
             Log("walk", $"leg {label}: still moving after the stop ({HDist(here, now):F1} m, {new Vector2(vel.X, vel.Y).Length():F1} m/s), stop {attempt + 1}{(attempt == 2 ? " with the forward-key autopilot cancel" : "")}");
@@ -191,12 +191,12 @@ public static partial class Program
             var t0 = DateTime.Now; var now = from;
             while ((DateTime.Now - t0).TotalSeconds < 6)
             {
-                await Task.Delay(100, ct);
+                await Task.Delay(Jitter.Of(100), ct);
                 now = client.Self.SimPosition;
                 if (FinalApproachReached(from, target, now, tol)) break;
             }
             WalkStopNow($"leg {label} final approach");
-            await Task.Delay(300, ct); now = client.Self.SimPosition;
+            await Task.Delay(Jitter.Of(300), ct); now = client.Self.SimPosition;
             Log("walk", $"leg {label}: final approach {attempt} aimed {V(aim)}: {V(from)} -> {V(now)}, {HDist(now, target):F2} m from the spot");
             if (HDist(now, target) <= tol + 0.15f) return true;
         }
@@ -204,8 +204,8 @@ public static partial class Program
         for (int i = 0; i < 6 && HDist(client.Self.SimPosition, target) > tol; i++)
         {
             try { m.TurnToward(new Vector3(target.X, target.Y, client.Self.SimPosition.Z)); } catch { }
-            m.AtPos = true; m.SendUpdate(true); await Task.Delay(250, ct);
-            m.AtPos = false; m.SendUpdate(true); await Task.Delay(200, ct);
+            m.AtPos = true; m.SendUpdate(true); await Task.Delay(Jitter.Of(250), ct);
+            m.AtPos = false; m.SendUpdate(true); await Task.Delay(Jitter.Of(200), ct);
         }
         var end = client.Self.SimPosition; bool ok = HDist(end, target) <= tol + 0.15f;
         Log("walk", $"leg {label}: after nudging at {V(end)}, {HDist(end, target):F2} m from the spot: {(ok ? "arrived" : "NOT reached")}");
@@ -235,7 +235,7 @@ public static partial class Program
             Interlocked.Increment(ref sitGen);
             StandFaceFirst();
             Log("walk", "standing up to walk (AO is re-worn by the seat-off rule)");
-            for (int i = 0; i < 12 && client.Self.SittingOn != 0; i++) await Task.Delay(250, ct);
+            for (int i = 0; i < 12 && client.Self.SittingOn != 0; i++) await Task.Delay(Jitter.Of(250), ct);
             await SimPace.Settle(1500, ct);
         }
         if (client.Self.Movement.AlwaysRun) client.Self.Movement.AlwaysRun = false;
@@ -261,8 +261,8 @@ public static partial class Program
         {
             // Crossing.cs (fast): wake on a region change, and don't wait at all when it already happened (a border push
             // returns right after the new region took her: live 10:04:43, the autopilot came 0.5 s late)
-            if (!FastCrossing) await Task.Delay(500, ct);
-            else if ((client.Network.CurrentSim?.Handle ?? 0) == frame) await Task.WhenAny(Task.Delay(500, ct), RegionChangedSignal);
+            if (!FastCrossing) await Task.Delay(Jitter.Of(500), ct);
+            else if ((client.Network.CurrentSim?.Handle ?? 0) == frame) await Task.WhenAny(Task.Delay(Jitter.Of(500), ct), RegionChangedSignal);
             ct.ThrowIfCancellationRequested();
             // border crossing (Neighbors.cs): wait while the region hands her over, then re-express target/goal in the new
             // region's frame and re-issue the autopilot (the sim-side autopilot does not survive the hand-over)
@@ -288,7 +288,7 @@ public static partial class Program
             KeepGrounded();
             if (navTrack && (++trackTick % 3) == 0) Log("navpos", V(p));
             walkState = $"leg {label}: at {V(p)}, {HDist(p, target):F1} m to go";
-            if (!AoStateNow().active) { await Task.Delay(1000, ct); if (!AoStateNow().active) { WalkStopNow("walk"); AoLog($"walk leg {label}: AO DROPPED mid-walk at {V(p)} ({AoStateNow().why}): stopped"); if (!await AoRestore("dropped mid-walk (walk_path)", ct)) { Log("walk", $"leg {label}: stopped, AO not active; staying put"); return false; } AutoPilotTo(goal); hist.Clear(); legStart = legStart.AddSeconds(30); continue; } }
+            if (!AoStateNow().active) { await Task.Delay(Jitter.Of(1000), ct); if (!AoStateNow().active) { WalkStopNow("walk"); AoLog($"walk leg {label}: AO DROPPED mid-walk at {V(p)} ({AoStateNow().why}): stopped"); if (!await AoRestore("dropped mid-walk (walk_path)", ct)) { Log("walk", $"leg {label}: stopped, AO not active; staying put"); return false; } AutoPilotTo(goal); hist.Clear(); legStart = legStart.AddSeconds(30); continue; } }
             if (WalkCloseEnough(HDist(p, target), MathF.Abs(p.Z - target.Z), tol))
             {
                 await WalkArriveStop(flew ? WalkStop.Cancel : stop, label, ct);
@@ -378,7 +378,7 @@ public static partial class Program
                 var back = p - dir * 1.5f;
                 Log("walk", $"leg {label}: STUCK at {V(p)} (no progress 3 s) -> back off to {V(back)}, then side offset {off:+0;-0} m");
                 await WalkStopHard($"leg {label} back off"); AutoPilotTo(back);
-                for (int i = 0; i < 6 && Vector3.Distance(client.Self.SimPosition, back) > 0.6f; i++) await Task.Delay(500, ct);
+                for (int i = 0; i < 6 && Vector3.Distance(client.Self.SimPosition, back) > 0.6f; i++) await Task.Delay(Jitter.Of(500), ct);
                 var gp = client.Self.SimPosition + side * off + dir * 2f; goal = new Vector3(gp.X, gp.Y, target.Z);
                 AutoPilotTo(goal);
                 continue;
@@ -391,7 +391,7 @@ public static partial class Program
                 client.Self.Movement.Fly = true; client.Self.Movement.SendUpdate(true);
                 goal = new Vector3(p.X + dir.X * 3f, p.Y + dir.Y * 3f, Math.Max(p.Z, target.Z) + 2.5f);
                 AutoPilotTo(goal);
-                await Task.Delay(3000, ct);
+                await Task.Delay(Jitter.Of(3000), ct);
                 client.Self.Movement.Fly = false; client.Self.Movement.SendUpdate(true);
                 Log("walk", $"fly off at {V(client.Self.SimPosition)}");
                 goal = target; AutoPilotTo(goal);
@@ -474,7 +474,7 @@ public static partial class Program
         var refused = MoverClaim(MoverKind.Walk, what);   // Movers.cs: one mover at a time (stops a running walk too)
         if (refused != null) return refused;
         if (walkTask != null && !walkTask.IsCompleted) return "a walk is already running (walk_stop first)";
-        walkCts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+        walkCts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromMinutes(10)));
         var ct = walkCts.Token;
         walkState = what + ": starting";
         walkTask = Task.Run(async () =>

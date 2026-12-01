@@ -197,7 +197,7 @@ public static partial class Program
         try
         {
             await SimPace.Settle(20000); // attachments + COF settle after login
-            await Task.WhenAny(loginVeilRestoreTask, Task.Delay(120000));   // LoginVeil.cs: the clothes taken off at logout are back first
+            await Task.WhenAny(loginVeilRestoreTask, Task.Delay(Jitter.Of(120000)));   // LoginVeil.cs: the clothes taken off at logout are back first
             if (!LoggedIn) return;
             var today = TodayPt();
             string prev = null;
@@ -232,7 +232,7 @@ public static partial class Program
             string pick = null; bool freshPick = false; var wornBefore = lastNamedOutfit;
             if (dailyPending)
             {
-                using var cts = new CancellationTokenSource(60000);
+                using var cts = new CancellationTokenSource(Jitter.Of(60000));
                 var cands = DailyOutfitCandidates((await ListOutfitFolders(cts.Token)).Select(f => f.Name), DailyOutfitAllow());
                 var pool = DailyOutfitPool(cands, lastNamedOutfit);
                 Log("outfit-daily", $"candidates [{string.Join(", ", cands)}], current '{lastNamedOutfit ?? "-"}' -> pool [{string.Join(", ", pool)}]");
@@ -313,7 +313,7 @@ public static partial class Program
     static async Task<string> OutfitTrashNamed(IEnumerable<string> names, bool force = false)
     {
         if (!LoggedIn) return "not logged in";
-        using var cts = new CancellationTokenSource(60000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(60000)); var ct = cts.Token;
         var mo = await FindMyOutfits(ct); if (mo == null) return "My Outfits folder not found";
         var trash = client.Inventory.FindFolderForType(FolderType.Trash);
         if (trash == UUID.Zero) return "Trash folder not found";
@@ -339,7 +339,7 @@ public static partial class Program
     // Put a folder that sits in Trash back under My Outfits (also repairs a cache that thinks it was moved).
     static async Task<string> OutfitUntrash(string name)
     {
-        using var cts = new CancellationTokenSource(60000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(60000)); var ct = cts.Token;
         var mo = await FindMyOutfits(ct); if (mo == null) return "My Outfits folder not found";
         var trash = client.Inventory.FindFolderForType(FolderType.Trash);
         var f = (await ReadFolderRO(trash, ct)).OfType<InventoryFolder>().FirstOrDefault(k => k.ParentUUID == trash && k.Name.Equals(name, StringComparison.OrdinalIgnoreCase));

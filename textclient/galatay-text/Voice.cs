@@ -141,7 +141,7 @@ public static partial class Program
     // ---- session start / stop ---------------------------------------------------------------------------
     static async Task<string> VoiceStart(string why)
     {
-        if (!await vLock.WaitAsync(30000)) return "voice: another start/stop is still running";
+        if (!await vLock.WaitAsync(Jitter.Of(30000))) return "voice: another start/stop is still running";
         try
         {
             if (vCur != null) await VoiceStopLocked("restart: " + why);
@@ -185,7 +185,7 @@ public static partial class Program
 
     static async Task VoiceStop(string why, int logoutTimeoutMs = 10000)
     {
-        if (!await vLock.WaitAsync(30000)) { VLog("stop: lock busy, stopping anyway"); }
+        if (!await vLock.WaitAsync(Jitter.Of(30000))) { VLog("stop: lock busy, stopping anyway"); }
         else try { await VoiceStopLocked(why, logoutTimeoutMs); } finally { vLock.Release(); }
     }
 
@@ -209,7 +209,7 @@ public static partial class Program
         else VLog($"voice session stopped ({why}) before it was provisioned");
         // the sidecar finishes transcribing its backlog on its own (bounded); kill only if it hangs far past that
         var p = s.P;
-        _ = Task.Run(async () => { await Task.Delay(TimeSpan.FromMinutes(12)); try { if (!p.HasExited) p.Kill(); } catch { } });
+        _ = Task.Run(async () => { await Task.Delay(Jitter.Of(TimeSpan.FromMinutes(12))); try { if (!p.HasExited) p.Kill(); } catch { } });
     }
 
     static void VoiceFail(VSess s, string why, bool definitive = false)
@@ -269,7 +269,7 @@ public static partial class Program
     static async Task VoiceName(VSess s, UUID id)
     {
         if (!s.Named.TryAdd(id, true)) return;
-        if (NameOf(id) == id.ToString()) { try { client?.Avatars.RequestAvatarName(id); } catch { } await Task.Delay(3000); }
+        if (NameOf(id) == id.ToString()) { try { client?.Avatars.RequestAvatarName(id); } catch { } await Task.Delay(Jitter.Of(3000)); }
         var n = NameOf(id);
         if (n != id.ToString()) VSend(s, new { t = "name", id = id.ToString(), name = n });
         else s.Named.TryRemove(id, out _); // unknown for now; the next 'peer' sighting retries
@@ -282,7 +282,7 @@ public static partial class Program
             var body = new OSDMap { ["jsep"] = new OSDMap { ["type"] = "offer", ["sdp"] = sdp }, ["channel_type"] = "local", ["voice_server_type"] = "webrtc" };
             if (s.ParcelId > 0) body["parcel_local_id"] = OSD.FromInteger(s.ParcelId);
             OSDMap r; int code;
-            using (var t = new CancellationTokenSource(30000))
+            using (var t = new CancellationTokenSource(Jitter.Of(30000)))
             {
                 var (resp, data) = await VHttp.PostAsync(s.Prov, OSDFormat.Xml, body, t.Token);
                 code = (int)resp.StatusCode;
@@ -310,7 +310,7 @@ public static partial class Program
     static async Task VoiceSignal(VSess s, OSDMap body)
     {
         body["viewer_session"] = OSD.FromUUID(s.ViewerSession); body["voice_server_type"] = "webrtc";
-        using var t = new CancellationTokenSource(20000);
+        using var t = new CancellationTokenSource(Jitter.Of(20000));
         var (resp, _) = await VHttp.PostAsync(s.Sig, OSDFormat.Xml, body, t.Token);
         if ((int)resp.StatusCode >= 300) VLog($"VoiceSignalingRequest HTTP {(int)resp.StatusCode} ({string.Join(",", body.Keys)})");
     }
@@ -352,7 +352,7 @@ public static partial class Program
         int tick = 0;
         while (true)
         {
-            await Task.Delay(1000);
+            await Task.Delay(Jitter.Of(1000));
             if (!vWanted) continue; // started once, idles while off (no start/stop race)
             tick++;
             try
@@ -878,7 +878,7 @@ public static partial class Program
             var r = await VoiceCmd(new[] { "on" });
             Check(r.StartsWith("voice: joining"), "voice on -> " + r);
             var deadline = DateTime.Now.AddSeconds(150);
-            while (DateTime.Now < deadline && (vCur?.LastLine == null || !vCur.LastLine.Contains("country", StringComparison.OrdinalIgnoreCase))) await Task.Delay(500);
+            while (DateTime.Now < deadline && (vCur?.LastLine == null || !vCur.LastLine.Contains("country", StringComparison.OrdinalIgnoreCase))) await Task.Delay(Jitter.Of(500));
             var s = vCur;
             Check(s?.Pc == "connected" && s.Dc == "open", $"WebRTC connected, data channel open ({s?.Pc}/{s?.Dc})");
             Check(s?.LastLine?.Contains("Test Speaker: ") == true && s.LastLine.Contains("country", StringComparison.OrdinalIgnoreCase), "transcript line with the speaker's name: " + s?.LastLine);

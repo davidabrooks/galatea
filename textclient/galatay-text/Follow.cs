@@ -175,7 +175,7 @@ public static partial class Program
         {
             try { FollowTick(); }
             catch (Exception ex) { if ((DateTime.Now - fErrAt).TotalSeconds > 30) { fErrAt = DateTime.Now; Log("follow", "tick error: " + ex.GetBaseException().Message); } }
-            try { await Task.Delay(250, cts.Token); } catch { }
+            try { await Task.Delay(Jitter.Of(250), cts.Token); } catch { }
         }
     }
 
@@ -331,7 +331,7 @@ public static partial class Program
                 if (tryDoor)
                 {
                     fLastDoorRun = DateTime.Now;
-                    using var to = CancellationTokenSource.CreateLinkedTokenSource(ct); to.CancelAfter(TimeSpan.FromSeconds(75));
+                    using var to = CancellationTokenSource.CreateLinkedTokenSource(ct); to.CancelAfter(Jitter.Of(TimeSpan.FromSeconds(75)));
                     r = await DoorUnstick(null, goal, 4f, "follow", to.Token);
                     if (r != null) FLog("stuck while following: " + r);
                 }
@@ -358,7 +358,7 @@ public static partial class Program
         foreach (var p in new[] { back, sidep })
         {
             AutoPilotTo(new Vector3(p.X, p.Y, me.Z));
-            for (int i = 0; i < 8 && HDist(client.Self.SimPosition, p) > 0.4f; i++) await Task.Delay(300, ct);
+            for (int i = 0; i < 8 && HDist(client.Self.SimPosition, p) > 0.4f; i++) await Task.Delay(Jitter.Of(300), ct);
         }
         client.Self.AutoPilotCancel();
         Log("follow", $"[{why}] stuck-escape done at {V(client.Self.SimPosition)} (moved {HDist(client.Self.SimPosition, me):F1} m)");

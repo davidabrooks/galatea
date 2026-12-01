@@ -77,7 +77,7 @@ public static partial class Program
         {
             var cap = client.Network.CurrentSim?.Caps?.CapabilityURI("ViewerAsset");
             if (cap == null) return null;
-            var (resp, body) = await client.Assets.HttpDownloadManager.QueueDownloadAsync(new Uri($"{cap}?animatn_id={id}")).WaitAsync(TimeSpan.FromSeconds(20));
+            var (resp, body) = await client.Assets.HttpDownloadManager.QueueDownloadAsync(new Uri($"{cap}?animatn_id={id}")).WaitAsync(Jitter.Of(TimeSpan.FromSeconds(20)));
             if (resp != null && resp.IsSuccessStatusCode && body is { Length: > 0 })
             {
                 data = body;
@@ -132,7 +132,7 @@ public static partial class Program
         {
             try
             {
-                await Task.Delay(12000);
+                await Task.Delay(Jitter.Of(12000));
                 if (client.Self.SittingOn != seat || seat == 0) return;
                 var (v, d) = await CheckHands(client.Self.AgentID, seat);
                 Log("hands", $"check after pose ({why}): {v} [{d}]");

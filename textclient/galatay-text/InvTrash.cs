@@ -77,7 +77,7 @@ public static partial class Program
         var from = f.ParentUUID;
         MoveFolderUdp(f, trash);
         Log("inv", $"moved folder '{f.Name}' {f.UUID} ({items.Count} items) from {from} -> Trash (UDP)");
-        await Task.Delay(2000, ct);
+        await Task.Delay(Jitter.Of(2000), ct);
         var inTrash = (await ReadFolderRO(trash, ct)).Any(k => k.UUID == f.UUID);
         var stillThere = (await ReadFolderRO(from, ct)).Any(k => k.UUID == f.UUID && k.ParentUUID == from);
         return $"{(inTrash && !stillThere ? "moved to Trash (verified)" : stillThere ? "MOVE NOT CONFIRMED (still in its parent)" : "moved (Trash listing not yet updated)")}: folder '{f.Name}' {f.UUID} ({items.Count} items); was in {from}";
@@ -109,7 +109,7 @@ public static partial class Program
         {
             var worn = OutfitProtectedIds();
             try { foreach (var p in WornPrims()) worn.Add(AttachItemId(p)); foreach (var w in client.Appearance.GetWearables()) worn.Add(w.ItemID); } catch { }
-            using var fct = new CancellationTokenSource(75000);
+            using var fct = new CancellationTokenSource(Jitter.Of(75000));
             foreach (var t in folderTerms)
             {
                 var f = (InventoryFolder)client.Inventory.Store[new UUID(t)];
@@ -120,7 +120,7 @@ public static partial class Program
             lock (invIndex) invIndexComplete = false;
             if (terms.Count == 0) return fsb.ToString().TrimEnd();
         }
-        if (!await invGate.WaitAsync(TimeSpan.FromSeconds(5))) return "an inventory scan is running; try again in ~30 s";
+        if (!await invGate.WaitAsync(Jitter.Of(TimeSpan.FromSeconds(5)))) return "an inventory scan is running; try again in ~30 s";
         bool complete;
         try
         {
@@ -129,7 +129,7 @@ public static partial class Program
             invPending = null; complete = false;
             for (int pass = 0; pass < 4 && !complete; pass++)
             {
-                using var cts = new CancellationTokenSource(InvFindBudget + TimeSpan.FromSeconds(5));
+                using var cts = new CancellationTokenSource(Jitter.Of(InvFindBudget + TimeSpan.FromSeconds(5)));
                 (_, complete) = await BuildInvIndex(InvFindBudget, cts.Token);
             }
         }
@@ -143,7 +143,7 @@ public static partial class Program
         var plan = PlanInvTrash(entries, terms, prot);
         var sb = new StringBuilder(); var moved = new List<InvEntry>();
         string Row(InvEntry e) => $"'{e.Name}' {e.Kind} {e.Id} in {(e.Path.Length == 0 ? "/" : e.Path)}";
-        using var ct2 = new CancellationTokenSource(60000);
+        using var ct2 = new CancellationTokenSource(Jitter.Of(60000));
         foreach (var d in plan)
         {
             switch (d.Outcome)
@@ -165,7 +165,7 @@ public static partial class Program
         }
         if (moved.Count > 0)
         {
-            await Task.Delay(2000, ct2.Token);
+            await Task.Delay(Jitter.Of(2000), ct2.Token);
             var inTrash = (await ReadFolderRO(trash, ct2.Token)).Select(k => k.UUID).ToHashSet();
             foreach (var e in moved)
             {

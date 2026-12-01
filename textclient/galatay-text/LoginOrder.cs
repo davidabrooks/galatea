@@ -70,13 +70,13 @@ public static partial class Program
         {
             try
             {
-                await Task.Delay(60000); if (loginOrderT0 != t0) return;
+                await Task.Delay(Jitter.Of(60000)); if (loginOrderT0 != t0) return;
                 var roots = WornPrims(); await EnsureProperties(Sim, roots);
                 LoginOrder.Worn Mk(string n, UUID it) => new(n, loginSeenAt.TryGetValue(it, out var s) ? (s - t0).TotalSeconds : null, loginReadyAt.TryGetValue(n, out var r) ? (r - t0).TotalSeconds : null);
                 var worn = roots.Select(p => Mk(p.Properties?.Name ?? "", AttachItemId(p))).ToList();
                 // garments seen at login and taken off since (the daily outfit swap): they are what showed at login
                 var wornIds = roots.Select(AttachItemId).ToHashSet();
-                using var cts = new CancellationTokenSource(10000);
+                using var cts = new CancellationTokenSource(Jitter.Of(10000));
                 foreach (var (id, at) in loginSeenAt.ToArray())
                     if (!wornIds.Contains(id) && (at - t0).TotalSeconds <= LoginOrder.LoginWindowSec && await FetchItemRO(id, cts.Token) is InventoryItem gone) worn.Add(Mk(gone.Name, id));
                 var vo = loginVeilOffAt; double? veilSec = vo == DateTime.MinValue ? null : vo == DateTime.MaxValue ? double.MaxValue : Math.Max(0, (vo - t0).TotalSeconds);

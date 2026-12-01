@@ -367,7 +367,7 @@ public static partial class Program
             {
                 try
                 {
-                    using var t = new CancellationTokenSource(15000);
+                    using var t = new CancellationTokenSource(Jitter.Of(15000));
                     var inv = await client.Inventory.GetTaskInventoryAsync(p.ID, p.LocalID, sim, t.Token);
                     var names = inv?.OfType<InventoryItem>().Where(i => i.AssetType is AssetType.LSLText or AssetType.Animation).Select(i => $"{i.AssetType}:{i.Name}").ToList() ?? new();
                     if (names.Count > 0) sb.AppendLine("      contents: " + string.Join(" | ", names.Take(40)) + (names.Count > 40 ? $" (+{names.Count - 40})" : ""));
@@ -448,7 +448,7 @@ public static partial class Program
     {
         var msg = DetachItem(item, why);
         if (KeepCofForDetachWhy(why)) return msg;
-        using var t = new CancellationTokenSource(30000);
+        using var t = new CancellationTokenSource(Jitter.Of(30000));
         var cof = await RemoveCofLinksForItem(item, why, t.Token);
         return msg + "; " + cof;
     }
@@ -471,7 +471,7 @@ public static partial class Program
         {
             try
             {
-                using var t = new CancellationTokenSource(30000);
+                using var t = new CancellationTokenSource(Jitter.Of(30000));
                 var r = await RemoveCofLinksForItem(item, "unexpected self-detach", t.Token);
                 Log("wear", $"unexpected self-detach COF cleanup for {item}: {r}");
             }
@@ -484,7 +484,7 @@ public static partial class Program
         if (item == RetiredAwpAo) { Log("height", "attach REFUSED: retired AWP AO (Martha is the AO now)"); return "refused: the retired AWP AO HUD is never re-attached (Martha is the AO)"; }
         // after a teleport the client may simply not have received the attachment yet: look again before adding a second copy
         if (await FoundAfterRecover(item)) { Log("height", $"attach skipped: item {item} is already worn (found after re-requesting objects)"); return $"already worn: item {item} (found after re-requesting objects; nothing attached)"; }
-        using var t = new CancellationTokenSource(20000);
+        using var t = new CancellationTokenSource(Jitter.Of(20000));
         var inv = await client.Inventory.FetchItemAsync(item, client.Self.AgentID, t.Token);
         if (inv == null) return "item not returned by inventory fetch within 20 s (not found or inventory not loaded yet)";
         var pt = AttachmentPoint.Default;
@@ -525,8 +525,8 @@ public static partial class Program
         var worn = WornByItem(); bool any = false;
         foreach (var it in items.Keys) if (worn.TryGetValue(it, out var p)) { if (p.Properties == null) await EnsureProperties(client.Network.CurrentSim, new() { p }); DetachItem(it, "before sit"); lastSeatOffDetach[it] = DateTime.Now; any = true; }
         if (!any) return;
-        for (int i = 0; i < 12 && items.Keys.Any(k => WornByItem().ContainsKey(k)); i++) await Task.Delay(250);
-        await Task.Delay(500); // let the sim drop the AO's animation-state overrides
+        for (int i = 0; i < 12 && items.Keys.Any(k => WornByItem().ContainsKey(k)); i++) await Task.Delay(Jitter.Of(250));
+        await Task.Delay(Jitter.Of(500)); // let the sim drop the AO's animation-state overrides
     }
 
     static readonly ConcurrentDictionary<UUID, DateTime> lastSeatOffDetach = new();
@@ -596,7 +596,7 @@ public static partial class Program
                 }
             }
             catch (Exception ex) { Log("height", "seat/attach loop error: " + ex.GetBaseException().Message); }
-            try { await Task.Delay(1000, cts.Token); } catch { }
+            try { await Task.Delay(Jitter.Of(1000), cts.Token); } catch { }
         }
     }
 
@@ -642,7 +642,7 @@ public static partial class Program
             if (p.Properties == null) await EnsureProperties(sim, new() { p });
             var name = p.Properties?.Name ?? p.ID.ToString();
             Log("height", $"pose recovery: no seat pose while seated for {missing:0.#}s; restoring last path or solo (never couples) on '{name}'");
-            using var cts = new CancellationTokenSource(30000);
+            using var cts = new CancellationTokenSource(Jitter.Of(30000));
             var r = await SeatPose(p, name, DateTime.Now.AddSeconds(-20), true, cts.Token, explicitCouples: false, recovery: true);
             Log("height", "pose recovery result: " + r);
         }
@@ -714,7 +714,7 @@ public static partial class Program
         {
             try
             {
-                using var cts = new CancellationTokenSource(10000);
+                using var cts = new CancellationTokenSource(Jitter.Of(10000));
                 var m = await client.Assets.RequestMeshAsync(id, cts.Token);
                 var r = MeshAssetIsRigged(m?.AssetData);
                 if (r.HasValue) meshRiggedCache[id] = r.Value;
@@ -862,7 +862,7 @@ public static partial class Program
         var deadline = DateTime.UtcNow.AddSeconds(3.5);
         while (DateTime.UtcNow < deadline)
         {
-            await Task.Delay(100);
+            await Task.Delay(Jitter.Of(100));
             if (!sim.ObjectsPrimitives.TryGetValue(root.LocalID, out var cur) || cur == null) continue;
             seen = cur.Position;
             if (Vector3.Distance(seen, oldPos) > 1e-5f) { got = true; break; }

@@ -1055,7 +1055,7 @@ public static partial class Program
                 {
                     var quiet = (DateTime.Now - roamQuietSince).TotalSeconds;
                     if (quiet >= RoamChatQuietS) { roamPause = null; RoamLog($"resume after {quiet:F0} s quiet"); }
-                    else { await Task.Delay(1000, ct); continue; }
+                    else { await Task.Delay(Jitter.Of(1000), ct); continue; }
                 }
 
                 var meNow = client.Self.SimPosition;

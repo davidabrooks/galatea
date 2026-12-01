@@ -75,7 +75,7 @@ public static partial class Program
         if (r == "lifted" && leashRelease.Pending)
         {
             RlvLog("leash: the collar lifted its leash restrictions (RLV release): confirming in 1.5 s");
-            _ = Task.Run(async () => { await Task.Delay((int)(LeashRelease.ConfirmSec * 1000) + 100); try { LeashReleaseCheck(); } catch { } });
+            _ = Task.Run(async () => { await Task.Delay(Jitter.Of((int)(LeashRelease.ConfirmSec * 1000) + 100)); try { LeashReleaseCheck(); } catch { } });
         }
         return r;
     }

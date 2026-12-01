@@ -36,7 +36,7 @@ public static partial class Program
             {
                 try
                 {
-                    using var cts = new CancellationTokenSource(30000);
+                    using var cts = new CancellationTokenSource(Jitter.Of(30000));
                     var names = (await ListOutfitFolders(cts.Token)).Select(f => f.Name).ToList();
                     if (names.Count > 0) lock (fastOutfitNames) { fastOutfitNames.Clear(); fastOutfitNames.AddRange(names); }
                 }
@@ -117,7 +117,7 @@ public static partial class Program
             {
                 try
                 {
-                    using var cts = new CancellationTokenSource(60000);
+                    using var cts = new CancellationTokenSource(Jitter.Of(60000));
                     var folders = await ListOutfitFolders(cts.Token);
                     var names = folders.Select(f => f.Name).ToList();
                     lock (fastOutfitNames) { fastOutfitNames.Clear(); fastOutfitNames.AddRange(names); }

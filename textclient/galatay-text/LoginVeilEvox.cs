@@ -165,7 +165,7 @@ public static partial class Program
     static async Task<(EvoxHide.Parts before, EvoxHide.Parts after, string msg)> EvoxSet(Func<EvoxHide.Parts, EvoxHide.Parts> target, string why)
     {
         if (!LoggedIn) return (null, null, "not logged in");
-        if (!await evoxGate.WaitAsync(20000)) return (null, null, "busy");
+        if (!await evoxGate.WaitAsync(Jitter.Of(20000))) return (null, null, "busy");
         bool attached = false; InventoryItem item = null; DateTime? hudSeenAt = null;
         try
         {
@@ -175,7 +175,7 @@ public static partial class Program
             if (before == null) return (null, null, "EvoX head (ear / lash prims) not worn");
             var want = target(before); var presses = EvoxHide.Presses(before, want);
             if (presses.Count == 0) return (before, before, "nothing to change");
-            using var cts = new CancellationTokenSource(25000); var t0 = DateTime.Now;
+            using var cts = new CancellationTokenSource(Jitter.Of(25000)); var t0 = DateTime.Now;
             item = evoxHudItemCache ??= EvoxHide.HudRecord(EvoxHudItem, client.Self.AgentID);
             EvoxHide.Parts after = before; bool ok = false; int attempt = 0; var notes = new List<string>();
             while (true)
@@ -198,7 +198,7 @@ public static partial class Program
                         client.Appearance.Attach(item, AttachmentPoint.Default, false); attached = true;
                         hud = await WaitWornItem(EvoxHudItem, 15000, cts.Token); if (hud != null) hudSeenAt = DateTime.Now; if (hud == null) { notes.Add($"try {attempt}: HUD did not attach"); goto next; }
                         // its scripts start and handshake with the head; the failure line comes ~2 s after the attach
-                        for (int i = 0; i < 10 && noHeadAt == DateTime.MinValue; i++) await Task.Delay(200, cts.Token);
+                        for (int i = 0; i < 10 && noHeadAt == DateTime.MinValue; i++) await Task.Delay(Jitter.Of(200), cts.Token);
                     }
                     if (noHeadAt != DateTime.MinValue) { notes.Add($"try {attempt}: HUD said no head"); goto next; }
                     var prims = LinkPrims(hud); await EnsureProperties(Sim, prims);
@@ -209,7 +209,7 @@ public static partial class Program
                         if (b == null) { Log("login-veil", $"evox: HUD button '{button}' not found ({what})"); continue; }
                         GrabAt(b, face, 0.5f, 0.5f); await SimPace.Settle(300, cts.Token);   // the HUD script reacts; no ack
                     }
-                    for (int i = 0; i < 12; i++) { await Task.Delay(250, cts.Token); after = await EvoxReadHidden() ?? after; if (after == want) break; }
+                    for (int i = 0; i < 12; i++) { await Task.Delay(Jitter.Of(250), cts.Token); after = await EvoxReadHidden() ?? after; if (after == want) break; }
                     ok = after == want; if (!ok) notes.Add($"try {attempt}: {(noHeadAt != DateTime.MinValue ? "HUD said no head" : "no change seen")}");
                 }
                 finally { client.Self.ChatFromSimulator -= onChat; }
@@ -240,7 +240,7 @@ public static partial class Program
             if (seenAt == null && WornPrims().Any(p => AttachItemId(p) == EvoxHudItem)) seenAt = DateTime.Now;
             int w = VeilRecover.EvoxDetachWaitMs(seenAt is DateTime s0 ? (DateTime.Now - s0).TotalMilliseconds : null, (DateTime.Now - t).TotalMilliseconds);
             if (w <= 0) break;
-            await Task.Delay(Math.Min(w, 250));
+            await Task.Delay(Jitter.Of(Math.Min(w, 250)));
         }
     }
 
@@ -270,7 +270,7 @@ public static partial class Program
             var broken = LoginBrokenStop("evox"); if (broken != null) { Log("login-veil", broken + "; marker kept"); return; }
             var m = File.ReadAllText(f).Trim();
             if (m.Length == 0) { File.Delete(f); return; }
-            for (int i = 0; i < 40 && EvoxHeadRoot() == null; i++) { if (i % 8 == 0) EvoxRequestWornProps(); await Task.Delay(250); }   // the head first
+            for (int i = 0; i < 40 && EvoxHeadRoot() == null; i++) { if (i % 8 == 0) EvoxRequestWornProps(); await Task.Delay(Jitter.Of(250)); }   // the head first
             var android = EvoxHide.HideEarsAtLogin(IsAndroidOutfit(loginRequestedOutfit), IsAndroidOutfit(currentOutfit) || IsAndroidOutfit(lastNamedOutfit), AndroidWorn());
             var (_, after, msg) = await EvoxSet(now => EvoxHide.ShowTarget(m, now, android), why);
             bool ok = after != null && EvoxHide.Presses(after, EvoxHide.ShowTarget(m, after, android)).Count == 0;
@@ -289,7 +289,7 @@ public static partial class Program
             for (int i = 0; i < 3; i++)
             {
                 while (LoggedIn && !EvoxHide.SafetyRestoreDue(File.Exists(LoginVeilEvoxFile), LoginVeilWorn(LoginVeilItem()), (DateTime.Now - t0).TotalSeconds, loginRevealPending)
-                       && File.Exists(LoginVeilEvoxFile)) await Task.Delay(2000);
+                       && File.Exists(LoginVeilEvoxFile)) await Task.Delay(Jitter.Of(2000));
                 if (!LoggedIn || !File.Exists(LoginVeilEvoxFile)) return;
                 await SimPace.Settle(5000);   // the veil-off path normally gets there first
                 if (!File.Exists(LoginVeilEvoxFile)) return;
@@ -309,7 +309,7 @@ public static partial class Program
         {
             try
             {
-                for (int i = 0; i < 40 && LoginVeilWorn(LoginVeilItem()); i++) await Task.Delay(500);
+                for (int i = 0; i < 40 && LoginVeilWorn(LoginVeilItem()); i++) await Task.Delay(Jitter.Of(500));
                 var (_, _, msg) = await EvoxSet(now => EvoxHide.EarTarget(now, hide), hide ? "android ears" : "human ears");
                 Log("login-veil", $"evox after outfit '{outfit ?? "-"}': {msg}");
             }
@@ -339,7 +339,7 @@ public static partial class Program
             bool VeilOn() => EvoxHide.PrepVeilOn(LoggedIn, loginVeilOffAt, veilExpected: true);   // only started with a veil item
             string At() => $"+{(DateTime.Now - t0).TotalSeconds:F1} s";
             Log("login-veil", $"evox prep start at {At()}");
-            if (!await evoxGate.WaitAsync(5000)) { Log("login-veil", $"evox prep: HUD gate busy at {At()}"); return false; }
+            if (!await evoxGate.WaitAsync(Jitter.Of(5000))) { Log("login-veil", $"evox prep: HUD gate busy at {At()}"); return false; }
             try
             {
                 using var cts = new CancellationTokenSource(EvoxHide.PrepTimeoutMs); var ct = cts.Token;
@@ -355,7 +355,7 @@ public static partial class Program
                     try
                     {
                         if (attempt > 1 && !WornPrims().Any(p => AttachItemId(p) == EvoxHudItem)) { client.Appearance.Attach(item, AttachmentPoint.Default, false); Log("login-veil", $"evox prep try {attempt}: HUD attach sent at {At()}"); }
-                        for (int i = 0; EvoxHide.PrepHeadWaitGoesOn(VeilOn(), EvoxHeadRoot() != null, (DateTime.Now - t0).TotalSeconds); i++) { if (i % 8 == 0) EvoxRequestWornProps(); await Task.Delay(250, ct); }
+                        for (int i = 0; EvoxHide.PrepHeadWaitGoesOn(VeilOn(), EvoxHeadRoot() != null, (DateTime.Now - t0).TotalSeconds); i++) { if (i % 8 == 0) EvoxRequestWornProps(); await Task.Delay(Jitter.Of(250), ct); }
                         if (!VeilOn()) { Log("login-veil", $"evox prep: veil already off at {At()} (the reveal does it all)"); return false; }
                         if (EvoxHeadRoot() == null) { Log("login-veil", $"evox prep: head still unseen at {At()}"); return false; }
                         var headSeen = DateTime.Now; if (attempt == 1) Log("login-veil", $"evox prep: head seen at {At()}");
@@ -366,7 +366,7 @@ public static partial class Program
                         {
                             _ = EnsureProperties(Sim, LinkPrims(hud));   // the button names, ready for the press
                             var quiet = EvoxHide.HandshakeQuietUntil(DateTime.Now, headSeen);
-                            while (DateTime.Now < quiet && noHeadAt == DateTime.MinValue) await Task.Delay(100, ct);
+                            while (DateTime.Now < quiet && noHeadAt == DateTime.MinValue) await Task.Delay(Jitter.Of(100), ct);
                             ok = noHeadAt == DateTime.MinValue;
                         }
                     }

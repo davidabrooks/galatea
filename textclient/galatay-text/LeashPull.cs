@@ -40,7 +40,7 @@ public static partial class Program
     {
         while (true)
         {
-            await Task.Delay(1000);
+            await Task.Delay(Jitter.Of(1000));
             try
             {
                 if (!LoggedIn || client.Self.SittingOn != 0) { pullTicks = 0; continue; }

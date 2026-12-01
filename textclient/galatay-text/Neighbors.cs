@@ -406,7 +406,7 @@ public static partial class Program
                 Log("walk", $"neighbor circuit for handle {handle:X} not ready (connected={sim?.Connected}, handshake={sim?.HandshakeComplete}, movementComplete={sim?.AgentMovementComplete})");
                 return false;
             }
-            await Task.Delay(100, ct);
+            await Task.Delay(Jitter.Of(100), ct);
         }
     }
 
@@ -461,7 +461,7 @@ public static partial class Program
                             var q = client.Self.SimPosition;
                             mv.TurnToward(new Vector3(back.X, back.Y, q.Z));
                             mv.AtPos = true; mv.SendUpdate(true);
-                            await Task.Delay(200, ct);
+                            await Task.Delay(Jitter.Of(200), ct);
                         }
                         aim = SimGeo.CrossAim(client.Self.SimPosition, back + (aimNow - p));
                         // shift the deep aim onto the retry offset so we do not retry the exact same line
@@ -471,7 +471,7 @@ public static partial class Program
                     }
                 }
                 else pastSince = null;
-                await Task.Delay(200, ct);
+                await Task.Delay(Jitter.Of(200), ct);
             }
         }
         finally
@@ -491,8 +491,8 @@ public static partial class Program
                         bool placed = xline.Has("first_update");
                         var sp = client.Self.SimPosition;
                         if (placed && SimGeo.InRegion(sp)) mv.TurnToward(new Vector3(tgt.X, tgt.Y, sp.Z));
-                        if (placed) { mv.AtPos = true; mv.SendUpdate(true); await Task.Delay(100, ct); }
-                        else { if (mv.AtPos) { mv.AtPos = false; mv.SendUpdate(true); } await Task.Delay(20, ct); }
+                        if (placed) { mv.AtPos = true; mv.SendUpdate(true); await Task.Delay(Jitter.Of(100), ct); }
+                        else { if (mv.AtPos) { mv.AtPos = false; mv.SendUpdate(true); } await Task.Delay(Jitter.Of(20), ct); }
                     }
                 }
                 catch { }
@@ -516,7 +516,7 @@ public static partial class Program
                             var q = client.Self.SimPosition;
                             mv.TurnToward(new Vector3(back.X, back.Y, q.Z));
                             mv.AtPos = true; mv.SendUpdate(true);
-                            await Task.Delay(200, ct);
+                            await Task.Delay(Jitter.Of(200), ct);
                         }
                     }
                     catch { }
@@ -524,7 +524,7 @@ public static partial class Program
             }
             mv.AtPos = false; try { mv.SendUpdate(true); } catch { }
         }
-        for (int i = 0; i < 20 && crossing.State == CrossingWatch.Phase.Crossing; i++) await Task.Delay(FastCrossing ? 50 : 250, ct);
+        for (int i = 0; i < 20 && crossing.State == CrossingWatch.Phase.Crossing; i++) await Task.Delay(Jitter.Of(FastCrossing ? 50 : 250), ct);
         bool ok = client.Network.CurrentSim?.Handle != h0;
         Log("walk", $"{label}: {(ok ? $"crossed into {client.Network.CurrentSim?.Name}" : $"still in {cur.Name} at {V(client.Self.SimPosition)} after the crossing push")}");
         return ok;
@@ -587,7 +587,7 @@ public static partial class Program
             var (ao0, seated0, follow0) = PreCrossState();
             var r = crossing.SimChanged(DateTime.Now, e.PreviousSimulator?.Handle ?? 0, cur.Handle, tp, ao0, seated0, follow0);
             if (tp || (e.PreviousSimulator != null && e.PreviousSimulator.Handle != 0 && !SimGeo.Adjacent(e.PreviousSimulator.Handle, cur.Handle)))
-                _ = Task.Run(async () => { await Task.Delay(20000); PruneFarRegions("after a teleport"); });
+                _ = Task.Run(async () => { await Task.Delay(Jitter.Of(20000)); PruneFarRegions("after a teleport"); });
             if (r != null) Log("crossing", $"{r}: now in {cur.Name}{(e.PreviousSimulator != null ? $" (from {e.PreviousSimulator.Name})" : "")}");
             if (!tp && e.PreviousSimulator != null && e.PreviousSimulator.Handle != 0 && SimGeo.Adjacent(e.PreviousSimulator.Handle, cur.Handle))
                 CrossingEntered(e.PreviousSimulator, cur);   // Crossing.cs: timeline + fast hand-over

@@ -255,7 +255,7 @@ public static partial class Program
             var (resume, why) = WanderResumeDecision(en, at, stop, reason, DateTime.Now);
             if (!resume) { WLog($"state file: {why}: staying off"); SaveWanderFlag(false, "stale flag after a deliberate stop"); return; }
             WLog($"state file: {why}: auto-resume in 45 s");
-            await Task.Delay(45000, cts.Token); // let sit_home / objects settle
+            await Task.Delay(Jitter.Of(45000), cts.Token); // let sit_home / objects settle
             // the AO guard in StartWander may refuse while the AO comes back after login; re-check (never touches the HUD)
             for (int attempt = 1; attempt <= 5; attempt++)
             {
@@ -265,7 +265,7 @@ public static partial class Program
                 WLog($"auto-resume after {ctx} (state flag on){(attempt > 1 ? $", attempt {attempt}" : "")}");
                 var r = StartWander("auto-resume after " + ctx);
                 if (!r.StartsWith("refused: AO")) return;
-                if (attempt < 5) { WLog("auto-resume: AO not active yet; re-checking in 30 s"); await Task.Delay(30000, cts.Token); }
+                if (attempt < 5) { WLog("auto-resume: AO not active yet; re-checking in 30 s"); await Task.Delay(Jitter.Of(30000), cts.Token); }
                 else { WLog("auto-resume gave up: AO still not active after 5 checks (flag kept; 'wander start' when the AO is on)"); SaveWanderFlag(true, "auto-resume waiting for the AO"); }
             }
         }
@@ -365,7 +365,7 @@ public static partial class Program
         wanderResumeAfterRestart = false;
         _ = Task.Run(async () =>
         {
-            await Task.Delay(10000);
+            await Task.Delay(Jitter.Of(10000));
             if (InWanderRegion && !WanderOn && !RestartActive) { WLog("resuming after the region restart return"); StartWander("resume after region restart"); }
             else WLog("not resuming after the restart return (not in Naberrie or already running)");
         });
@@ -547,7 +547,7 @@ public static partial class Program
         wTarget = PickHomeLegTarget(g, null);
         while (!ct.IsCancellationRequested)
         {
-            if (!LoggedIn) { await Task.Delay(2000, ct); continue; }
+            if (!LoggedIn) { await Task.Delay(Jitter.Of(2000), ct); continue; }
             if ((pendingDressOutfit != null || pendingToilet != null) && client.Self.SittingOn == 0) await DressAfterSeatIfPending();
             if (!InPeronaut) { WLog($"left Peronaut (now {client.Network.CurrentSim?.Name ?? "-"}): stopping"); SaveWanderFlag(false, "left Peronaut"); return; }
             if (RestartActive) { wanderResumeAfterRestart = true; WLog("region restart handling active: stopping (resume after the return)"); SaveWanderFlag(true, "restart"); return; }
@@ -560,7 +560,7 @@ public static partial class Program
                 if (pause == "freeze")   // FreezeRecovery.cs: walk stopped at a freeze; resume once sim packets flow again
                 {
                     if (FreezePauseOver() && wanderPause == "freeze") { wanderPause = null; WLog("RESUME after the freeze: sim packets flowing again; checking her spot before walking"); continue; }
-                    await Task.Delay(1000, ct); continue;
+                    await Task.Delay(Jitter.Of(1000), ct); continue;
                 }
                 if (pause == "greet")
                 {
@@ -568,12 +568,12 @@ public static partial class Program
                     if (gav.av != null && client.Self.SittingOn == 0) client.Self.Movement.TurnToward(gav.pos);
                     if (DateTime.Now >= wGreetWaitUntil && wanderPause == "greet")
                     { wanderPause = null; WLog($"no reply from {wGreetWhoName} within 15 s: continuing the loop"); continue; }
-                    await Task.Delay(500, ct); continue;
+                    await Task.Delay(Jitter.Of(500), ct); continue;
                 }
                 if (pause == "david")   // StayWithDavid.cs: seated with David; resume ~30 s after he leaves the seat
                 {
                     if (DavidSeatHoldTick() && wanderPause == "david") { wanderPause = null; continue; }
-                    await Task.Delay(1000, ct); continue;
+                    await Task.Delay(Jitter.Of(1000), ct); continue;
                 }
                 if (pause == "chat")
                 {
@@ -583,7 +583,7 @@ public static partial class Program
                     { wanderPause = null; WLog($"RESUME: no chat for {quiet.TotalSeconds:F0} s (paused {(DateTime.Now - wPausedAt).TotalSeconds:F0} s for {wSpeakerName})"); continue; }
                 }
                 if (pause == "rest" && RestStateNow() != "rest" && wanderPause == "rest") { wanderPause = null; continue; }
-                await Task.Delay(1000, ct); continue;
+                await Task.Delay(Jitter.Of(1000), ct); continue;
             }
             // 2026-11-22 (FreezeRecovery.cs): underwater or far off the path graph (a freeze let the sim walk her off the pier) -> 'home' first
             if (client.Self.SittingOn == 0 && SafeSpotCheckDueNow(wanderPause) && await SafeSpotRecover(g, "home wander loop", ct)) continue;
@@ -669,7 +669,7 @@ public static partial class Program
                 WLog($"LEG to {target} FAILED ({wFails}/3 in a row): {msg}");
                 if (wFails >= 3) { if (await HomeWanderRecover(g, "3 failed legs in a row", ct)) continue; return; }
                 wTarget = PickHomeLegTarget(g, target); WLog($"turning around: next target {wTarget}");
-                await Task.Delay(5000, ct);
+                await Task.Delay(Jitter.Of(5000), ct);
             }
         }
     }
@@ -687,7 +687,7 @@ public static partial class Program
             WLog($"GIVING UP ({why}): already rested {MaxRestsPerHour}x in the last hour; walking to living/sofa, sitting and turning the wander OFF");
             SaveWanderFlag(false, $"gave up: {why} (after {MaxRestsPerHour} rests in an hour)");
         }
-        using var rc = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        using var rc = new CancellationTokenSource(Jitter.Of(TimeSpan.FromMinutes(3)));
         string res;
         try
         {
@@ -857,7 +857,7 @@ public static partial class Program
         }
         var sitReq = DateTime.Now;
         var r = await Exec("sit " + c.p.ID);
-        await Task.Delay(1000, ct);
+        await Task.Delay(Jitter.Of(1000), ct);
         if (client.Self.SittingOn == 0) { MarkSeatFailed(c, "sit failed: " + r); await DressAfterSeatIfPending(); return false; }
         wLastSeat = c.p.ID; wSits++;
         if (boat) wOnBoatLocal = client.Self.SittingOn;
@@ -886,19 +886,19 @@ public static partial class Program
             try
             {
                 var pr = await SeatPose(c.p, c.name, sitReq, false, ct, preferPgSolo: true); menu = pr.Contains(" chose ");
-                if (pr.Contains(SkipSeatMarker)) { WLog($"'{c.name}': no clearly non-adult pose by name; standing up and skipping this seat for now"); StandFaceFirst(); await Task.Delay(1500, ct); MarkSeatFailed(c, "no clearly non-adult pose by name"); await DressAfterSeatIfPending(); return false; }
+                if (pr.Contains(SkipSeatMarker)) { WLog($"'{c.name}': no clearly non-adult pose by name; standing up and skipping this seat for now"); StandFaceFirst(); await Task.Delay(Jitter.Of(1500), ct); MarkSeatFailed(c, "no clearly non-adult pose by name"); await DressAfterSeatIfPending(); return false; }
             }
             catch (OperationCanceledException) { throw; } catch (Exception ex) { WLog("POSE error: " + ex.GetBaseException().Message); }
         }
         if (info?.Special == "shower" && info.TouchChild != UUID.Zero && client.Self.SittingOn != 0)
-        { await Task.Delay(1500, ct); waterOn = TouchChildPrim(info.TouchChild, "shower water ON (valve)"); }
+        { await Task.Delay(Jitter.Of(1500), ct); waterOn = TouchChildPrim(info.TouchChild, "shower water ON (valve)"); }
         double changeAt = FirstPoseChangeAt(stay, menu, wRnd); bool changed = false;   // HomeSeats.cs: long soaks keep rotating
         try
         {
             // a seat adjustment in progress holds the sit and its pose change (SeatAdjust.SitKeepsSitting / SitChangesPose)
             while (SeatAdjust.SitKeepsSitting((DateTime.Now - t0).TotalSeconds, stay, client.Self.SittingOn != 0, wanderPause != null, SeatAdjustBusy))
             {
-                await Task.Delay(1000, ct);
+                await Task.Delay(Jitter.Of(1000), ct);
                 bool asked = TakePoseChangeRequest(client.Self.SittingOn != 0, wanderPause != null, SeatAdjustBusy);
                 if (asked || SeatAdjust.SitChangesPose((DateTime.Now - t0).TotalSeconds, changeAt, changed, client.Self.SittingOn != 0, wanderPause != null, SeatAdjustBusy))
                 {
@@ -913,7 +913,7 @@ public static partial class Program
         finally
         {
             // water off before she stands (or whenever this sit ends while still seated)
-            if (waterOn && client.Self.SittingOn != 0) { TouchChildPrim(info.TouchChild, "shower water OFF (valve)"); waterOn = false; try { await Task.Delay(1000); } catch { } }
+            if (waterOn && client.Self.SittingOn != 0) { TouchChildPrim(info.TouchChild, "shower water OFF (valve)"); waterOn = false; try { await Task.Delay(Jitter.Of(1000)); } catch { } }
             else if (waterOn) WLog("shower: she was stood up before the valve could be turned off");
         }
         var sat = (DateTime.Now - t0).TotalSeconds;
@@ -943,7 +943,7 @@ public static partial class Program
         string afterSpur = null; int endsReached = 0;
         while (!ct.IsCancellationRequested)
         {
-            if (!LoggedIn) { await Task.Delay(2000, ct); continue; }
+            if (!LoggedIn) { await Task.Delay(Jitter.Of(2000), ct); continue; }
             if (!InNaberrie) { WLog($"left Naberrie (now {client.Network.CurrentSim?.Name ?? "-"}): stopping"); SaveWanderFlag(false, "left Naberrie"); return; }
             if (RestartActive) { wanderResumeAfterRestart = true; WLog("region restart handling active: stopping (resume after the return)"); SaveWanderFlag(true, "restart"); return; }
             MaybeSnapshot();
@@ -954,7 +954,7 @@ public static partial class Program
                 if (pause == "freeze")   // FreezeRecovery.cs: walk stopped at a freeze; resume once sim packets flow again
                 {
                     if (FreezePauseOver() && wanderPause == "freeze") { wanderPause = null; WLog("RESUME after the freeze: sim packets flowing again; checking her spot before walking"); continue; }
-                    await Task.Delay(1000, ct); continue;
+                    await Task.Delay(Jitter.Of(1000), ct); continue;
                 }
                 if (pause == "greet")
                 {
@@ -966,12 +966,12 @@ public static partial class Program
                         WLog($"no reply from {wGreetWhoName} within 15 s: continuing the loop");
                         continue;
                     }
-                    await Task.Delay(500, ct); continue;
+                    await Task.Delay(Jitter.Of(500), ct); continue;
                 }
                 if (pause == "david")   // StayWithDavid.cs
                 {
                     if (DavidSeatHoldTick() && wanderPause == "david") { wanderPause = null; continue; }
-                    await Task.Delay(1000, ct); continue;
+                    await Task.Delay(Jitter.Of(1000), ct); continue;
                 }
                 if (pause == "chat")
                 {
@@ -984,7 +984,7 @@ public static partial class Program
                         continue;
                     }
                 }
-                await Task.Delay(1000, ct); continue;
+                await Task.Delay(Jitter.Of(1000), ct); continue;
             }
             // random sit
             if (wLegsUntilSit <= 0)
@@ -1067,7 +1067,7 @@ public static partial class Program
                 WLog($"LEG to {target} FAILED ({wFails}/3 in a row): {msg}");
                 if (wFails >= 3) { await WanderRecover(g, "3 failed legs in a row"); return; }
                 if (wFails == 2) { wTarget = target == "deerpark" ? "landing" : "deerpark"; WLog($"turning around: next target {wTarget}"); }
-                await Task.Delay(5000, ct);
+                await Task.Delay(Jitter.Of(5000), ct);
             }
         }
     }
@@ -1077,7 +1077,7 @@ public static partial class Program
         wanderPhase = "recovering to poolrock";
         WLog($"GIVING UP ({why}): walking to poolrock and sitting");
         SaveWanderFlag(false, "gave up: " + why);
-        using var rc = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        using var rc = new CancellationTokenSource(Jitter.Of(TimeSpan.FromMinutes(3)));
         string res;
         try
         {
@@ -1309,7 +1309,7 @@ public static partial class Program
         if (wanderPause != null) return false;
         var sitReq = DateTime.Now;
         var r = await Exec("sit " + c.p.ID);
-        await Task.Delay(1000, ct);
+        await Task.Delay(Jitter.Of(1000), ct);
         if (client.Self.SittingOn == 0) { MarkSeatFailed(c, "sit failed: " + r); return false; }
         wLastSeat = c.p.ID; wSits++;
         var stay = wRnd.Next(120, 241); // 120-240 s (was 60-120 s; doubled 2026-09-26 on David's request)
@@ -1321,14 +1321,14 @@ public static partial class Program
         try
         {
             var pr = await SeatPose(c.p, c.name, sitReq, false, ct, preferPgSolo: true); menu = pr.Contains(" chose ");
-            if (pr.Contains(SkipSeatMarker)) { WLog($"'{c.name}': no clearly non-adult pose by name; standing up and skipping this seat for now"); StandFaceFirst(); await Task.Delay(1500, ct); MarkSeatFailed(c, "no clearly non-adult pose by name"); return false; }
+            if (pr.Contains(SkipSeatMarker)) { WLog($"'{c.name}': no clearly non-adult pose by name; standing up and skipping this seat for now"); StandFaceFirst(); await Task.Delay(Jitter.Of(1500), ct); MarkSeatFailed(c, "no clearly non-adult pose by name"); return false; }
         }
         catch (OperationCanceledException) { throw; } catch (Exception ex) { WLog("POSE error: " + ex.GetBaseException().Message); }
         double changeAt = FirstPoseChangeAt(stay, menu, wRnd); bool changed = false;   // HomeSeats.cs: long soaks keep rotating
         // a seat adjustment in progress holds the sit and its pose change (SeatAdjust.SitKeepsSitting / SitChangesPose)
         while (SeatAdjust.SitKeepsSitting((DateTime.Now - t0).TotalSeconds, stay, client.Self.SittingOn != 0, wanderPause != null, SeatAdjustBusy))
         {
-            await Task.Delay(1000, ct);
+            await Task.Delay(Jitter.Of(1000), ct);
             bool asked = TakePoseChangeRequest(client.Self.SittingOn != 0, wanderPause != null, SeatAdjustBusy);
             if (asked || SeatAdjust.SitChangesPose((DateTime.Now - t0).TotalSeconds, changeAt, changed, client.Self.SittingOn != 0, wanderPause != null, SeatAdjustBusy))
             {
@@ -1444,7 +1444,7 @@ public static partial class Program
         try
         {
             var t = client.Avatars.GetDisplayNamesAsync(new List<UUID> { id });
-            if (await Task.WhenAny(t, Task.Delay(3000)) == t) { var (ok, names, _) = await t; if (ok) disp = names?.FirstOrDefault(n => n.ID == id)?.DisplayName; }
+            if (await Task.WhenAny(t, Task.Delay(Jitter.Of(3000))) == t) { var (ok, names, _) = await t; if (ok) disp = names?.FirstOrDefault(n => n.ID == id)?.DisplayName; }
         }
         catch { }
         var sn = ShortName(disp, legacy);
@@ -1528,7 +1528,7 @@ public static partial class Program
         {
             while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(1000, ct);
+                await Task.Delay(Jitter.Of(1000), ct);
                 try
                 {
                     if (!LoggedIn || !InWanderRegion || wanderPause != null || !(wanderPhase.StartsWith("walking"))) continue;
@@ -1567,7 +1567,7 @@ public static partial class Program
                     }
                 }
                 catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { WLog("greet error: " + ex.Message); await Task.Delay(5000, ct); }
+                catch (Exception ex) { WLog("greet error: " + ex.Message); await Task.Delay(Jitter.Of(5000), ct); }
             }
         }
         catch (OperationCanceledException) { }

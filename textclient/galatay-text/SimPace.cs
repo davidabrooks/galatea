@@ -68,7 +68,7 @@ internal static class SimPace
     internal static int Ms(int nominalMs) => Scaled(nominalMs, Now());
 
     /// <summary>(b) Wait for a reaction we cannot observe, stretched by the server speed.</summary>
-    internal static Task Settle(int nominalMs, CancellationToken ct = default) => Task.Delay(Ms(nominalMs), ct);
+    internal static Task Settle(int nominalMs, CancellationToken ct = default) => Task.Delay(Jitter.Of(Ms(nominalMs)), ct);   // + jitter (Jitter.cs)
 
     // ---- state-change wake-ups (a) ----
     static TaskCompletionSource pulse = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -81,7 +81,7 @@ internal static class SimPace
     internal static async Task NextChange(CancellationToken ct = default)
     {
         var p = Volatile.Read(ref pulse).Task;
-        await Task.WhenAny(p, Task.Delay(FallbackTickMs, ct));
+        await Task.WhenAny(p, Task.Delay(Jitter.Of(FallbackTickMs), ct));
         ct.ThrowIfCancellationRequested();
     }
 
@@ -89,7 +89,7 @@ internal static class SimPace
     /// nominal deadline stretched by the server speed. A cancelled token throws as Task.Delay would.</summary>
     internal static async Task<bool> Until(Func<bool> cond, int nominalDeadlineMs, CancellationToken ct = default)
     {
-        var until = DateTime.UtcNow.AddMilliseconds(Ms(nominalDeadlineMs));
+        var until = DateTime.UtcNow.AddMilliseconds(Jitter.Of(Ms(nominalDeadlineMs)));
         while (true)
         {
             bool ok; try { ok = cond(); } catch { ok = false; }

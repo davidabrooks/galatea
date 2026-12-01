@@ -244,7 +244,7 @@ public static partial class Program
     static async Task<string> UndressCmd()
     {
         if (client.Self.SittingOn != 0) return "refused: seated; stand first (undress on the floor, not on furniture)";
-        using var cts = new CancellationTokenSource(80000);
+        using var cts = new CancellationTokenSource(Jitter.Of(80000));
         return await UndressForSeat(cts.Token);
     }
 
@@ -271,11 +271,11 @@ public static partial class Program
     static async Task DressAfterSeatIfPending()
     {
         if ((pendingToilet != null || pendingDressOutfit != null) && client.Self.SittingOn == 0)
-            using (var cc = new CancellationTokenSource(30000))   // ClearFloor.cs: not on the furniture she just left
+            using (var cc = new CancellationTokenSource(Jitter.Of(30000)))   // ClearFloor.cs: not on the furniture she just left
                 try { await ClearFloorForOutfitChange("re-dress after seat", null, cc.Token); } catch (Exception ex) { WLog("STEP CLEAR (re-dress after seat): " + ex.GetBaseException().Message); }
         await ToiletRestoreIfPending();
         var name = pendingDressOutfit; if (name == null || client.Self.SittingOn != 0) return;
-        try { await EnsureStandingForWalk(CancellationToken.None); using var cts = new CancellationTokenSource(45000); await GoToChangeSpot(pendingDressSpot, "dressing", cts.Token); } catch (Exception ex) { WLog("dress spot: " + ex.GetBaseException().Message); }
+        try { await EnsureStandingForWalk(CancellationToken.None); using var cts = new CancellationTokenSource(Jitter.Of(45000)); await GoToChangeSpot(pendingDressSpot, "dressing", cts.Token); } catch (Exception ex) { WLog("dress spot: " + ex.GetBaseException().Message); }
         pendingDressOutfit = null;
         try
         {

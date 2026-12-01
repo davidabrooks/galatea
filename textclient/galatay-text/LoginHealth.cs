@@ -115,7 +115,7 @@ public static partial class Program
             Log("login", "recovery: one full disconnect, 60 s wait, one fresh login");
             shuttingDown = true;   // our own logout: the Disconnected handler must not schedule an auto-relogin
             try { client.Network.Logout(); } catch (Exception ex) { Log("login", "recovery logout: " + ex.GetBaseException().Message); }
-            await Task.Delay(60000);
+            await Task.Delay(Jitter.Of(60000));
             if (!LoginRecoveryAllowed(DeliberateStopRequested(), false, genAtLogin, Interlocked.Read(ref reloginGen)) || LoggedIn)
             { Log("login", "recovery: cancelled before the fresh login"); return; }
             Log("login", "recovery login: " + await LoginAsync());

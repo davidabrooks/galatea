@@ -83,7 +83,7 @@ public static partial class Program
     static async Task<string> InvMoveCmd(string[] a)
     {
         if (!LoggedIn) return "not logged in";
-        using var cts = new CancellationTokenSource(60000); var ct = cts.Token;
+        using var cts = new CancellationTokenSource(Jitter.Of(60000)); var ct = cts.Token;
         if (a.Length >= 1 && a[0].Equals("undo", StringComparison.OrdinalIgnoreCase))
         {
             var lines = File.Exists(InvMoveLog) ? File.ReadAllLines(InvMoveLog) : Array.Empty<string>();
@@ -107,7 +107,7 @@ public static partial class Program
         else MoveItemUdp((InventoryItem)client.Inventory.Store[id], dest);
         try { File.AppendAllText(InvMoveLog, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\t{tag}\t{id}\t{(src.IsFolder ? "folder" : "item")}\t{from}\t{dest}\t{src.Name}\n"); } catch { }
         Log("inv", $"{tag} {(src.IsFolder ? "folder" : "item")} '{src.Name}' {id}: {from} -> {dest} (UDP)");
-        await Task.Delay(1500, ct);
+        await Task.Delay(Jitter.Of(1500), ct);
         bool inDest = (await ReadFolderRO(dest, ct)).Any(k => k.UUID == id);
         bool stillThere = (await ReadFolderRO(from, ct)).Any(k => k.UUID == id && k.ParentUUID == from);
         lock (invIndex) invIndexComplete = false;
@@ -120,14 +120,14 @@ public static partial class Program
         var t = rest.Trim(); var sp = t.IndexOf(' ');
         if (sp <= 0 || !UUID.TryParse(t[..sp], out var pid)) return "usage: inv mkdir <parent folder uuid> <name>";
         var name = t[(sp + 1)..].Trim().Trim('"');
-        using var cts = new CancellationTokenSource(30000);
+        using var cts = new CancellationTokenSource(Jitter.Of(30000));
         var kids = (await ReadFolderRO(pid, cts.Token)).Where(k => k.ParentUUID == pid).Select(k => (k.UUID, k.Name ?? "", k is InventoryFolder)).ToList();
         var v = InvMkdirVerdict(NodeInfo(pid), name, kids);
         if (v.StartsWith("exists")) return $"folder '{name}' already exists: {v[7..]} (reused)";
         if (v != "create") return $"{v}: '{name}' in {pid}";
         var fid = client.Inventory.CreateFolder(pid, name, FolderType.None);
         Log("inv", $"mkdir '{name}' {fid} in {pid}");
-        await Task.Delay(1500, cts.Token);
+        await Task.Delay(Jitter.Of(1500), cts.Token);
         bool ok = (await ReadFolderRO(pid, cts.Token)).Any(k => k.UUID == fid);
         return $"{(ok ? "created (verified)" : "created (listing not yet updated)")}: folder '{name}' {fid} in {pid}";
     }

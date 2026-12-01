@@ -228,7 +228,7 @@ public static partial class Program
         if (Env("GT_VEIL_USUAL", "1") == "0" || name == null) { Log("login-veil", $"usual outfit '{name ?? "-"}' unknown: login wears the stash as worn"); return; }
         try
         {
-            using var cts = new CancellationTokenSource(12000);
+            using var cts = new CancellationTokenSource(Jitter.Of(12000));
             var mo = await FindMyOutfits(cts.Token);
             var folder = mo == null ? null : (await ReadFolderRO(mo.UUID, cts.Token, 5000)).OfType<InventoryFolder>()
                 .FirstOrDefault(f => f.ParentUUID == mo.UUID && f.Name.Trim().Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -284,7 +284,7 @@ public static partial class Program
         try
         {
             // 90 s: early in a login the Current Outfit folder can be unreadable for a while (no inventory caps yet); CofRetry waits it out.
-            using var cts = new CancellationTokenSource(90000);
+            using var cts = new CancellationTokenSource(Jitter.Of(90000));
             if (plan.Drop.Count > 0) Log("login-veil", "usual outfit: " + await CofRetry.Run(c => CofLinksOffBatch(plan.Drop, "usual outfit at login", c), cts.Token));
             if (plan.Add.Count > 0)
             {

@@ -152,8 +152,8 @@ public static partial class Program
         "plane", "block", "invisible", "blocker", "collision", "physics" };
 
     // 2026-12-02: matched as a word or word start (RoamHasWord), so 'Hayabusa Design' is no sign and 'Heart' is no art;
-    // "vendor", "lamp" and "light" left the list (fixtures and vendors below)
-    static readonly string[] RoamPoiWords = { "sign", "board", "info", "map", "statue", "sculpture", "fountain", "kiosk",
+    // "lamp" and "light" left the list (fixtures below). "vendor" was put back later the same day (David: don't exclude any vendor).
+    static readonly string[] RoamPoiWords = { "sign", "board", "info", "map", "statue", "sculpture", "fountain", "vendor", "kiosk",
         "poster", "art", "painting", "tree", "plant", "flower", "gate", "arch", "tower", "portal", "teleport", "welcome",
         "notice", "display", "screen", "pond", "boat", "column", "pillar", "monument", "bell", "clock", "garden", "bench", "shop",
         "store", "gallery", "landmark", "guide", "help", "tutorial", "waterfall", "bridge", "house", "building", "book", "library",
@@ -164,10 +164,6 @@ public static partial class Program
         "light", "lights", "spotlight", "pole", "bollard", "trash", "bin", "garbage", "dumpster", "hydrant", "manhole", "drain", "vent",
         "pipe", "pipes", "cable", "wire", "speaker", "emitter", "particle", "particles", "sound", "camera", "security", "radar", "scanner",
         "lamps", "lanterns", "poles", "bins", "lightpole", "light pole", "lightpost" };
-    // ... and shop vendors ('Xaara History Vol II Vendor', 'Vendor Lya ...'), tip jars, gachas, ad boards: not a reason to stop or stare
-    static readonly string[] RoamVendorWords = { "vendor", "vend", "for sale", "sale", "price", "gacha", "dispenser", "rezzer", "freebie",
-        "demo", "advert", "ad board", "subscribe", "subscriber", "subscribo", "group join", "joiner", "tip jar", "tipjar", "donation",
-        "donations", "redelivery", "redeliver", "update", "updater", "buy", "purchase", "marketplace", "mp link", "lucky", "vendors" };
     // building shells and walls ('zRezology shop building', 'zMesh walls of Pier Side Shop'): structure, not a feature
     static readonly string[] RoamShellWords = { "wall", "walls", "shell", "building", "structure", "interior", "exterior", "skybox", "roof", "floor" };
     /// <summary>Pure (tested): a plain fixture (street light, lamp, pole, bin...), never a stop or a look.</summary>
@@ -177,12 +173,6 @@ public static partial class Program
         if (n.Length == 0 || RoamHasWord(n, "lighthouse")) return false;
         return RoamFixtureWords.Any(k => RoamHasWholeWord(n, k)) || n.Contains("streetlight", StringComparison.OrdinalIgnoreCase)
             || n.Contains("lamppost", StringComparison.OrdinalIgnoreCase);
-    }
-    /// <summary>Pure (tested): a shop vendor, tip jar, gacha, ad board..., never a stop or a look.</summary>
-    internal static bool RoamIsVendorName(string name)
-    {
-        var n = (name ?? "").Trim();
-        return n.Length > 0 && (RoamVendorWords.Any(k => RoamHasWholeWord(n, k)) || n.Contains("L$", StringComparison.Ordinal));
     }
     // 2026-12-01 Xaara: meadow / flower prims were scored as features and pulled stops off the path onto the hillside.
     // These stay look-at-able (RoamPoiInterest) but are never a reason to walk over (RoamStopPoiOf).
@@ -211,8 +201,9 @@ public static partial class Program
         // #14 (17:03:44 and 17:05:40 Bonifacio: 'Ceiling light', 4 m over her head inside a building, eyes rolled up): a
         // fixture on a ceiling is never something to look at, whatever else its name says
         if (!generic && RoamHasWord(n, "ceiling")) return 0;
-        // 2026-12-02: fixtures and vendors are never interesting; building shells are plain structure
-        if (!generic && (RoamIsFixtureName(n) || RoamIsVendorName(n))) return 0;
+        // 2026-12-02: fixtures are never interesting; building shells are plain structure.
+        // Vendors were excluded the same morning; later that day David said don't exclude any vendor, so they score normally.
+        if (!generic && RoamIsFixtureName(n)) return 0;
         bool feature = !generic && RoamPoiWords.Any(k => RoamHasWord(n, k));
         // a building shell or its walls ('zRezology shop building', 'WA_building_block_07'): a glance at most, never a stop reason
         if (feature && RoamShellWords.Any(k => RoamHasWord(n, k)) && !RoamSignWords.Any(w => RoamHasWord(n, w))) return size >= 4f ? 0.5f : 0.3f;

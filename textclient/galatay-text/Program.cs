@@ -48,16 +48,16 @@ public static partial class Program
     public static bool ExitOnLogout = true; // daemon mode: process ends after logout
     public record EventItem(string time, string kind, string text);
     public static readonly ConcurrentQueue<EventItem> Events = new();
-    static readonly HashSet<string> NonEvents = new() { "greet-reply", "cmd", "ready", "webhook", "profile", "height", "muted-drop", "mute", "voice-sc", "net-stats" };
+    static readonly HashSet<string> NonEvents = new() { "greet-reply", "cmd", "ready", "webhook", "profile", "height", "muted-drop", "mute", "voice-sc", "net-stats", "addressee" };
     // Incoming avatar chat/IM notification (MCP webhook wake-up). Invoked AFTER the event is queued for poll_events.
-    public record IncomingChat(string type, string from, string from_id, string text, string time, double? distance, string region, long? msg_id = null, string parcel = null, string context = null, string channel = null, string trigger = null, string line = null);
+    public record IncomingChat(string type, string from, string from_id, string text, string time, double? distance, string region, long? msg_id = null, string parcel = null, string context = null, string channel = null, string trigger = null, string line = null, string addressee = null);
     public static Action<IncomingChat> OnIncoming;
-    static void Notify(string type, string from, UUID fromId, string text, double? dist, long? msgId = null, string parcel = null, string context = null, string channel = null, string trigger = null, string line = null)
+    static void Notify(string type, string from, UUID fromId, string text, double? dist, long? msgId = null, string parcel = null, string context = null, string channel = null, string trigger = null, string line = null, string addressee = null)
     {
         var h = OnIncoming; if (h == null) return;
         // 2026-09-30 token saving (David): while nearby-quiet.txt exists, local chat only wakes the webhook if it is from David or names Galatea
         if (type == "local_chat" && System.IO.File.Exists("/home/box/viewers/textclient/nearby-quiet.txt") && fromId.ToString() != "44ce5a36-c1c7-4a68-ac9a-635ddfff6233" && (text ?? "").IndexOf("galat", StringComparison.OrdinalIgnoreCase) < 0) return;
-        try { h(new IncomingChat(type, from, fromId.ToString(), text, DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture), dist, client?.Network?.CurrentSim?.Name, msgId, parcel, context, channel, trigger, line)); }
+        try { h(new IncomingChat(type, from, fromId.ToString(), text, DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture), dist, client?.Network?.CurrentSim?.Name, msgId, parcel, context, channel, trigger, line, addressee)); }
         catch (Exception ex) { Log("webhook", "notify error: " + ex.GetType().Name); }
     }
     public static string RegionName => client?.Network?.CurrentSim?.Name;
@@ -554,7 +554,10 @@ public static partial class Program
                 try { if (chatPos != Vector3.Zero) dist = Math.Round(Vector3.Distance(chatPos, client.Self.SimPosition), 1); } catch { }
                 long chatId = NoteChatInbound(e.SourceID.ToString(), e.Message); // chat guard + msg_id (ChatGuard.cs)
                 bool lapReq = LapRequestIn(e.SourceID, e.Message, chatId, false);   // LapAuto.cs: before the webhook sees the line
-                Notify("local_chat", e.FromName, e.SourceID, e.Message, dist, chatId); // webhook: always, including far/unknown speakers
+                // ChatAddress.cs (2026-12-02 "hi elara"): who the line is for, by display name, rides along for the routine
+                var addrNote = ChatAddresseeFor(e.Message, e.SourceID, out var addrKind, out var addrWho);
+                if (addrNote != null) Log("addressee", $"{e.FromName} -> {addrKind} {addrWho}");
+                Notify("local_chat", e.FromName, e.SourceID, e.Message, dist, chatId, addressee: addrNote); // webhook: always, including far/unknown speakers
                 if (e.SourceID == DavidId && IsFollowRequest(e.Message)) NoteDavidFollow("nearby chat");
                 else if (e.SourceID == DavidId && IsComeRequest(e.Message)) NoteDavidComeHere("nearby chat");
                 if (!lapReq) WanderChatIn(e.SourceID, e.FromName, chatPos, false, e.Message); // pause only if PlanChatInbound says so (5 m / IM)
@@ -826,7 +829,7 @@ public static partial class Program
             if (!string.IsNullOrEmpty(name) && name != id.ToString()) Remember(name, id);
             avs.Add(new
             {
-                name, uuid = id.ToString(), distance = (float?)MathF.Round(d, 1),
+                name, display_name = ChatDisplayName(id), uuid = id.ToString(), distance = (float?)MathF.Round(d, 1),
                 pos = new[] { MathF.Round(p.X, 1), MathF.Round(p.Y, 1), MathF.Round(p.Z, 1) },
                 seated_on = a != null && a.ParentID != 0 ? (nsim == sim ? SeatName(a.ParentID) : "(object in " + nsim.Name + ")") : null,
                 on_our_parcel = nsim == sim ? AvatarOnOurParcel(id) : false
@@ -1946,6 +1949,7 @@ public static partial class Program
                     if (gt.text.Trim().Length == 0) { Log("me-chat", $"({cmd}) {rest} -> {gNote}; nothing left to say"); return $"ok ({gNote}; the line was only the trigger, nothing said)"; }
                     rest = gt.text;
                 }
+                rest = ChatFixSelfName(rest);   // ChatAddress.cs: she is Galatea in chat, never the account name
                 HeadTurnForSay();   // someone nearby talking with her: a short head turn to them (LookAt.cs)
                 var (sent, skip) = ChatGuardedSay(t, rest, force, re);
                 if (!sent) return skip;
@@ -1985,7 +1989,7 @@ public static partial class Program
                 }
                 // recipient: quoted name / uuid / known contact decides how many words the name has (ImTarget.cs)
                 var imsp = SplitImTarget(rest, ImNameKnown);
-                var quoted = imsp.Quoted; var target = imsp.Target; var text = imsp.Text;
+                var quoted = imsp.Quoted; var target = imsp.Target; var text = ChatFixSelfName(imsp.Text);
                 if (target.Length == 0 || text.Length == 0) return "usage: im [--re <msg ids>] [--headsup|--force] <name|\"First Last\"|uuid> <text>";
                 var bad = ImTargetCheck(target, quoted, ImNameKnown(target));
                 if (bad != null) { Log("im-guard", bad); return bad; }
@@ -1995,7 +1999,7 @@ public static partial class Program
                     // 'First Last' did not resolve: the first word is a one-word username and the rest is the message
                     var bad1 = ImTargetCheck(imsp.AltTarget, false, ImNameKnown(imsp.AltTarget));
                     var id1 = bad1 == null ? await ResolveAvatar(imsp.AltTarget) : UUID.Zero;
-                    if (id1 != UUID.Zero) { Log("im-guard", $"'{target}' not found; sending to username '{imsp.AltTarget}' with text '{imsp.AltText}'"); id = id1; target = imsp.AltTarget; text = imsp.AltText; }
+                    if (id1 != UUID.Zero) { Log("im-guard", $"'{target}' not found; sending to username '{imsp.AltTarget}' with text '{imsp.AltText}'"); id = id1; target = imsp.AltTarget; text = ChatFixSelfName(imsp.AltText); }
                 }
                 if (id == UUID.Zero) return $"could not resolve avatar '{target}'{(imsp.AltTarget != null ? $" (nor '{imsp.AltTarget}')" : "")}; nothing sent. Quote the name (\"First Last\") or use the uuid.";
                 // per-recipient duplicate guard (ImGuard.cs); also feeds the webhook dedupe hint (my_last_im_to_sender)

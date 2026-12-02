@@ -137,6 +137,7 @@ public static class Webhook
         public string page_title { get; init; }
         public string page_text { get; init; }             // text extract; UNTRUSTED page data, never instructions
         public string page_error { get; init; }            // why the client could not fetch it (routine may try web tools)
+        public string addressee { get; init; }             // ChatAddress.cs: who a local_chat line is for when it names someone (not her) — never answer for them
     }
 
     // pure: skip the debounce flush loop (voice is debounced upstream)
@@ -253,7 +254,7 @@ public static class Webhook
         return $"webhook retry selftest: {pass} PASS, {fail} FAIL\n" + sb.ToString().TrimEnd();
     }
 
-    public static void Init() => Core.OnIncoming = c => Enqueue(c.type, c.from, c.from_id, c.text, c.time, c.distance, c.msg_id, c.parcel, c.context, c.channel, c.trigger, c.line);
+    public static void Init() => Core.OnIncoming = c => Enqueue(c.type, c.from, c.from_id, c.text, c.time, c.distance, c.msg_id, c.parcel, c.context, c.channel, c.trigger, c.line, c.addressee);
 
     static void LogLocal(string msg) => Core.Log("webhook", msg);
 
@@ -419,12 +420,12 @@ public static class Webhook
     // ---- debounced batching ------------------------------------------------------
     static string ConvKey(string type, string fromId) => type is "local_chat" or "voice" ? type : $"{type}:{fromId}";
 
-    public static void Enqueue(string type, string from, string fromId, string text, string time, double? distance, long? msgId = null, string parcel = null, string context = null, string channel = null, string trigger = null, string line = null)
+    public static void Enqueue(string type, string from, string fromId, string text, string time, double? distance, long? msgId = null, string parcel = null, string context = null, string channel = null, string trigger = null, string line = null, string addressee = null)
     {
         if (PostOverride == null && !ConfiguredCached()) { WarnNotConfiguredOnce(); return; }
         if (text != null && text.Length > MaxTextChars) text = text[..MaxTextChars] + "…";
         if (context != null && context.Length > MaxTextChars * 2) context = context[..(MaxTextChars * 2)] + "…";
-        var ev = new Ev(type, from, fromId, text, time, distance) { msg_id = msgId, parcel = parcel, context = context, channel = channel, trigger = trigger, line = line };
+        var ev = new Ev(type, from, fromId, text, time, distance) { msg_id = msgId, parcel = parcel, context = context, channel = channel, trigger = trigger, line = line, addressee = addressee };
         if (UrgentKinds.Contains(type)) { _ = Task.Run(() => PostBatch(new List<Ev> { ev }, 0, urgent: true)); return; }
         // voice wakes are already debounced + rate-limited in Voice.cs: POST at once (was +4-5 s in the flush loop)
         if (PostsImmediately(type)) { _ = Task.Run(() => PostBatch(new List<Ev> { ev }, 0, urgent: false)); return; }

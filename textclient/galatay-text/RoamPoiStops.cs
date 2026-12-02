@@ -43,10 +43,11 @@ public static partial class Program
     {
         var n = (name ?? "").Trim();
         float it = RoamPoiInterest(n, scale);
+        if (RoamIsFixtureName(n) || RoamIsVendorName(n)) return null;   // 2026-12-02: streetlights, lamps, vendors, tip jars
         if (IsRealSeatName(n) && !adultSeat && !RoamHasWord(n, "ceiling")) return (RoamPoiSeat, MathF.Max(it, RoamSeatPoiInterest));
         if (RoamIsLandscapingName(n)) return null;
         if (it < RoamStopPoiMinInterest) return null;
-        if (RoamSignWords.Any(w => n.Contains(w, StringComparison.OrdinalIgnoreCase))) return (RoamPoiSign, it);
+        if (RoamSignWords.Any(w => RoamHasWord(n, w))) return (RoamPoiSign, it);   // 2026-12-02: a word, so 'Design' is no sign
         return (RoamPoiFeature, it);
     }
 

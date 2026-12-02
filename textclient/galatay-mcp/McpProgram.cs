@@ -88,7 +88,7 @@ public sealed class SlTools
                                   [Description("comma-separated msg_id(s) of the incoming IMs this reply answers (claim-and-send: skipped if any was already answered)")] string re = "")
         => R($"im {(string.IsNullOrWhiteSpace(re) ? "" : $"--re {new string(re.Where(c => char.IsDigit(c) || c == ',').ToArray())} ")}{(headsup ? "--headsup " : "")}\"{Clean(to).Replace("\"", "")}\" {Clean(text)}");
 
-    [McpServerTool(Name = "nearby"), Description("List avatars in view and nearby objects (name, uuid, distance, position, owner, who is sitting on it) as JSON.")]
+    [McpServerTool(Name = "nearby"), Description("List avatars in view (account name, display_name when known, uuid, distance, position) and nearby objects (name, uuid, distance, position, owner, who is sitting on it) as JSON. People are called by their display name in chat.")]
     public static async Task<string> Nearby([Description("Object search radius in metres (default 20)")] float radius = 20,
                                             [Description("Optional case-insensitive object-name filter")] string filter = "",
                                             [Description("Max objects returned (default 60)")] int max = 60)

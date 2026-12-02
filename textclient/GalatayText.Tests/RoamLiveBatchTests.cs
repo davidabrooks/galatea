@@ -59,7 +59,8 @@ public class RoamLiveBatchTests
         var ceiling = new Vector3(242.2f, 242.2f, 45.2f);              // 'Ceiling light', 17:03:44 and 17:05:40
         Assert.False(Program.RoamLookPitchOk(me, ceiling));
         Assert.Equal(0f, Program.RoamPoiInterest("Ceiling light", new Vector3(1, 1, 0.3f)));
-        Assert.True(Program.RoamPoiInterest("Landscaping lighting", new Vector3(1, 1, 0.5f)) >= 2f);
+        // 2026-12-02 Xaara retest (David): lamps and lights are plain fixtures now, no longer looks
+        Assert.True(Program.RoamPoiInterest("Landscaping lighting", new Vector3(1, 1, 0.5f)) < Program.RoamLookMinInterest);
         Assert.True(Program.RoamLookPitchOk(new Vector3(8.5f, 241.5f, 40.3f), new Vector3(8.2f, 236.6f, 39.6f)));   // 'Landscaping lighting'
         var pois = new[] { new Program.RoamPoi(UUID.Random(), "Lamp post", ceiling, 2.5f, false) };
         Assert.Null(Program.RoamPickLookTarget(pois, null, me, new Random(1), avatarChance: 0));

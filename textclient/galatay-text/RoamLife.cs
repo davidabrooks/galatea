@@ -74,14 +74,19 @@ public static partial class Program
     internal static int RoamChooseNext(IReadOnlyList<RoamCandidate> cands, (double x, double y) me,
         IReadOnlyList<(double x, double y)> recent, IReadOnlyList<(double x, double y)> avatarsNow, ICollection<string> bad, Random r,
         float minLegM = 6f, (double x, double y)? cameFrom = null, IReadOnlyList<(double x, double y)> visited = null,
-        IReadOnlyList<RoamAvatarNear> pathAvatars = null, ICollection<(int cand, RoamAvatarNear av, float ahead)> blockedByAvatar = null)
+        IReadOnlyList<RoamAvatarNear> pathAvatars = null, ICollection<(int cand, RoamAvatarNear av, float ahead)> blockedByAvatar = null,
+        IDictionary<int, (double x, double y)> sideSteps = null, Func<(double x, double y), (double x, double y), bool> segClear = null)
     {
-        // RoamAvatarPath.cs: never a leg that walks through someone (any pass, David and followers included)
+        // RoamAvatarPath.cs: never a leg that walks through someone (any pass, David and followers included). 2026-12-02: a person
+        // close to the start (a follower 1.5 m away) is walked around with a side step instead of blocking the whole half circle.
         var inWay = new (RoamAvatarNear av, float ahead, float side)?[cands.Count];
         if (pathAvatars != null && pathAvatars.Count > 0)
             for (int i = 0; i < cands.Count; i++)
             {
-                inWay[i] = RoamAvatarInWay(me, (cands[i].X, cands[i].Y), pathAvatars);
+                var aim = cands[i].FirstAim;
+                inWay[i] = RoamAvatarInWay(me, aim, pathAvatars);
+                if (inWay[i] is { } h0 && sideSteps != null && RoamSideStepAround(me, aim, pathAvatars, segClear) is { } wp)
+                { sideSteps[i] = wp; inWay[i] = null; continue; }
                 if (inWay[i] is { } h) blockedByAvatar?.Add((i, h.av, h.ahead));
             }
         for (int pass = 0; pass < 3; pass++)
@@ -99,7 +104,7 @@ public static partial class Program
                 if (avatarsNow != null && avatarsNow.Any(a => D2(p, a) < RoamAvatarClearM)) continue;
                 if (inWay[i] != null) continue;
                 idx.Add(i);
-                w.Add(Math.Exp(Math.Clamp(c.Score, -20f, 40f) / 20.0) * (0.5 + Math.Min(d, 30f) / 30.0));
+                w.Add(Math.Exp(Math.Clamp(c.Score, -20f, 40f) / 20.0) * (0.5 + Math.Min(d, 30f) / 30.0) * (sideSteps != null && sideSteps.ContainsKey(i) ? 0.6 : 1.0));
             }
             if (idx.Count == 0) continue;
             double roll = r.NextDouble() * w.Sum();
@@ -122,7 +127,19 @@ public static partial class Program
     }
 
     // ---- points of interest / look-at ----------------------------------------------------------
-    internal readonly record struct RoamPoi(UUID Id, string Name, Vector3 Pos, float Interest, bool IsAvatar);
+    internal readonly record struct RoamPoi(UUID Id, string Name, Vector3 Pos, float Interest, bool IsAvatar, float SizeM = 0);
+    /// <summary>Pure (tested): interest as a look target: RoamPoiInterest, with landscaping (flowers, shrubs) capped low so it is
+    /// rarely picked and only briefly.</summary>
+    internal static float RoamLookInterest(string name, Vector3 scale)
+    {
+        float it = RoamPoiInterest(name, scale);
+        return it > 0 && RoamIsLandscapingName(name) ? MathF.Min(it, 1.2f) : it;
+    }
+    // 2026-12-02 (09:40 flowers 7 m away were a look David could not make out): a secondary look needs the object to look big
+    // enough from where she stands: its size over its distance at least this (about 0.7 m at 7 m)
+    internal const float RoamLookMinApparent = 0.1f;
+    /// <summary>Pure (tested): big enough to be a secondary look from here (unknown size passes).</summary>
+    internal static bool RoamLookBigEnough(RoamPoi p, Vector3 me) => p.IsAvatar || p.SizeM <= 0 || p.SizeM / MathF.Max(HDist(p.Pos, me), 0.5f) >= RoamLookMinApparent;
 
     // 2026-11-30 #4: plain structure and ground cover is never a point of interest ('half wall, darker' and 'Grass' were
     // looked at for 18-31 s, and a big wall drew stops right up against it)
@@ -134,14 +151,47 @@ public static partial class Program
         "cliff", "fence", "railing", "step", "stair", "ramp", "beam", "plank", "slab", "curb", "kerb", "cube", "box", "prim",
         "plane", "block", "invisible", "blocker", "collision", "physics" };
 
-    static readonly string[] RoamPoiWords = { "sign", "board", "info", "map", "statue", "sculpture", "fountain", "vendor", "kiosk",
-        "poster", "art", "painting", "tree", "plant", "flower", "lamp", "gate", "arch", "tower", "portal", "teleport", "welcome",
+    // 2026-12-02: matched as a word or word start (RoamHasWord), so 'Hayabusa Design' is no sign and 'Heart' is no art;
+    // "vendor", "lamp" and "light" left the list (fixtures and vendors below)
+    static readonly string[] RoamPoiWords = { "sign", "board", "info", "map", "statue", "sculpture", "fountain", "kiosk",
+        "poster", "art", "painting", "tree", "plant", "flower", "gate", "arch", "tower", "portal", "teleport", "welcome",
         "notice", "display", "screen", "pond", "boat", "column", "pillar", "monument", "bell", "clock", "garden", "bench", "shop",
-        "store", "gallery", "landmark", "guide", "help", "tutorial", "light", "waterfall", "bridge", "house", "building" };
+        "store", "gallery", "landmark", "guide", "help", "tutorial", "waterfall", "bridge", "house", "building", "book", "library",
+        "lighthouse", "piano", "telescope", "globe", "aquarium", "fireplace", "mural", "shrine", "altar", "carousel", "throne" };
+    // 2026-12-02 Xaara retest: 'Dutchie animated streetlight adult' and lamps were stops and looks. Plain fixtures are never
+    // interesting (looks and stops), whatever other word the name has.
+    static readonly string[] RoamFixtureWords = { "streetlight", "street light", "streetlamp", "street lamp", "lamp", "lamppost", "lantern",
+        "light", "lights", "spotlight", "pole", "bollard", "trash", "bin", "garbage", "dumpster", "hydrant", "manhole", "drain", "vent",
+        "pipe", "pipes", "cable", "wire", "speaker", "emitter", "particle", "particles", "sound", "camera", "security", "radar", "scanner",
+        "lamps", "lanterns", "poles", "bins", "lightpole", "light pole", "lightpost" };
+    // ... and shop vendors ('Xaara History Vol II Vendor', 'Vendor Lya ...'), tip jars, gachas, ad boards: not a reason to stop or stare
+    static readonly string[] RoamVendorWords = { "vendor", "vend", "for sale", "sale", "price", "gacha", "dispenser", "rezzer", "freebie",
+        "demo", "advert", "ad board", "subscribe", "subscriber", "subscribo", "group join", "joiner", "tip jar", "tipjar", "donation",
+        "donations", "redelivery", "redeliver", "update", "updater", "buy", "purchase", "marketplace", "mp link", "lucky", "vendors" };
+    // building shells and walls ('zRezology shop building', 'zMesh walls of Pier Side Shop'): structure, not a feature
+    static readonly string[] RoamShellWords = { "wall", "walls", "shell", "building", "structure", "interior", "exterior", "skybox", "roof", "floor" };
+    /// <summary>Pure (tested): a plain fixture (street light, lamp, pole, bin...), never a stop or a look.</summary>
+    internal static bool RoamIsFixtureName(string name)
+    {
+        var n = (name ?? "").Trim();
+        if (n.Length == 0 || RoamHasWord(n, "lighthouse")) return false;
+        return RoamFixtureWords.Any(k => RoamHasWholeWord(n, k)) || n.Contains("streetlight", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("lamppost", StringComparison.OrdinalIgnoreCase);
+    }
+    /// <summary>Pure (tested): a shop vendor, tip jar, gacha, ad board..., never a stop or a look.</summary>
+    internal static bool RoamIsVendorName(string name)
+    {
+        var n = (name ?? "").Trim();
+        return n.Length > 0 && (RoamVendorWords.Any(k => RoamHasWholeWord(n, k)) || n.Contains("L$", StringComparison.Ordinal));
+    }
     // 2026-12-01 Xaara: meadow / flower prims were scored as features and pulled stops off the path onto the hillside.
     // These stay look-at-able (RoamPoiInterest) but are never a reason to walk over (RoamStopPoiOf).
     static readonly string[] RoamLandscapingWords = { "meadow", "flower", "plant", "tree", "bush", "shrub", "foliage", "hedge",
-        "fern", "ivy", "vine", "leaf", "leaves", "petal", "blossom", "weed", "undergrowth", "groundcover" };
+        "fern", "ivy", "vine", "leaf", "leaves", "petal", "blossom", "weed", "undergrowth", "groundcover",
+        // 2026-12-02 ('Hayabusa Design - Rhododendron', '^Upcycled^ Full Perm Mesh Flowers (med. bunch)-Purple')
+        "rhododendron", "azalea", "hydrangea", "rose", "roses", "tulip", "lily", "lilies", "daisy", "daisies", "lavender", "sunflower",
+        "wildflower", "orchid", "peony", "peonies", "palm", "cactus", "succulent", "bamboo", "reed", "reeds", "planter", "potted",
+        "bouquet", "bunch", "topiary", "boxwood", "conifer", "pine", "oak", "willow", "birch", "maple", "cypress", "grass", "clover" };
     /// <summary>Pure (tested): a landscaping / ground-cover name (meadow, flowers, trees, bushes...), never a stop reason.</summary>
     internal static bool RoamIsLandscapingName(string name)
     {
@@ -161,7 +211,11 @@ public static partial class Program
         // #14 (17:03:44 and 17:05:40 Bonifacio: 'Ceiling light', 4 m over her head inside a building, eyes rolled up): a
         // fixture on a ceiling is never something to look at, whatever else its name says
         if (!generic && RoamHasWord(n, "ceiling")) return 0;
-        bool feature = !generic && RoamPoiWords.Any(k => n.Contains(k, StringComparison.OrdinalIgnoreCase));
+        // 2026-12-02: fixtures and vendors are never interesting; building shells are plain structure
+        if (!generic && (RoamIsFixtureName(n) || RoamIsVendorName(n))) return 0;
+        bool feature = !generic && RoamPoiWords.Any(k => RoamHasWord(n, k));
+        // a building shell or its walls ('zRezology shop building', 'WA_building_block_07'): a glance at most, never a stop reason
+        if (feature && RoamShellWords.Any(k => RoamHasWord(n, k)) && !RoamSignWords.Any(w => RoamHasWord(n, w))) return size >= 4f ? 0.5f : 0.3f;
         if (!generic && !feature && RoamStructureWords.Any(k => RoamHasWord(n, k))) return 0;
         if (feature) return 2f + MathF.Min(size, 10f) / 10f;
         // a big unnamed or plainly named build is something to glance at, never a reason for a stop (stops need >= 1)
@@ -169,6 +223,18 @@ public static partial class Program
         return generic ? 0 : 0.3f;
     }
 
+    // 2026-12-02: a whole word ("sale" but not "Salem", "light" but not "lighthouse"), any case
+    internal static bool RoamHasWholeWord(string name, string word)
+    {
+        int i = 0;
+        while ((i = name.IndexOf(word, i, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            int e = i + word.Length;
+            if ((i == 0 || !char.IsLetter(name[i - 1])) && (e >= name.Length || !char.IsLetter(name[e]))) return true;
+            i += word.Length;
+        }
+        return false;
+    }
     // a structure word as a word or word start ("half wall", "WA_floor_flower", "Grass"), not inside another word ("stepping stone" matches "step")
     static bool RoamHasWord(string name, string word)
     {
@@ -226,12 +292,12 @@ public static partial class Program
     /// RoamLookMinInterest, weighted by interest and nearness; with <paramref name="avatarChance"/> a nearby avatar (3-12 m)
     /// instead. Skips the last target.</summary>
     internal static RoamPoi? RoamPickLookTarget(IReadOnlyList<RoamPoi> pois, IReadOnlyList<RoamPoi> avatars, Vector3 me, Random r,
-        float avatarChance = RoamLookAvatarChance, UUID skip = default)
+        float avatarChance = RoamLookAvatarChance, UUID skip = default, Func<RoamPoi, bool> visible = null)
     {
         var avs = (avatars ?? Array.Empty<RoamPoi>()).Where(a => a.Id != skip && HDist(a.Pos, me) is >= 3f and <= 12f).ToList();
         if (avs.Count > 0 && r.NextDouble() < avatarChance) return avs[r.Next(avs.Count)];
         var obj = (pois ?? Array.Empty<RoamPoi>()).Where(p => p.Id != skip && p.Interest >= RoamLookMinInterest && HDist(p.Pos, me) is >= RoamLookNearMinM and <= RoamLookNearMaxM
-                                                         && RoamLookPitchOk(me, p.Pos)).ToList();
+                                                         && RoamLookPitchOk(me, p.Pos) && RoamLookBigEnough(p, me) && (visible == null || visible(p))).ToList();
         if (obj.Count == 0) return avs.Count > 0 && r.NextDouble() < 0.5 ? avs[r.Next(avs.Count)] : null;
         var w = obj.Select(p => p.Interest / (1f + HDist(p.Pos, me) / 5f)).ToList();
         double roll = r.NextDouble() * w.Sum();
@@ -266,10 +332,11 @@ public static partial class Program
                 if (HDist(p.Position, me) > radius) continue;
                 var vis = SeatLinksetVisibility(sim, p, supportAt);
                 if (!RoamSeatPrimsVisible(vis)) continue;
-                float it = RoamPoiInterest(p.Properties?.Name, p.Scale);
+                float it = RoamLookInterest(p.Properties?.Name, p.Scale);
                 if (it <= 0) continue;
                 var lookPrims = vis.Select(v => new RoamLookPrim(v.pos, v.scale, !RoamPrimUnseen(v.scale, v.pos, v.supportZ, v.te, v.clickSit))).ToList();
-                res.Add(new RoamPoi(p.ID, p.Properties?.Name ?? "", RoamVisibleLookPoint(lookPrims, p.Position), it, false));
+                res.Add(new RoamPoi(p.ID, p.Properties?.Name ?? "", RoamVisibleLookPoint(lookPrims, p.Position), it, false,
+                    MathF.Max(p.Scale.X, MathF.Max(p.Scale.Y, p.Scale.Z))));
             }
         }
         catch { }
@@ -288,6 +355,7 @@ public static partial class Program
     static async Task RoamPauseWithLooks(int pause, CancellationToken ct, RoamStopPoi? stopPoi = null, IReadOnlyDictionary<ulong, RoamRegionView> views = null)
     {
         var t0 = DateTime.Now; var plan = RoamLookPlan(pause, roamRnd); int step = 0; UUID last = UUID.Zero;
+        RoamNoteStop();   // RoamSocial.cs: remarks are a few stops apart
         (RoamPoi poi, DateTime until, ulong handle, (double x, double y) g)? looking = null; DateTime lastSend = DateTime.MinValue;
         try
         {
@@ -296,6 +364,7 @@ public static partial class Program
             if (roamPause == "chat") break;
             if (client.Self.SittingOn != 0 || followId != UUID.Zero || !LoggedIn) break;
             double el = (DateTime.Now - t0).TotalSeconds;
+            RoamHelloTick();   // RoamSocial.cs: a hello, once, to someone lingering near us
             if (looking == null && step < plan.Count && el >= plan[step].at)
             {
                 var (at, len) = plan[step++];
@@ -306,6 +375,10 @@ public static partial class Program
                 try { await EnsureProperties(lookSim, lookSim.ObjectsPrimitives.Values.Where(p => p != null && p.ParentID == 0 && HDist(p.Position, me) <= 15f && p.Properties == null).Take(40).ToList()); } catch { }
                 pois = RoamPoisNear(lookSim, me, 15f, supportAt);
                 lock (roamLookRecent) pois = pois.Where(q => !roamLookRecent.Contains(q.Id)).ToList();
+                // RoamIndoor.cs (2026-12-02, 09:40 a look at flowers behind a wall): every look target must be in sight from her eyes
+                var meGl = lookSim == null ? (0d, 0d) : RoamToGlobal(lookSim.Handle, me.X, me.Y);
+                Func<RoamPoi, bool> inSight = views == null || lookSim == null ? null
+                    : q => q.IsAvatar || RoamLineOfSight(views, meGl, me.Z + LookHeadAboveM, RoamToGlobal(lookSim.Handle, q.Pos.X, q.Pos.Y), q.Pos.Z, out _);
                 // RoamPoiStops.cs: the first look is at what the stop was chosen for, when it can be seen from here
                 RoamPoi? pick = null;
                 if (step == 1 && stopPoi is { } sp && lookSim is { } simL)
@@ -315,10 +388,11 @@ public static partial class Program
                     spLocal = RoamClampLookPitch(me, spLocal, RoamStopLookMaxUpDeg, RoamStopLookMaxDownDeg);
                     List<UUID> recentNow; lock (roamLookRecent) recentNow = roamLookRecent.ToList();
                     pick = RoamFirstLook(sp, spLocal, me, RoamAvatarPois(), recentNow, RoamStopLookMaxUpDeg);
-                    if (pick == null) RoamLog($"look: the stop's {sp.Kind} '{sp.Name}' is not in view from here ({HDist(spLocal, me):F0} m); picking another");
+                    if (pick is { } fp && inSight != null && !inSight(fp)) { RoamLog($"look: the stop's {sp.Kind} '{sp.Name}' is hidden behind something from here"); pick = null; }
+                    else if (pick == null) RoamLog($"look: the stop's {sp.Kind} '{sp.Name}' is not in view from here ({HDist(spLocal, me):F0} m); picking another");
                 }
                 bool forStop = pick != null;
-                pick ??= RoamPickLookTarget(pois, RoamAvatarPois(), me, roamRnd, skip: last);
+                pick ??= RoamPickLookTarget(pois, RoamAvatarPois(), me, roamRnd, skip: last, visible: inSight);
                 if (pick is { } t)
                 {
                     last = t.Id;
@@ -346,6 +420,7 @@ public static partial class Program
                     RoamLog($"look: {(t.IsAvatar ? "glance at avatar" : "object")} '{t.Name}' {HDist(t.Pos, me):F0} m away for {hold} s{(forStop ? " (what this stop was for)" : "")} " +
                             $"({(t.IsAvatar ? "brief head turn, no body turn, not tracked" : $"interest {t.Interest:F1}, body turn + head look")}; look {step}/{plan.Count} of a {pause} s pause)");
                     if (t.IsAvatar) HeadTurnTo(t.Id, "roam glance");
+                    if (forStop && !t.IsAvatar && stopPoi is { } spc) RoamMaybeComment(t, spc.Kind);   // RoamSocial.cs
                     lastSend = DateTime.Now;
                     if (!t.IsAvatar && looking is { } l0) HeadTurnToGlobal(l0.g.x, l0.g.y, t.Pos.Z, "roam look");
                 }

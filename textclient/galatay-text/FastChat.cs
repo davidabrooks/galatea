@@ -196,6 +196,7 @@ public static partial class Program
             ["messages"] = new JsonArray
             {
                 new JsonObject { ["role"] = "system", ["content"] = cfg.Persona },
+                new JsonObject { ["role"] = "system", ["content"] = FastIdentityRules },   // ChatAddress.cs (stable: prompt-cached with the persona)
                 new JsonObject { ["role"] = "system", ["content"] = "Current state: " + (state ?? "unknown") },
                 new JsonObject { ["role"] = "user", ["content"] = sb.ToString() },
             },
@@ -536,6 +537,7 @@ public static partial class Program
             parts.Add(client?.Self?.SittingOn is uint s && s != 0 ? "sitting" : "standing");
             parts.Add(WanderOn ? $"wandering around the house ({wanderPhase}{(wanderPause != null ? ", paused" : "")})" : "not wandering");
             if (followId != UUID.Zero) parts.Add($"following {followName}");
+            parts.Add(FastPeopleState());   // ChatAddress.cs: display names (2026-12-02 "hi elara")
             parts.Add($"local time {DateTime.Now:ddd h:mm tt} PT");
             return string.Join("; ", parts);
         }
@@ -562,6 +564,20 @@ public static partial class Program
             // 2026-12-01 David: a URL she should read (asked to, or given to her or David) — short ack, no model, fetch the page
             if (ChatUrlShouldRead(text, im, david, FastNamesMe(text), histEarly, scopeEarly))
             { FastUrlReadAck(cfg, from, name, text, msgId, im, imSession, histEarly, scopeEarly); return; }
+            // 2026-12-02 ChatAddress.cs ("hi elara" to GiadaGalatea Resident): a line for someone else nearby is never answered here
+            string addrNote = null;
+            if (!im)
+            {
+                var people = ChatNearbyPeople(64f).Where(p => p.Id != from).Select(p => (p.Display, p.Legacy)).ToList();
+                var kind = ChatAddressee(text, people, out var addrWho);
+                if (kind == ChatAddressKind.Other)
+                {
+                    fastLast = $"{DateTime.Now:HH:mm:ss} {name} nearby '{Short(text, 40)}' -> routine (addressed to {addrWho}, not me)";
+                    Log("fastchat", fastLast);
+                    return;
+                }
+                if (kind == ChatAddressKind.Unknown && david) addrNote = ChatAddresseeNote(kind, addrWho, true);
+            }
             // 2026-10-09 David: "look into" / "look in to" from him ALWAYS goes to the full routine (short ack, never the model)
             if (david && FastLookIntoTrigger(text)) { FastLookIntoAck(cfg, from, name, text, msgId, im, imSession); return; }
             var key = FastKey();
@@ -583,7 +599,7 @@ public static partial class Program
             fastPending[msgId] = DateTime.UtcNow.AddSeconds(cfg.TimeoutS + cfg.MaxDelayS + 2);   // API call + typing delay
             var scope = im ? "im:" + from : "nearby";
             var histSnap = FastHistSnapshot();
-            string speakNote = david ? FastSpeakNote(text, histSnap, scope) : null;
+            string speakNote = david ? FastSpeakNote(text, histSnap, scope) ?? addrNote : null;
             var body = BuildFastRequest(cfg, FastState(), histSnap, scope, name, text, im,
                 complaint ? "this person asks you to stop chatting. Reply ONCE with a very short, polite acknowledgement (under 10 words); after that you stay silent in nearby chat for a while." : speakNote);
             _ = Task.Run(async () =>
@@ -782,6 +798,7 @@ public static partial class Program
     static bool FastSend(UUID to, string name, string reply, long msgId, bool im, UUID imSession, bool claim)
     {
         if (!LoggedIn) return false;
+        reply = ChatFixSelfName(reply);   // ChatAddress.cs: Galatea in chat, never the account name
         void SendIm() { if (imSession != UUID.Zero) client.Self.InstantMessage(to, reply, imSession); else client.Self.InstantMessage(to, reply); }
         WanderOwnChat();
         if (im)

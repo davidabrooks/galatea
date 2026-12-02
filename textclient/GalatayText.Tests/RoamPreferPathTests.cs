@@ -238,7 +238,9 @@ public class RoamPreferPathTests
         var benchScale = new Vector3(1.2f, 0.6f, 0.9f);
         var benchPos = new Vector3(66f, 111f, 20.8f);
         var benchLink = new[] { (benchScale, benchPos, terrain, teSolid, false) };
-        Assert.True(Program.RoamObjectIsStopPoi("Xaara Community Servant's Cookbook Vendor", new Vector3(1, 1, 1), false, benchLink));
+        // 2026-12-02 Xaara retest (David): shop vendors are not stop reasons any more; a visible named feature still is
+        Assert.False(Program.RoamObjectIsStopPoi("Xaara Community Servant's Cookbook Vendor", new Vector3(1, 1, 1), false, benchLink));
+        Assert.True(Program.RoamObjectIsStopPoi("Xaara Community Fountain", new Vector3(1, 1, 1), false, benchLink));
 
         var cushionPoi = Poi(59f, 144.2f, 20.0f, "Xaara Sky Classroom Cushion", Program.RoamPoiSeat, 1.5f, radius: 0.5f);
         var vendorPoi = Poi(62.8f, 110.0f, 21.5f, "Xaara Community Servant's Cookbook Vendor", Program.RoamPoiFeature, 2.2f, radius: 0.6f);

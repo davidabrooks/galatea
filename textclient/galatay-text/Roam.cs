@@ -604,6 +604,8 @@ public static partial class Program
                 if (RoamPrimWorldBox(pos, rot, p.Scale) is { } && RoamFloorIsWalkableStep(b.Top, b.Bottom, supportZ)) continue;
                 if (b.Top < avatarZ - 6f || b.Bottom > avatarZ + 4f) continue;
                 if (b.X1 - b.X0 > 64f || b.Y1 - b.Y0 > 64f) continue;   // terrain-like megaprims: the support height covers them
+                // 2026-12-02 (David: walk through doors and gates, open closed ones first): a door-like panel is tagged
+                if (RoamDoorPanel(p, all, p.Scale)) b = b with { DoorId = p.ID };
                 res.Add(b);
             }
         }
@@ -660,8 +662,10 @@ public static partial class Program
     }
     // a solid object she would walk into (region-local axis-aligned bounds)
     // X0..Y1: axis-aligned bounds; Hx >= 0: the real turned footprint (see RoamPrim, #13)
-    internal readonly record struct RoamObstacle(float X0, float Y0, float X1, float Y1, float Bottom, float Top, float CosYaw = 1, float SinYaw = 0, float Hx = -1, float Hy = -1)
+    internal readonly record struct RoamObstacle(float X0, float Y0, float X1, float Y1, float Bottom, float Top, float CosYaw = 1, float SinYaw = 0, float Hx = -1, float Hy = -1, UUID DoorId = default)
     {
+        // 2026-12-02 (RoamIndoor.cs): a door or gate panel. Still solid for straight legs; the route planner may pass it after opening it
+        internal bool IsDoor => DoorId != UUID.Zero;
         internal float DistTo(float x, float y) => RoamFootprintDist(X0, Y0, X1, Y1, CosYaw, SinYaw, Hx, Hy, x, y);
     }
     internal const float RoamBodyRadiusM = 0.3f, RoamBodyHeightM = 1.8f;
@@ -738,7 +742,12 @@ public static partial class Program
         }
         return best;
     }
-    internal readonly record struct RoamCandidate(double X, double Y, float Z, ulong Handle, float Score, string Why, RoamStopPoi? Poi = null, float PoiDistM = 0);
+    internal readonly record struct RoamCandidate(double X, double Y, float Z, ulong Handle, float Score, string Why, RoamStopPoi? Poi = null, float PoiDistM = 0,
+        RoamRoute Route = null)
+    {
+        // RoamIndoor.cs: the first point she walks toward (a waypoint of the route, else the stop itself)
+        internal (double x, double y) FirstAim => Route is { Via.Count: > 0 } r ? r.Via[0] : (X, Y);
+    }
 
     internal const string RoamRejOutside = "outside_area", RoamRejEdge = "edge_margin", RoamRejWater = "water",
         RoamRejMap = "map", RoamRejParcel = "parcel", RoamRejPathWall = "path_wall", RoamRejPathLedge = "path_ledge",
@@ -966,6 +975,7 @@ public static partial class Program
             foreach (var q in pois)
                 samples.AddRange(RoamPoiStopSamples(q, centre, radius));
         var seen = new HashSet<(int, int)>();
+        RoamNavGrid navGrid = null; int routeBudget = RoamRouteBudget;
         foreach (var (gx, gy) in samples)
         {
             int kx = (int)Math.Round(gx * 4), ky = (int)Math.Round(gy * 4);
@@ -986,7 +996,10 @@ public static partial class Program
             if (!parcelOk) { rejects.Add(RoamRejParcel); continue; }
             if (RoamNearRegionBorder(local.X, local.Y, region.Sx, region.Sy)) { rejects.Add(RoamRejBorder); continue; }
             if (RoamNearCrowd(crowds, start, (gx, gy))) { rejects.Add(RoamRejCrowd); continue; }
-            if (RoamStopClearWhy(regions, gx, gy, z, avatarZ) is string clearWhy) { rejects.Add(clearWhy); continue; }
+            if (RoamStopClearWhy(regions, gx, gy, z, avatarZ) is string clearWhy
+                && !(clearWhy == RoamRejWallClear && pois != null && RoamStopClearWhy(regions, gx, gy, z, avatarZ, RoamIndoorStopClearM) == null
+                     && RoamIsIndoors(regions, gx, gy, z)))   // RoamIndoor.cs: shops and libraries are tighter
+            { rejects.Add(clearWhy); continue; }
             if (RoamStopGrade(regions, gx, gy, z, avatarZ) > RoamMaxStopGrade) { rejects.Add(RoamRejSteep); continue; }
             // RoamPoiStops.cs: with a list of points of interest (the live roam always passes one) a stop must be near one;
             // null (geometry tests) = no POI rule
@@ -994,6 +1007,10 @@ public static partial class Program
             if (pois != null && why == null) { rejects.Add(RoamRejNoPoi); continue; }
             if (RoamStopTooCloseToAvatar(gx, gy, avatars)) { rejects.Add(RoamRejStopAvatar); continue; }
             if (why is { } wa && !RoamStopOnApproachSide(start, (gx, gy), (wa.poi.X, wa.poi.Y))) { rejects.Add(RoamRejPoiFar); continue; }
+            // RoamIndoor.cs (09:49 Xaara: the stop for a vendor was outside the shop, the vendor behind its wall): she must see it
+            if (why is { } wv && wv.poi.Kind != RoamPoiGathering
+                && !RoamLineOfSight(regions, (gx, gy), z + RoamStandAgentZ + LookHeadAboveM, (wv.poi.X, wv.poi.Y), float.IsNaN(wv.poi.Z) ? z + 1f : wv.poi.Z, out _))
+            { rejects.Add(RoamRejPoiHidden); continue; }
 
             float pathLen = dist;
             (double x, double y) At(float d)
@@ -1019,8 +1036,25 @@ public static partial class Program
                     });
             }
             catch { path = RoamPathReject.Restricted; rejects.Add(RoamRejPathError); continue; }
-            if (path == RoamPathReject.Ok && RoamWalkHitsObstacle(regions, start, (gx, gy), avatarZ, grow: RoamPathClearM)) { rejects.Add(RoamRejPathObstacle); continue; }
-            if (path == RoamPathReject.Ok && !RoamPathSidesClear(regions, start, (gx, gy), avatarZ)) { rejects.Add(RoamRejPathSide); continue; }
+            string straightWhy = null;
+            if (path == RoamPathReject.Ok && RoamWalkHitsObstacle(regions, start, (gx, gy), avatarZ, grow: RoamPathClearM)) straightWhy = RoamRejPathObstacle;
+            else if (path == RoamPathReject.Ok && !RoamPathSidesClear(regions, start, (gx, gy), avatarZ)) straightWhy = RoamRejPathSide;
+            else if (path == RoamPathReject.Wall) straightWhy = RoamRejPathWall;
+            RoamRoute route = null;
+            if (straightWhy != null)
+            {
+                // RoamIndoor.cs (David 2026-12-02: go through doors and gates): a way round with waypoints, through openings
+                if (why != null && routeBudget > 0)
+                {
+                    routeBudget--;
+                    navGrid ??= new RoamNavGrid(regions, start, MathF.Min(radius + RoamRouteMarginM, RoamRouteMaxHalfM), avatarZ);
+                    route = RoamPlanRoute(navGrid, start, (gx, gy));
+                    if (route != null && (!RoamRouteLengthOk(route.LengthM, dist) || route.Via.Count == 0)) route = null;
+                    if (route != null && why is { } wr && RoamPathHitsPoi(route.Via[^1], (gx, gy), wr.poi)) route = null;
+                }
+                if (route == null) { rejects.Add(straightWhy); continue; }
+                path = RoamPathReject.Ok;
+            }
             if (path != RoamPathReject.Ok)
             {
                 rejects.Add(path switch
@@ -1033,7 +1067,7 @@ public static partial class Program
                 });
                 continue;
             }
-            if (why is { } wp && RoamPathHitsPoi(start, (gx, gy), wp.poi)) { rejects.Add(RoamRejPathPoi); continue; }
+            if (route == null && why is { } wp && RoamPathHitsPoi(start, (gx, gy), wp.poi)) { rejects.Add(RoamRejPathPoi); continue; }
             float score = RoamTargetScore(gx, gy, centre, radius, avatars);
             if (why is { } w) score += RoamPoiBonus + w.poi.Interest;
             float? terr = null;
@@ -1042,10 +1076,11 @@ public static partial class Program
             float startZ = z;
             if (startRegion != null) startZ = RoamSupportAt(startRegion, startLocal, avatarZ);
             float grade = RoamStopGrade(regions, gx, gy, z, avatarZ);
-            float pathGrade = RoamPathMaxGrade(regions, start, (gx, gy), avatarZ);
+            float pathGrade = route == null ? RoamPathMaxGrade(regions, start, (gx, gy), avatarZ) : 0f;
             score += RoamSurfaceScore(grade, z - startZ, onPrim);
             score -= RoamPathGradeScale * Math.Clamp(pathGrade / MathF.Max(1e-4f, RoamMaxStopGrade), 0f, 1f);
-            scored.Add(new RoamCandidate(gx, gy, z, region.Handle, score, $"score={score:F1} z={z:F2}{(why != null ? " poi" : "")}{(onPrim ? " floor" : "")}", why?.poi, why?.dist ?? 0));
+            scored.Add(new RoamCandidate(gx, gy, z, region.Handle, score, $"score={score:F1} z={z:F2}{(why != null ? " poi" : "")}{(onPrim ? " floor" : "")}" +
+                $"{(route != null ? $" route {route.Via.Count} waypoint(s){(route.Doors.Count > 0 ? $", {route.Doors.Count} door(s)/gate(s)" : "")}, {route.LengthM:F0} m" : "")}", why?.poi, why?.dist ?? 0, route));
         }
         return scored.OrderByDescending(c => c.Score).ThenBy(c => c.X).ThenBy(c => c.Y).Take(keep).ToList();
     }
@@ -1184,6 +1219,7 @@ public static partial class Program
         Vector3 lastStop = me0; ulong lastStopHandle = startSim.Handle;
 
         int legs = 0, avatarWaits = 0, blockedLegs = 0;
+        var blockedBad = new HashSet<string>();   // spots skipped only because people blocked them (freed again later)
         var recent = new List<(double x, double y)> { roamStartGlobal };
         var visited = new List<(double x, double y)> { roamStartGlobal };   // #12: every stop of this session, not only the last 6
         (double x, double y)? cameFrom = null;   // where the last good leg started: the next leg must not head straight back
@@ -1278,21 +1314,27 @@ public static partial class Program
                 // RoamAvatarPath.cs: everyone at my level, David and followers included, for the path check
                 var pathAvs = RoamAvatarsForPath();
                 var blockedBy = new List<(int cand, RoamAvatarNear av, float ahead)>();
-                int pi = RoamChooseNext(cands, meG, recent.TakeLast(RoamRecentStops).ToList(), avNow, roamBad, roamRnd, RoamMinLegM, cameFrom, visited, pathAvs, blockedBy);
+                var sideSteps = new Dictionary<int, (double x, double y)>();
+                var viewsNow = views; float zNow = meNow.Z;
+                int pi = RoamChooseNext(cands, meG, recent.TakeLast(RoamRecentStops).ToList(), avNow, roamBad, roamRnd, RoamMinLegM, cameFrom, visited, pathAvs, blockedBy,
+                    sideSteps, (a, b) => !RoamWalkHitsObstacle(viewsNow, a, b, zNow, grow: RoamBodyRadiusM));
                 if (blockedBy.Count > 0)
                 {
                     var nearest = blockedBy.OrderBy(b => b.ahead).First();
                     RoamLog($"avatar in the way: skipped {blockedBy.Count} leg(s) that would walk through someone (nearest '{nearest.av.Name}' {nearest.ahead:F1} m ahead on one); " +
                             (pi >= 0 ? "picked a leg clear of them" : "no clear leg"));
                 }
-                if (pi < 0 && blockedBy.Count > 0 && avatarWaits < RoamAvatarWaitsMax)
+                if (pi < 0 && blockedBy.Count > 0)
                 {
+                    // 2026-12-02 (David: never turn roam off because people are in the way): keep waiting and planning again. The wait
+                    // ends the moment one of them moves or leaves; else it stretches a little each time (4..20 s x server pace, jittered).
                     avatarWaits++;
-                    // RoamAvatarPath.cs: plan again the moment one of them moves or leaves (at the latest after RoamAvatarWaitS x server pace)
                     var before = blockedBy.Select(b => b.av).DistinctBy(a => a.Name).ToList(); var wt0 = DateTime.Now;
-                    RoamLog($"waiting for the people in my way to move (up to {RoamAvatarWaitS:F0} s; wait {avatarWaits}/{RoamAvatarWaitsMax})");
-                    bool moved = await SimPace.Until(() => RoamAvatarsMoved(before, RoamAvatarsForPath()), (int)(RoamAvatarWaitS * 1000), ct);
+                    int waitMs = Jitter.Of((int)(RoamAvatarBackoffS(avatarWaits) * 1000));
+                    RoamLog($"waiting for the people in my way to move (up to {waitMs / 1000.0:F0} s; wait {avatarWaits}; roam stays on)");
+                    bool moved = await SimPace.Until(() => RoamAvatarsMoved(before, RoamAvatarsForPath()), waitMs, ct);
                     RoamLog(moved ? $"someone in my way moved after {(DateTime.Now - wt0).TotalSeconds:F1} s: planning again" : $"nobody moved in {(DateTime.Now - wt0).TotalSeconds:F1} s: planning again");
+                    if (avatarWaits % 3 == 0) { foreach (var k in blockedBad) roamBad.Remove(k); blockedBad.Clear(); }   // spots people blocked earlier may be free now
                     continue;
                 }
                 if (pi >= 0) avatarWaits = 0;
@@ -1301,6 +1343,14 @@ public static partial class Program
                     int near = cands.Count(c => D2((c.X, c.Y), meG) < RoamMinLegM);
                     RoamLog($"no usable stop: {cands.Count} candidate(s), {near} closer than the {RoamMinLegM:F0} m minimum leg, the rest marked bad or taken; stopping");
                     return;
+                }
+                if (sideSteps.TryGetValue(pi, out var sideWp))
+                {
+                    var c0 = cands[pi]; var r0 = c0.Route;
+                    var via = new List<(double x, double y)> { sideWp }; if (r0 != null) via.AddRange(r0.Via);
+                    var blocker = RoamAvatarInWay(meG, c0.FirstAim, pathAvs);
+                    cands[pi] = c0 with { Route = new RoamRoute(via, r0?.Doors ?? Array.Empty<RoamDoorCross>(), (r0?.LengthM ?? D2(meG, (c0.X, c0.Y))) + 1f) };
+                    RoamLog($"side step: '{blocker?.av.Name ?? "someone"}' is {blocker?.ahead ?? 0:F1} m in front on this leg; starting it {D2(meG, sideWp):F1} m to the side to walk around them");
                 }
                 var pick = cands[pi];
                 var key = RoamKey(pick);
@@ -1326,13 +1376,22 @@ public static partial class Program
                     // #8-#12: one target per leg, walked by the ported viewer autopilot (ClientPilot.cs) with her own movement
                     // controls, full speed to the slow zone, across any region border in the same loop; a stall of 1.5 s
                     // stops it (STOP) and re-plans (spot marked bad) instead of shuffling on a hill. 2 m arrival: open spots.
-                    var res = await PilotWalkTo((pick.X, pick.Y), targetZ, RoamArriveTolM, $"roam leg {legs}", ct, avoidAvatars: true);
+                    var res = pick.Route is { } route
+                        ? await RoamWalkRoute(route, (pick.X, pick.Y), targetZ, views, avatarZ, legs, ct)
+                        : await PilotWalkTo((pick.X, pick.Y), targetZ, RoamArriveTolM, $"roam leg {legs}", ct, avoidAvatars: true);
                     if (res is PilotResult.Refused or PilotResult.AoLost) { RoamLog($"walk {res}: AO not active; stopping"); return; }
                     if (res == PilotResult.Blocked)
                     {   // not the spot's fault and no step back (someone may be right behind me): pick another leg from here
-                        roamBad.Add(key); cameFrom = null; blockedLegs++;
+                        roamBad.Add(key); blockedBad.Add(key); cameFrom = null; blockedLegs++;
                         RoamLog($"leg {legs} given up: someone stayed in my path; picking another leg ({key} skipped this roam)");
-                        if (blockedLegs >= RoamAvatarWaitsMax * 2) { RoamLog("people kept blocking my legs; stopping"); return; }
+                        if (blockedLegs >= RoamAvatarWaitsMax * 2)
+                        {   // 2026-12-02: never stop roaming because of people; give them a moment, then plan again
+                            int w = Jitter.Of((int)(RoamAvatarBackoffS(blockedLegs / 2) * 1000));
+                            RoamLog($"people kept blocking my legs; waiting up to {w / 1000.0:F0} s, then planning again (roam stays on)");
+                            var bAvs = RoamAvatarsForPath();
+                            await SimPace.Until(() => RoamAvatarsMoved(bAvs, RoamAvatarsForPath()), w, ct);
+                            foreach (var k in blockedBad) roamBad.Remove(k); blockedBad.Clear(); blockedLegs = 0;
+                        }
                         continue;
                     }
                     blockedLegs = 0;

@@ -61,7 +61,8 @@ public class RoamBatchTests
         Assert.Equal(0f, Program.RoamPoiInterest("rock 10 (large granite 2)", new Vector3(3, 3, 2)));
         Assert.True(Program.RoamPoiInterest("Relay Statue", new Vector3(2, 2, 4)) >= 2f);
         Assert.True(Program.RoamPoiInterest("Wall sign", new Vector3(2, 0.1f, 1)) >= 2f);       // a feature on a wall still counts
-        Assert.True(Program.RoamPoiInterest("WA_building_block_07", new Vector3(10, 10, 6)) >= 2f); // "building" is a feature word
+        // 2026-12-02 Xaara retest: a building shell is structure (a glance), not a feature that draws a stop outside its walls
+        Assert.InRange(Program.RoamPoiInterest("WA_building_block_07", new Vector3(10, 10, 6)), 0.01f, 0.99f);
         Assert.InRange(Program.RoamPoiInterest("Plaza thing", new Vector3(10, 10, 6)), 0.01f, 0.99f); // big plain build: a glance, not a stop reason
     }
 

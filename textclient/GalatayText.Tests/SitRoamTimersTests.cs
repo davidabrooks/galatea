@@ -33,7 +33,9 @@ public class SitRoamTimersTests
     {
         var roam = Src("Roam.cs");
         Assert.DoesNotContain("Task.Delay(TimeSpan.FromSeconds(RoamAvatarWaitS)", roam);
-        Assert.Contains("SimPace.Until(() => RoamAvatarsMoved(before, RoamAvatarsForPath()), (int)(RoamAvatarWaitS * 1000), ct)", roam);
+        // 2026-12-02: the wait stretches each time (RoamAvatarBackoffS, jittered) and never ends roam
+        Assert.Contains("SimPace.Until(() => RoamAvatarsMoved(before, RoamAvatarsForPath()), waitMs, ct)", roam);
+        Assert.Contains("Jitter.Of((int)(RoamAvatarBackoffS(avatarWaits) * 1000))", roam);
         Assert.Contains("RoamAvatarWaitStep(clear,", Src("ClientPilot.cs"));
     }
 

@@ -77,6 +77,43 @@ public static partial class Program
         return best;
     }
 
+    // 2026-12-02 Xaara (09:35:30-50, 09:50:24-44, 09:52): David followed 1.3-1.5 m away, the 1 m corridor rule made every leg
+    // in his half of the circle "walk through someone", then "no usable stop ... stopping" turned roam off. There was a clear
+    // way to her right. A person close to the start of a leg is now walked around: the leg starts with a side step.
+    internal const float RoamSideStepNearM = 3f, RoamSideStepFwdM = 0.5f;
+    internal static readonly float[] RoamSideStepOffsetsM = { 1.6f, 2.4f };
+
+    /// <summary>Pure (tested): a side-step waypoint that takes a leg me -> dest around someone close in front (within
+    /// RoamSideStepNearM): 1.6 or 2.4 m to the side (the side away from them first) and 0.5 m on, clear of everyone (1 m),
+    /// with both parts of the walk out of everyone's corridor and (when <paramref name="segClear"/> is given) free of walls.
+    /// Null when nobody close blocks the leg or no side is clear.</summary>
+    internal static (double x, double y)? RoamSideStepAround((double x, double y) me, (double x, double y) dest,
+        IReadOnlyList<RoamAvatarNear> avatars, Func<(double x, double y), (double x, double y), bool> segClear = null)
+    {
+        var hit = RoamAvatarInWay(me, dest, avatars);
+        if (hit is not { } h || h.ahead > RoamSideStepNearM) return null;
+        double dx = dest.x - me.x, dy = dest.y - me.y, len = Math.Sqrt(dx * dx + dy * dy);
+        if (len < 1e-3) return null;
+        double ux = dx / len, uy = dy / len, nx = -uy, ny = ux;   // n = left of the walk
+        double lat = (h.av.X - me.x) * nx + (h.av.Y - me.y) * ny;
+        int away = lat > 0 ? -1 : 1;
+        foreach (int sgn in new[] { away, -away })
+        foreach (var off in RoamSideStepOffsetsM)
+        {
+            var wp = (me.x + ux * RoamSideStepFwdM + nx * off * sgn, me.y + uy * RoamSideStepFwdM + ny * off * sgn);
+            if (avatars.Any(a => D2((a.X, a.Y), wp) < RoamAvatarCorridorM)) continue;
+            if (RoamAvatarInWay(me, wp, avatars, corridor: 0.8f) != null) continue;
+            if (RoamAvatarInWay(wp, dest, avatars) != null) continue;
+            if (segClear != null && (!segClear(me, wp) || !segClear(wp, dest))) continue;
+            return wp;
+        }
+        return null;
+    }
+
+    /// <summary>Pure (tested): how long to wait before planning again when every leg is blocked by people (2026-12-02: roam
+    /// never stops because of people; the wait stretches a little each time, 4 s .. 20 s, and the caller jitters it).</summary>
+    internal static double RoamAvatarBackoffS(int waits) => Math.Min(RoamAvatarWaitS * (1 + 0.5 * Math.Max(0, waits - 1)), 20);
+
     /// <summary>Pure (tested): the avatars that count for my path (same level as me: within RoamAvatarLevelM up or down).
     /// Positions are global X/Y plus an absolute Z.</summary>
     internal static List<RoamAvatarNear> RoamAvatarsAtMyLevel(IEnumerable<(double x, double y, float z, string name)> all, float myZ) =>

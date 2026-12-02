@@ -84,8 +84,9 @@ public class FastChatTests
         var near = JsonDocument.Parse(Program.BuildFastRequest(c, "at home", hist, "nearby", "David Nightingale", "how was your day?", false)).RootElement;
         var msgs = near.GetProperty("messages");
         Assert.Equal(c.Persona, msgs[0].GetProperty("content").GetString());   // stable prefix (prompt cache)
-        Assert.Equal("Current state: at home", msgs[1].GetProperty("content").GetString());
-        var u = msgs[2].GetProperty("content").GetString();
+        Assert.Equal(Program.FastIdentityRules, msgs[1].GetProperty("content").GetString());   // 2026-12-02: stable too (cached)
+        Assert.Equal("Current state: at home", msgs[2].GetProperty("content").GetString());
+        var u = msgs[3].GetProperty("content").GetString();
         Assert.Contains("lovely beach", u); Assert.DoesNotContain("IM line", u);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(u, "how was your day"));   // the new line once, at the end
         Assert.EndsWith("from David Nightingale: how was your day?", u);

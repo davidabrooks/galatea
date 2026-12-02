@@ -43,7 +43,7 @@ public static partial class Program
     {
         var n = (name ?? "").Trim();
         float it = RoamPoiInterest(n, scale);
-        if (RoamIsFixtureName(n) || RoamIsVendorName(n)) return null;   // 2026-12-02: streetlights, lamps, vendors, tip jars
+        if (RoamIsFixtureName(n)) return null;   // 2026-12-02: streetlights, lamps. Vendors were also excluded, then put back the same day (David: don't exclude any vendor).
         if (IsRealSeatName(n) && !adultSeat && !RoamHasWord(n, "ceiling")) return (RoamPoiSeat, MathF.Max(it, RoamSeatPoiInterest));
         if (RoamIsLandscapingName(n)) return null;
         if (it < RoamStopPoiMinInterest) return null;

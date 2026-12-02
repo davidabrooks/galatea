@@ -8,6 +8,7 @@ using Xunit;
 // wall and a vendor stop was outside the shop with the vendor behind the wall; "hi elara" (to GiadaGalatea Resident, display
 // name Elara) was answered as if meant for her ("it's still Galatay over here"). David then asked for routes through doors
 // and gates (open closed ones first), a one-time hello to people lingering near, and occasional roam remarks.
+// Later the same morning (t3710u): don't exclude any vendor; fixtures (streetlights, lamps) stay excluded.
 public class Dec2XaaraRetestTests
 {
     static ulong H(uint gx, uint gy) => SimGeo.Handle(gx * 256, gy * 256);
@@ -39,19 +40,32 @@ public class Dec2XaaraRetestTests
     static Program.RoamStopPoi Vendorish(string name = "Xaara History Book Display") =>
         new(G(105f, 107.5f).x, G(105f, 107.5f).y, 21f, name, Program.RoamPoiFeature, 2.2f, UUID.Random(), 0.3f);
 
-    // ---- 1: fixtures and vendors ----------------------------------------------------------------------
+    // ---- 1: fixtures (vendors are allowed again) ------------------------------------------------------
     [Fact]
-    public void Live_09_3x_streetlights_lamps_and_vendors_are_never_stops_or_looks()
+    public void Live_09_3x_streetlights_and_lamps_are_never_stops_or_looks()
     {
         var tall = new Vector3(0.5f, 0.5f, 5f); var box = new Vector3(1f, 0.3f, 1.5f);
-        foreach (var n in new[] { "Dutchie animated streetlight adult", "Victorian Lamp", "Street Light 2", "garden lantern", "Lamp post",
-                                  "Xaara History Vol II Vendor", "Vendor Lya Gown", "Tip Jar", "Xaara Donations Kiosk", "Gacha Machine" })
+        foreach (var n in new[] { "Dutchie animated streetlight adult", "Victorian Lamp", "Street Light 2", "garden lantern", "Lamp post" })
         {
-            Assert.Equal(0f, Program.RoamPoiInterest(n, n.Contains("Vendor") ? box : tall));
+            Assert.Equal(0f, Program.RoamPoiInterest(n, tall));
             Assert.Null(Program.RoamStopPoiOf(n, tall, false));
             Assert.Equal(0f, Program.RoamLookInterest(n, tall));
         }
-        // still interesting: whole words only, a lighthouse is not a light, Salem is not a sale
+        // 2026-12-02 later (David, t3710u: "don't exclude any vendor"): vendors, tip jars, kiosks and gachas are ranked
+        // normally again. "vendor" is a POI word, so a named vendor is a feature; a kiosk is a sign. A tip jar or gacha
+        // with no feature word is not force-zeroed (a glance, or a stop if something else in the name makes it one).
+        foreach (var n in new[] { "Xaara History Vol II Vendor", "Vendor Lya Gown" })
+        {
+            Assert.True(Program.RoamPoiInterest(n, box) >= 2f);
+            Assert.Equal(Program.RoamPoiFeature, Program.RoamStopPoiOf(n, box, false)?.kind);
+            Assert.True(Program.RoamLookInterest(n, box) >= 2f);
+        }
+        Assert.Equal(Program.RoamPoiSign, Program.RoamStopPoiOf("Xaara Donations Kiosk", box, false)?.kind);
+        Assert.True(Program.RoamPoiInterest("Tip Jar", box) > 0f);
+        Assert.True(Program.RoamPoiInterest("Gacha Machine", box) > 0f);
+        Assert.True(Program.RoamLookInterest("Tip Jar", box) > 0f);
+        Assert.True(Program.RoamLookInterest("Gacha Machine", box) > 0f);
+        // still interesting: whole words only, a lighthouse is not a light
         Assert.True(Program.RoamPoiInterest("Old Lighthouse", new Vector3(4, 4, 12)) >= 2f);
         Assert.Equal(Program.RoamPoiFeature, Program.RoamStopPoiOf("Salem Statue", new Vector3(1, 1, 2), false)?.kind);
         Assert.Equal(Program.RoamPoiSign, Program.RoamStopPoiOf("Welcome Board", new Vector3(2, 0.1f, 1.5f), false)?.kind);

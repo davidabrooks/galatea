@@ -1,4 +1,4 @@
-# galatay-voice exact lock (pip freeze of /home/box/viewers/textclient/voice-venv, 2026-11-09, Python 3.13.5). install.sh installs this;
+# galatay-voice exact lock (pip freeze of /home/box/viewers/textclient/voice-venv, 2026-12-06, Python 3.13.5). install.sh installs this;
 # requirements.txt keeps the direct pins. Refresh: voice-venv/bin/pip freeze > requirements.lock.txt after an audited upgrade.
 aioice==0.10.2
 aiortc==1.15.0
@@ -11,7 +11,7 @@ cryptography==50.0.2
 ctranslate2==4.8.2
 dnspython==2.9.2
 faster-whisper==1.2.1
-filelock==4.2.10
+filelock==4.3.3
 flatbuffers==25.12.19
 fsspec==2026.9.0
 google-crc32c==1.9.0

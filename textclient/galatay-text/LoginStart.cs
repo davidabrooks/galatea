@@ -72,6 +72,16 @@ public static partial class Program
         catch (Exception ex) { Log("login", "quick relog step-out: " + ex.GetBaseException().Message); }
     }
 
+    // 2026-12-06: GT_OUTFIT_RESEND after LibreMetaverse #218 became a delta send. off = no send after the bake; add-missing (default) = settle
+    // wait, then only attach what is missing, never detach; delta = the library's own behaviour (also detaches what the COF doesn't list).
+    // The library has no detach-all any more, so the retired 'dedupe' / 'legacy' and anything unknown mean add-missing.
+    internal static string OutfitResendMode(string? value) => (value ?? "").Trim().ToLowerInvariant() switch
+    {
+        "off" => "off",
+        "delta" => "delta",
+        _ => "add-missing",
+    };
+
     // 2026-10-27 David (08:43 login: "your skin was the first thing to load ... you stood there naked for a long time"): on a cold login the sim
     // restores one object per attach point itself and the library's outfit send adds the rest (Kay Body, hands, feet, head, hair sit on shared points)
     // one by one, in COF order. Order that send so what covers the system avatar goes first: body, then skeleton / head / hands / feet, then hair,

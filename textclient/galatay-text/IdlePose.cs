@@ -152,6 +152,31 @@ public static partial class Program
         }
         return null;
     }
+    // GAL-24 (2026-12-07): the AO's SELECT button (link 5) stopped opening the ground-sit chooser after 2026-11-11 17:43 (the log has no VISTA [dialog] line after it, so the
+    // touch reached the AO but the AO sent no menu: not a lost listener, not a changed link number). The idle ground sit then stood still for good ("chooser did not open",
+    // every 3-4 min). The text keeps the old prefix (GroundSitPickConfirmed is false for it) and says which of the two failures it was.
+    // pure (tested): dialogMessage = the text of a VISTA menu that answered, or null/empty = no menu at all
+    internal static string AoChooserFailText(string dialogMessage, string touched)
+    {
+        var m = (dialogMessage ?? "").Trim();
+        var head = "AO ground-sit chooser did not open";
+        if (m.Length == 0) return $"{head}: the AO sent no menu after the touch ({touched}); its SELECT button is probably tied to another HUD category/flyout state";
+        return $"{head}: the AO answered with another menu ('{(m.Length > 60 ? m[..60] + "..." : m).Replace('\n', ' ')}') instead of Sitting on Ground ({touched})";
+    }
+    // pure (tested): a failed chooser raises the alarm once per streak (announce on the first failure only); a working one clears the streak
+    internal static (bool broken, bool announce) AoChooserOutcome(bool wasBroken, bool chooserWorked) => chooserWorked ? (false, false) : (true, !wasBroken);
+    // pure (tested): was this entry's failure the chooser (so the AO's own current pose is a sensible stand-in)? Any other "not entered" reason is left alone
+    internal static bool GroundSitChooserFailure(string pick) => pick != null && pick.StartsWith("AO ground-sit chooser did not open", StringComparison.Ordinal);
+    static volatile bool aoChooserBroken;   // set by the last chooser attempt; cleared by a working one and at login
+    static async Task AoChooserFailed(string why)
+    {
+        var (broken, announce) = AoChooserOutcome(aoChooserBroken, false); aoChooserBroken = broken;
+        if (!announce) return;
+        string hud = "";
+        try { hud = " | AO HUD prims now: " + string.Join(" / ", (await WornLinks("ao")).Split('\n').Skip(1).Select(l => System.Text.RegularExpressions.Regex.Replace(l.Trim(), @"\s+", " "))); } catch (Exception ex) { hud = " | AO HUD prims unreadable: " + ex.GetBaseException().Message; }
+        Log("idlepose", $"AO CHOOSER BROKEN: {why}{hud}");
+        try { Notify("idlepose_chooser_broken", "Galatay (idlepose)", client.Self.AgentID, $"My idle ground sit cannot pick a pose: {why}. I sit in the AO's own current pose instead (no HUD buttons pressed). Needs a look at the AO HUD in-world (flyout open / category not SITS GROUNDS).", null); } catch { }
+    }
     static async Task<string> AoGroundSitSwitch()
     {
         AoSitHook();
@@ -159,7 +184,13 @@ public static partial class Program
         var prev = lastDialog;
         await Exec($"touch-attachment \"ao\" \"{spot[0]}\" {spot[1]} st={spot[2]}");
         var d = await AoDialogAfter(prev, 6000);
-        if (d == null || !(d.Message ?? "").Contains("Sitting on Ground", StringComparison.OrdinalIgnoreCase)) return "AO ground-sit chooser did not open";
+        if (d == null || !(d.Message ?? "").Contains("Sitting on Ground", StringComparison.OrdinalIgnoreCase))
+        {
+            var fail = AoChooserFailText(d?.Message, $"link {spot[0]} face {spot[1]}");
+            await AoChooserFailed(fail);
+            return fail;
+        }
+        aoChooserBroken = false;
         var all = new List<(int n, string name)>(AoSitEntries(d.Message));
         // count the later pages: NEXT shows the rest (page 1 holds 1-8)
         var page = d;
@@ -200,6 +231,7 @@ public static partial class Program
             if (cur.kind == "collar" && IdleAndroidNow()) return "android form: no collar poses";
             if (cur.kind == "groundsit")
             {
+                if (aoChooserBroken) { idleRotate = IdleRotateSec(Random.Shared.NextDouble()); return "rotation skipped: the AO chooser failed on entry (no touch sent); keeping the AO's own current pose"; }
                 var beforeAnims = SelfAnims().ToHashSet(); aoSitTransitionUntil = DateTime.Now.AddSeconds(30);
                 var r = await AoGroundSitSwitch();
                 await IdleFaceHim("after the pose switch", 3);
@@ -501,9 +533,11 @@ public static partial class Program
     internal static bool GroundSitPressReady(bool simGroundSitSeen, double msSinceSit) => msSinceSit >= 2500 || simGroundSitSeen && msSinceSit >= 500;
     sealed class GroundSitSteps : IGroundSitSteps
     {
-        readonly string why; internal GroundSitSteps(string why) { this.why = why; }
+        readonly string why; readonly bool skipPick; internal GroundSitSteps(string why, bool skipPick = false) { this.why = why; this.skipPick = skipPick; }
         public async Task<(bool ok, string info)> PreSelectPose()
         {
+            // GAL-24: the chooser is broken (see AoChooserFailText): no touch, the AO sits in the pose it already has (its own last pick)
+            if (skipPick) return (true, $"chooser skipped (it failed just before): the AO's own current pose {aoSitCurrentName ?? "(unknown)"}");
             aoSitPrePick = true;
             try { var r = await AoGroundSitSwitch(); return (GroundSitPickConfirmed(r), r); }
             catch (Exception ex) { return (false, "pre-pick error " + ex.GetBaseException().Message); }
@@ -562,6 +596,14 @@ public static partial class Program
             // A failed pick = she stays standing.
             var entry = await GroundSitEntry.Run(new GroundSitSteps(why));
             Log("idlepose", $"ground sit pose chosen BEFORE sitting: {entry.pick}");
+            // GAL-24: a broken chooser used to leave her standing for good (Nov 11 - Dec 7: every idle attempt failed). The AO's force sit does not need the chooser:
+            // sit once in the pose the AO already has. Never a collar pose here: this kind is only chosen when the collar is hidden (or she is an android), and David
+            // does not want collar poses then (Oct 23, IdlePoseKind).
+            if (!entry.entered && GroundSitChooserFailure(entry.pick))
+            {
+                entry = await GroundSitEntry.Run(new GroundSitSteps(why, skipPick: true));
+                Log("idlepose", $"ground sit FALLBACK after the chooser failed: {(entry.entered ? "sat in the AO's own current pose" : "NOT entered")} ({entry.pick})");
+            }
             if (!entry.entered) { IdleNoteActivity(); return $"ground sit NOT entered, she stays standing: {entry.pick}"; }
             Log("idlepose", $"ground sit: sat once ({entry.sit}); {entry.press}; {entry.poseWait}");
             hoverDelayMs = GroundSitEntry.HoverDelayMs(entry.poseSeen, (DateTime.Now - hoverSvc.PostureChangedAt).TotalMilliseconds);
@@ -609,7 +651,7 @@ public static partial class Program
     static DateTime idleLoginAt;
     static void IdlePoseLoginStart()
     {
-        idleLoginAt = DateTime.Now; IdleNoteActivity(); try { AoSitHook(); } catch { } idleNoSitUntil = IdleCooldownAfterLogin(IdleNoSitLoad(), DateTime.Now);   // his stand cooldown survives a relog (2026-11-02)
+        idleLoginAt = DateTime.Now; aoChooserBroken = false; IdleNoteActivity(); try { AoSitHook(); } catch { } idleNoSitUntil = IdleCooldownAfterLogin(IdleNoSitLoad(), DateTime.Now);   // his stand cooldown survives a relog (2026-11-02)
         _ = Task.Run(async () =>
         {
             try

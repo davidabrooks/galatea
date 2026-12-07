@@ -370,6 +370,9 @@ public sealed class SlTools
     [McpServerTool(Name = "cof_unlink"), Description("Remove ONE Current Outfit link by exact name or link uuid (e.g. a stray folder link) and rebake. Protected items (collar, body, AO...) are refused.")]
     public static Task<string> CofUnlink(string name_or_uuid) => R("cof unlink " + Clean(name_or_uuid));
 
+    [McpServerTool(Name = "shape_get", ReadOnly = true), Description("READ-ONLY: the worn shape's sliders (0-100) as saved in its asset, and 'live' = what the sim baked on me now; filter = slider label, name or param id (e.g. 'Breast', 'Neck Length', '105'). Saved and live differ = the sim is drawing another shape (e.g. a second shape link in the Current Outfit).")]
+    public static Task<string> ShapeGet(string filter = "") => R(("shape get " + Clean(filter)).TrimEnd());
+
     [McpServerTool(Name = "v_pause"), Description("on = stop auto re-attaching The V (persists across relogs), off = resume, empty = show state.")]
     public static Task<string> VPause(string state = "") => R("v pause " + Clean(state));
 

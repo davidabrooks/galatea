@@ -128,6 +128,15 @@ public static partial class Program
         public volatile bool Done;
     }
     static volatile SwapVeilRun swapVeilRun;
+
+    /// <summary>GAL-26: the swap veil runs of one outfit change. Early = put on before any change (android -> human, and when the direction is
+    /// unknown); Deferred = prepared but put on later, once the new android body family is worn (human -> android). DeferredOff = the old
+    /// android body family, taken off only after the veil is off (android -> human).</summary>
+    internal sealed class SwapVeilCtl
+    {
+        public SwapVeilRun Early, Deferred;
+        public List<(UUID Item, string Name)> DeferredOff = new();
+    }
     /// <summary>Every object's latest "Ready" owner-say (LoginOrderNoteChat); the login's loginReadyAt keeps only the first one since login.</summary>
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> objectReadyAt = new();
     static UUID SwapVeilItem()
@@ -142,7 +151,7 @@ public static partial class Program
 
     /// <summary>OutfitWearSafeLocked's hook, after the plan and before any change: on an android -> human change, the body veil on and baked.
     /// Returns the run (the caller takes the veil off after the change, whatever happens), or null: no veil.</summary>
-    static async Task<SwapVeilRun> SwapVeilOnIfWanted(string outfit, SwapPlan plan)
+    static async Task<SwapVeilRun> SwapVeilOnIfWanted(string outfit, SwapPlan plan, SwapVeilCtl ctl = null)
     {
         var id = SwapVeilItem(); bool androidBody = AndroidWorn();
         bool loginVeil = loginVeilOffAt == DateTime.MaxValue || LoginVeilWorn(LoginVeilItem());
@@ -150,6 +159,29 @@ public static partial class Program
         if (!want) { if (androidBody || IsAndroidOutfit(currentOutfit)) Log("swap-veil", $"outfit '{outfit}': no swap veil ({why})"); return null; }
         var run = new SwapVeilRun { Id = id, T0 = DateTime.Now, Outfit = outfit, SimAtOn = simAttCof,
             Targets = plan.Items.Where(i => i is InventoryObject || i is InventoryAttachment).Select(i => (i.UUID, i.Name)).ToList(), Attach = plan.Attach.ToList(), Detach = plan.Detach.ToList() };
+        // GAL-26: human -> android (the worn LaraX body is BOM, hidden by the body veil; the new Kay mesh is not): prepare the veil, put it on later
+        List<string> wornNow; try { wornNow = WornPrims().Select(p => p.Properties?.Name ?? "").ToList(); } catch { wornNow = new(); }
+        var dir = BodySwapDirection(wornNow, plan.Items.Select(i => i.Name));
+        if (ctl != null && dir == BodySwapDir.HumanToAndroid)
+        {
+            try
+            {
+                using var pc = new CancellationTokenSource();
+                var pit = await FetchItemRO(id, pc.Token);
+                if (pit is InventoryWearable pw && pw.WearableType == WearableType.Alpha && SwapVeil.IsBodyVeilName(pit.Name))
+                {
+                    run.Item = pit;
+                    var pcof = await CofFolder(pc.Token); run.CofId = pcof?.UUID ?? UUID.Zero;
+                    ctl.Deferred = run;
+                    Log("swap-veil", $"outfit '{outfit}': swap veil '{pit.Name}' prepared; it goes on once the new android body family is worn (human -> android)");
+                    return run;   // its id keeps the veil out of this change's layer removal and keeps the phased order
+                }
+                Log("swap-veil", $"WARNING outfit '{outfit}': swap veil {id} not usable ({(pit == null ? "not found" : $"'{pit.Name}'")}); changing without a veil");
+            }
+            catch (Exception ex) { Log("swap-veil", $"veil prepare failed for '{outfit}': {ex.GetBaseException().Message}; changing without a veil"); }
+            return null;
+        }
+        if (ctl != null) ctl.Early = run;
         try
         {
             using var cts = new CancellationTokenSource(Jitter.Of(15000));
@@ -174,6 +206,30 @@ public static partial class Program
             if (!run.Added) { swapVeilRun = null; run.Done = true; return null; }
         }
         return run;
+    }
+
+    /// <summary>GAL-26: put a prepared (deferred) swap veil on now, and wait for the sim's appearance that bakes it (event-driven, capped by
+    /// OnConfirmMaxSec). Sets run.Added. Never throws.</summary>
+    static async Task SwapVeilPutOn(SwapVeilRun run, string why)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            var it = run.Item;
+            run.T0 = DateTime.Now;
+            run.SimAtOn = simAttCof; swapVeilRun = run; SwapVeilWatchSeen(run);
+            run.Added = true;
+            if (!LoginVeilWorn(run.Id)) client.Appearance.AddToOutfit(new List<InventoryItem> { it }, false);
+            var add = await CofLinksOnBatch(new List<InventoryItem> { it }, null, "swap veil on", cts.Token);
+            var bake = await RebakeNow("swap veil on");
+            bool conf = await SimPace.Until(() => LoginVeil.BakeConfirmed(run.SimAtOn, simAttCof), (int)(SwapVeil.OnConfirmMaxSec * 1000));
+            Log("swap-veil", $"veil '{it.Name}' on ({why}): {add}; {bake}; " + (conf ? $"sim appearance COF v{run.SimAtOn} -> v{simAttCof} at +{(DateTime.Now - run.T0).TotalSeconds:F1} s"
+                : $"no sim appearance for a newer COF than v{run.SimAtOn} in {SwapVeil.OnConfirmMaxSec:F0} s (going on)"));
+        }
+        catch (Exception ex)
+        {
+            Log("swap-veil", $"veil on failed ({why}): {ex.GetBaseException().Message}" + (run.Added ? "; it comes off after the change anyway" : ""));
+        }
     }
 
     /// <summary>While the veil is on: when each outfit object is first seen worn (seconds since veil-on), for the silent-garment timeout.</summary>

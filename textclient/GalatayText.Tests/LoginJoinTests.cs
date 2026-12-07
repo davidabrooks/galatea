@@ -78,6 +78,53 @@ public class LoginJoinTests
         var g = Program.LoginJoinGoal(new Vector3(230.2f, 60.7f, 29.1f), new Vector3(228.2f, 76.2f, 29.1f), false, UUID.Zero, new Program.HomeSeatInfo[0], new[] { Bed });
         Assert.Equal("follow", g.Kind);
     }
+    // ---- 2026-12-06 17:03 (David on the bed at <218.3,72.8>): the stand_spot was 1.17 m from him and the walk overshot to 0.6 m ----
+    static readonly Vector3 Dec6Me = new(220.6f, 74.4f, 28.9f), Dec6Him = new(218.3f, 72.8f, 29.1f), Dec6Spot = new(219.3f, 73.4f, 28.9f);
+    static float H(Vector3 a, Vector3 b) => System.MathF.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+    [Fact] public void SeatStandSpotCloserThanTheFollowDistance_IsNotUsed()
+    {
+        Assert.True(H(Dec6Spot, Dec6Him) < 1.5f);                                           // the logged spot: 1.17 m
+        var g = Program.LoginJoinGoal(Dec6Me, Dec6Him, true, BedId, new[] { BedSeat(Dec6Spot) }, new[] { Bed }, null, Program.LoginMinFromDavidM);
+        Assert.Equal("spot", g.Kind);
+        Assert.True(H(g.To.Value, Dec6Him) >= 1.5f - 0.01f);
+        Assert.Null(Program.InFurnitureMargin(g.To.Value, new[] { Bed }, 0.35f));
+    }
+    [Fact] public void FarEnoughStandSpot_IsStillPreferred()
+    {
+        var spot = new Vector3(218.32f, 75.2f, 29.0f);                                      // 2.4 m from OnBed
+        var g = Program.LoginJoinGoal(Spawn, OnBed, true, BedId, new[] { BedSeat(spot) }, new[] { Bed }, null, Program.LoginMinFromDavidM);
+        Assert.True(System.Math.Abs(g.To.Value.X - spot.X) + System.Math.Abs(g.To.Value.Y - spot.Y) < 0.01f);
+    }
+    [Fact] public void EveryRingSpot_IsAtLeastTheFollowDistanceFromHim()
+    {
+        foreach (var r in Program.LoginRingRadii(1.5f)) Assert.True(r >= 1.5f);
+        Assert.Equal(1.5f, Program.LoginRingRadii(1.5f)[0]);
+        Assert.Equal(1.2f, Program.LoginRingRadii(0f)[0]);                                  // other callers (PoseHover's clear-floor ring) keep the old ring
+        for (int k = 0; k < 8; k++)
+        {
+            var him = new Vector3(215.9f + k * 0.1f, 74.8f, 29.1f);
+            var g = Program.LoginJoinGoal(Spawn, him, true, UUID.Zero, new Program.HomeSeatInfo[0], new[] { Bed }, null, 1.5f);
+            if (g.To is Vector3 to) Assert.True(H(to, him) >= 1.5f - 0.01f);
+        }
+    }
+    [Fact] public void AutopilotIsAimedShortOfTheSpot_SoTheOvershootLandsOnIt()
+    {
+        var aim = Program.LoginAimShort(Dec6Me, Dec6Spot).Value;
+        Assert.Equal(H(Dec6Me, Dec6Spot) - Program.LoginStopShortM, H(Dec6Me, aim), 2);    // 0.7 m before the spot, on the approach line
+        Assert.True(H(aim, Dec6Him) > H(Dec6Spot, Dec6Him));                                // aimed farther from him than the spot
+        Assert.Null(Program.LoginAimShort(Dec6Me, new Vector3(220.3f, 74.4f, 28.9f)));      // spot within the allowance: no walk
+    }
+    [Fact] public void FinishingCloserThanTheFollowDistance_BacksOffToAClearSpotAtLeastThatFar()
+    {
+        var closeMe = new Vector3(218.8f, 73.2f, 28.9f);                                    // the logged finish: 0.6 m from him
+        Assert.True(Program.LoginTooClose(H(closeMe, Dec6Him)));
+        Assert.False(Program.LoginTooClose(1.5f)); Assert.False(Program.LoginTooClose(1.48f)); Assert.True(Program.LoginTooClose(1.2f));
+        var back = Program.LoginBackOffSpot(closeMe, Dec6Him, 1.5f, new[] { Bed }).Value;
+        Assert.True(H(back, Dec6Him) >= 1.5f);
+        Assert.Null(Program.InFurnitureMargin(back, new[] { Bed }, 0.35f));
+        for (float t = 0; t <= 1; t += 0.02f) Assert.Null(Program.InFurnitureMargin(closeMe + (back - closeMe) * t, new[] { Bed }, 0.1f));
+        Assert.Null(Program.LoginBackOffSpot(closeMe, Dec6Him, 1.5f, new[] { Bed }, (x, y) => true));   // walled in: stay put
+    }
     [Fact] public void PlacementTextForTheFurnitureWalk()
     {
         var t = Program.LoginPlacementText(new Program.LoginPlacement(4.7f, "spot-walked", 2.4f));

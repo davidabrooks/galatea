@@ -106,6 +106,7 @@ public static partial class Program
     /// WalkStopHoldMs and released (a newer stop takes over the release).</summary>
     static void WalkStopNow(string why)
     {
+        NoteOwnWalk();   // the momentum after my own stop is not a collar pull (LeashPull.cs)
         try
         {
             if (serverPilotOn)
@@ -217,7 +218,7 @@ public static partial class Program
         IdlePoseExitBeforeMove("walk");   // IdlePose.cs: STOP the pose / AO ground sit first
         Utils.LongToUInts(client.Network.CurrentSim.Handle, out var rx, out var ry);
         client.Self.AutoPilot(p.X + (double)rx, p.Y + (double)ry, p.Z);
-        serverPilotOn = true;
+        serverPilotOn = true; NoteOwnWalk();
         if (xline.Active && client.Network.CurrentSim?.Name == xline.To) XMark("autopilot_reissued");   // Crossing.cs timeline
     }
 

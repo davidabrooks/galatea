@@ -370,7 +370,10 @@ public static partial class Program
                     // survives the removal comes straight back (16:59 'Jiyoo tubetop')
                     case SwapStep.CofLinksOff: sb.AppendLine("  " + await CofLinksOffBatch(detach.Concat(removeIds).Concat(replacedBody), "outfit swap", ct)); break;
                     case SwapStep.CofLinksOn:
-                        var descs = LayerLinkDescs(addCloth.OfType<InventoryWearable>().Select(w => (w.UUID, w.WearableType)), wornLayersAfterRemoval);
+                        // layer order (LayerOrder.cs): new links take the saved outfit's own order numbers when it has them
+                        var outfitLayerRefs = (await LayerLinksOf(folder.UUID, ct)).Select(o => o.Item2).ToList();
+                        var cofLayerRefs = cofF == null ? new List<LayerRef>() : (await LayerLinksOf(cofF.UUID, ct)).Select(o => o.Item2).ToList();
+                        var descs = NewLayerDescs(addCloth.OfType<InventoryWearable>().Select(w => (w.UUID, w.WearableType)), wornLayersAfterRemoval, outfitLayerRefs, cofLayerRefs);
                         sb.AppendLine("  " + await CofLinksOnBatch(addCloth, descs, "outfit swap", ct));
                         break;
                     case SwapStep.RebakeNow:
@@ -454,6 +457,9 @@ public static partial class Program
             // a layer linked only now missed the bake already requested: ask for one more so the sim (and the library) wear it
             if ((addCloth.Count > 0 || tBody.Count > 0) && cofSync.Contains("added links"))
                 try { await client.Appearance.RequestSetAppearance(true); sb.AppendLine("  rebake requested (new COF links)"); } catch (Exception ex) { Log("outfit", "rebake: " + ex.Message); }
+            // layer order (LayerOrder.cs, Dec 7 14:28 PT neck fix hidden under the body skin): check the COF layer order
+            // against the saved outfit and rewrite wrong order numbers before reporting the outfit worn
+            sb.AppendLine("  " + await CheckLayerOrder(folder, $"outfit '{folder.Name}'", ct));
             RememberNamedOutfit(folder.Name);
             Log("outfit", $"wore outfit '{folder.Name}' safely: {detach.Count} off, {attach.Count} on, {removeCloth.Count} layers off, {addCloth.Count} layers on, {tBody.Count} body parts");
             return $"wearing outfit '{folder.Name}' ({detach.Count} off, {attach.Count} on, {removeCloth.Count}/{addCloth.Count} layers off/on)\n" + sb.ToString().TrimEnd();

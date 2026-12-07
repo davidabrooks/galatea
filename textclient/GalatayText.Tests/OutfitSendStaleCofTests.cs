@@ -57,4 +57,30 @@ public class OutfitSendStaleCofTests
         busy = false;
         Assert.False(s.OutfitSendBusy());
     }
+
+    [Fact]
+    public void TheLibraryHasTheLocalOutfitSendHooks()
+    {
+        // 2026-12-06: upstream #218 sends only the delta and has no settings; libremetaverse-outfit-send-local.patch adds ours back
+        var s = new AgentSettings();
+        Assert.True(s.SendOutfitAfterBake);
+        Assert.True(s.OutfitSendDetachUnlisted);      // upstream default: detach what the COF doesn't list
+        Assert.Equal(0, s.OutfitSendSkipAttachedSettleMs);
+        Assert.Null(s.OutfitSendExclude);
+        Assert.Null(s.OutfitSendRank);
+    }
+}
+
+public class OutfitResendModeTests
+{
+    [Theory]
+    [InlineData(null, "add-missing")]
+    [InlineData("", "add-missing")]
+    [InlineData("add-missing", "add-missing")]
+    [InlineData(" Off ", "off")]
+    [InlineData("delta", "delta")]
+    [InlineData("legacy", "add-missing")]    // detach-all is gone from the library
+    [InlineData("dedupe", "add-missing")]
+    [InlineData("nonsense", "add-missing")]
+    public void ModeFromTheEnvironment(string? value, string mode) => Assert.Equal(mode, Program.OutfitResendMode(value));
 }

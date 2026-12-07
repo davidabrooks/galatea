@@ -1,24 +1,29 @@
 diff --git a/LibreMetaverse/Appearance/AppearanceManager.cs b/LibreMetaverse/Appearance/AppearanceManager.cs
-index 7b77e235..58ffdb8c 100644
+index b2902757..dd4549e6 100644
 --- a/LibreMetaverse/Appearance/AppearanceManager.cs
 +++ b/LibreMetaverse/Appearance/AppearanceManager.cs
-@@ -2752,6 +2752,8 @@ namespace LibreMetaverse
-                 skipped = blocks.Count(b => have.Contains(b.ItemID));
-                 blocks = blocks.Where(b => !have.Contains(b.ItemID)).ToList();
-             }
-+            var rank = Client.Settings.Agent.OutfitSendRank;
-+            if (rank != null) blocks = blocks.OrderBy(b => rank(Utils.BytesToString(b.Name))).ToList();   // stable: same rank keeps COF order
-             Logger.Info($"Outfit send: {blocks.Count} attachment(s) to add ({dupes} duplicate(s) removed, {skipped} already attached skipped, kept off: {(excluded.Count == 0 ? "none" : string.Join("; ", excluded))}): " +
-                 string.Join("; ", blocks.Select(b => Utils.BytesToString(b.Name))) + $"; FirstDetachAll={Client.Settings.Agent.OutfitSendDetachAll}", Client);
-             if (blocks.Count == 0 && !Client.Settings.Agent.OutfitSendDetachAll) return;
+@@ -3030,6 +3030,13 @@ namespace LibreMetaverse
+             var excluded = excl == null ? new List<string>()
+                 : delta.ToAttach.Where(b => excl(b.ItemID, Utils.BytesToString(b.Name))).Select(b => Utils.BytesToString(b.Name)).ToList();
+             if (excl != null) delta.ToAttach.RemoveAll(b => excl(b.ItemID, Utils.BytesToString(b.Name)));
++            var rank = agent.OutfitSendRank;
++            if (rank != null)
++            {
++                var ordered = delta.ToAttach.OrderBy(b => rank(Utils.BytesToString(b.Name))).ToList();   // stable: same rank keeps COF order
++                delta.ToAttach.Clear();
++                delta.ToAttach.AddRange(ordered);
++            }
+             int keptOn = 0;
+             if (!agent.OutfitSendDetachUnlisted)
+             {
 diff --git a/LibreMetaverse/Settings/AgentSettings.cs b/LibreMetaverse/Settings/AgentSettings.cs
-index 118103c0..bd6347bf 100644
+index 60b3b087..a97d0055 100644
 --- a/LibreMetaverse/Settings/AgentSettings.cs
 +++ b/LibreMetaverse/Settings/AgentSettings.cs
-@@ -15,6 +15,9 @@ namespace LibreMetaverse
-         public int OutfitSendSkipAttachedSettleMs = 0;
-         /// <summary>(galatay 2026-09-26) COF objects (item id, name) never to (re)attach in the outfit send, e.g. the Firestorm LSL Bridge.</summary>
-         public System.Func<UUID, string, bool>? OutfitSendExclude = null;
+@@ -20,6 +20,9 @@ namespace LibreMetaverse
+         /// <summary>(galatay 2026-11-09) True while the app is changing the outfit (e.g. its wardrobe lock is held). After the settle
+         /// wait the outfit send waits until it is false (at most about OutfitSendSkipAttachedSettleMs more), then re-reads the COF.</summary>
+         public System.Func<bool>? OutfitSendBusy = null;
 +        /// <summary>(galatay 2026-10-27) Order of the objects in the outfit send: lower rank first (stable), so the body that covers the
 +        /// system avatar is requested before accessories. null = COF order.</summary>
 +        public System.Func<string, int>? OutfitSendRank = null;

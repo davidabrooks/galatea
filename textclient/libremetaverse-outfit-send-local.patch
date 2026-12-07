@@ -1,0 +1,197 @@
+diff --git a/LibreMetaverse/Appearance/AppearanceManager.cs b/LibreMetaverse/Appearance/AppearanceManager.cs
+index 27371f18..b2902757 100644
+--- a/LibreMetaverse/Appearance/AppearanceManager.cs
++++ b/LibreMetaverse/Appearance/AppearanceManager.cs
+@@ -29,6 +29,7 @@ using System;
+ using System.Collections.Concurrent;
+ using System.Collections.Frozen;
+ using System.Collections.Generic;
++using System.Diagnostics;
+ using System.Threading;
+ using System.Linq;
+ using System.Net.Http;
+@@ -2803,6 +2804,86 @@ namespace LibreMetaverse
+             };
+         }
+ 
++        /// <summary>(galatay 2026-11-09) The item ids of the outfit-send blocks that are still in the current COF read
++        /// (<paramref name="cofItemIds"/>: link ids and their targets). Pure; used after the add-missing settle wait.</summary>
++        public static HashSet<UUID> OutfitSendStillLinked(IEnumerable<UUID> blockItemIds, ISet<UUID> cofItemIds)
++            => new HashSet<UUID>(blockItemIds.Where(cofItemIds.Contains));
++
++        static bool SafeBusy(Func<bool> busy) { try { return busy(); } catch { return false; } }
++
++        /// <summary>(galatay 2026-12-06) <paramref name="ms"/> scaled by a random factor in [1 - spread, 1 + spread]: no fixed timers</summary>
++        static TimeSpan Jittered(double ms, double spread)
++        {
++            double r;
++            lock (OutfitJitterRng) r = OutfitJitterRng.NextDouble();
++            return TimeSpan.FromMilliseconds(ms * (1 - spread + 2 * spread * r));
++        }
++        static readonly Random OutfitJitterRng = new Random();
++
++        /// <summary>(galatay 2026-12-06) Waits until our attachments stop arriving: at least one is on and no new one has
++        /// arrived for a quiet spell of about 4 s, or about <paramref name="maxMs"/> in all. Woken by object updates for our
++        /// attachments instead of polling; both spans are jittered. A quiet spell with nothing on means 'not arrived yet'.</summary>
++        async Task WaitForOwnAttachmentsToSettleAsync(int maxMs, CancellationToken cancellationToken)
++        {
++            var quiet = Jittered(4000, 0.15);
++            var limit = Jittered(maxMs, 0.1);
++            using var arrived = new SemaphoreSlim(0);
++            void OnUpdate(object? sender, PrimEventArgs e)
++            {
++                // only arrivals: a scripted attachment that keeps updating (HUD text, colors) must not hold the send back
++                if (!e.IsNew || !Client.Self.IsSelfIn(e.Simulator, e.Prim.ParentID)) return;
++                try { arrived.Release(); } catch (ObjectDisposedException) { } catch (SemaphoreFullException) { }
++            }
++            Client.Objects.ObjectUpdate += OnUpdate;
++            try
++            {
++                var sw = Stopwatch.StartNew();
++                while (sw.Elapsed < limit)
++                {
++                    var left = limit - sw.Elapsed;
++                    if (await arrived.WaitAsync(left < quiet ? left : quiet, cancellationToken).ConfigureAwait(false))
++                    {
++                        while (arrived.Wait(0)) { }   // one wake per burst; the quiet spell starts again
++                        continue;
++                    }
++                    if (AttachedItemIdsInCurrentSim().Count > 0) return;
++                }
++                Logger.Info($"Outfit send: attachments still arriving after {(int)limit.TotalMilliseconds} ms; sending the delta now", Client);
++            }
++            finally
++            {
++                Client.Objects.ObjectUpdate -= OnUpdate;
++            }
++        }
++
++        /// <summary>(galatay 2026-11-09) A fresh read of the COF (server fetch): every link id and its resolved target id; null if it fails.</summary>
++        async Task<HashSet<UUID>?> CurrentOutfitItemIdsAsync(CancellationToken cancellationToken)
++        {
++            try
++            {
++                var cof = await GetCurrentOutfitFolderAsync(cancellationToken).ConfigureAwait(false);
++                if (cof == null) return null;
++                List<InventoryBase>? contents;
++                using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
++                {
++                    cts.CancelAfter(Jittered(30000, 0.1));
++                    contents = await Client.Inventory.FolderContentsAsync(cof.UUID, cof.OwnerID, true, true,
++                        InventorySortOrder.ByDate, cts.Token, true).ConfigureAwait(false);
++                }
++                if (contents == null) return null;
++                var ids = new HashSet<UUID>();
++                foreach (var b in contents)
++                {
++                    if (b == null) continue;
++                    ids.Add(b.UUID);
++                    if (b is InventoryItem it) ids.Add(it.ResolvedItemID);
++                }
++                return ids;
++            }
++            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return null; }
++            catch (Exception ex) { Logger.Warn("COF re-read failed: " + ex.Message, Client); return null; }
++        }
++
+         /// <summary>
+         /// Async-first implementation to send the Current Outfit folder to the current simulator.
+         /// </summary>
+@@ -2909,7 +2990,55 @@ namespace LibreMetaverse
+                 }
+             }
+ 
++            // (galatay) local hooks around the upstream delta, see Settings.Agent.OutfitSend*
++            var agent = Client.Settings.Agent;
++            int unlinked = 0;
++            var settleMs = agent.OutfitSendSkipAttachedSettleMs;
++            if (settleMs > 0)
++            {
++                await WaitForOwnAttachmentsToSettleAsync(settleMs, cancellationToken).ConfigureAwait(false);
++                // (galatay 2026-11-09) the COF above was read BEFORE the settle wait. An outfit change in that window (the login
++                // daily outfit took the bikini off at 14:15:14 while this pass held a COF read from the same moment) left removed
++                // items in 'blocks', and they were re-attached under the new outfit. Wait while the app says it is changing the
++                // outfit, then read the COF again and only send items that are still linked in it.
++                var busy = agent.OutfitSendBusy;
++                if (busy != null)
++                {
++                    var busyLimit = Jittered(settleMs, 0.1);
++                    var sw = Stopwatch.StartNew();
++                    while (SafeBusy(busy) && sw.Elapsed < busyLimit)
++                        await Task.Delay(Jittered(500, 0.2), cancellationToken).ConfigureAwait(false);
++                    if (SafeBusy(busy)) Logger.Info($"Outfit send: the outfit is still changing after {(int)busyLimit.TotalMilliseconds} ms; sending only what the COF links now", Client);
++                }
++                var fresh = await CurrentOutfitItemIdsAsync(cancellationToken).ConfigureAwait(false);
++                if (fresh == null)
++                {
++                    Logger.Warn("Outfit send (add-missing): could not re-read the 'Current Outfit' folder after the settle wait; nothing sent (a stale COF could re-attach removed items)", Client);
++                    return;
++                }
++                var keep = OutfitSendStillLinked(blocks.Select(b => b.ItemID), fresh);
++                var gone = blocks.Where(b => !keep.Contains(b.ItemID)).Select(b => Utils.BytesToString(b.Name)).Distinct().ToList();
++                unlinked = gone.Count;
++                if (unlinked > 0)
++                    Logger.Info("Outfit send: dropped (no longer in the COF): " + string.Join("; ", gone), Client);
++                blocks = blocks.Where(b => keep.Contains(b.ItemID)).ToList();
++            }
++
+             var delta = ComputeOutfitDelta(blocks);
++
++            var excl = agent.OutfitSendExclude;
++            var excluded = excl == null ? new List<string>()
++                : delta.ToAttach.Where(b => excl(b.ItemID, Utils.BytesToString(b.Name))).Select(b => Utils.BytesToString(b.Name)).ToList();
++            if (excl != null) delta.ToAttach.RemoveAll(b => excl(b.ItemID, Utils.BytesToString(b.Name)));
++            int keptOn = 0;
++            if (!agent.OutfitSendDetachUnlisted)
++            {
++                keptOn = delta.ToDetach.Count;
++                delta.ToDetach.Clear();
++            }
++            Logger.Info($"Outfit send: {delta.ToAttach.Count} attachment(s) to add, {delta.ToDetach.Count} to detach " +
++                $"({unlinked} no longer in the COF dropped, {keptOn} not in the COF left on, kept off: {(excluded.Count == 0 ? "none" : string.Join("; ", excluded))}): " +
++                string.Join("; ", delta.ToAttach.Select(b => Utils.BytesToString(b.Name))), Client);
+             if (delta.IsEmpty)
+             {
+                 // What's attached already matches the folder. Send nothing: an empty RezMultipleAttachmentsFromInv
+@@ -3649,7 +3778,14 @@ namespace LibreMetaverse
+                                 shouldSend = v > _lastSentOutfitCOFVersion;
+                                 if (shouldSend) _lastSentOutfitCOFVersion = v;
+                             }
+-                            if (shouldSend)
++                            // (galatay) Client is a readonly non-null field; the ?. on Client?.Network above makes the analyzer think otherwise
++                            var galatayAgent = Client!.Settings.Agent;
++                            if (shouldSend && !galatayAgent.SendOutfitAfterBake)
++                                Logger.Info($"Outfit send after server bake SKIPPED (Settings.Agent.SendOutfitAfterBake=false, COF v{_lastSentOutfitCOFVersion}); sim attachments left as they are", Client);
++                            else if (shouldSend && galatayAgent.OutfitSendSkipAttachedSettleMs > 0)
++                                // settle wait inside: run detached so a later appearance pass cannot cancel it half-way
++                                _ = Task.Run(async () => { try { await SendOutfitToCurrentSimulatorAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception ex) { Logger.Warn("Outfit send (add-missing) failed: " + ex.Message, Client); } });
++                            else if (shouldSend)
+                                 await SendOutfitToCurrentSimulatorAsync(cancellationToken).ConfigureAwait(false);
+                             else
+                                 Logger.Debug($"Skipping duplicate outfit send (already sent for COF v{_lastSentOutfitCOFVersion})", Client);
+diff --git a/LibreMetaverse/Settings/AgentSettings.cs b/LibreMetaverse/Settings/AgentSettings.cs
+index 4eb6e0b2..60b3b087 100644
+--- a/LibreMetaverse/Settings/AgentSettings.cs
++++ b/LibreMetaverse/Settings/AgentSettings.cs
+@@ -5,6 +5,21 @@ namespace LibreMetaverse
+         public bool SendUpdates = true;
+         public bool SendUpdatesRegularly = true;
+         public bool SendAppearance = true;
++        /// <summary>(galatay 2026-09-26) After a server bake, bring the sim's attachments in line with the COF (the outfit delta).
++        /// false = never (leave the sim's attachments exactly as they are).</summary>
++        public bool SendOutfitAfterBake = true;
++        /// <summary>(galatay 2026-12-06) The outfit send also detaches attached objects the COF doesn't list (upstream default).
++        /// false = only add what's missing: the text client attaches HUDs, hand poses and the like without COF links.</summary>
++        public bool OutfitSendDetachUnlisted = true;
++        /// <summary>(galatay 2026-09-26) Before the outfit send, wait until our attachments stop arriving (at most about this
++        /// many ms), so objects the sim is still restoring aren't requested again. Woken by object updates, with jitter. 0 = no wait.</summary>
++        public int OutfitSendSkipAttachedSettleMs = 0;
++        /// <summary>(galatay 2026-09-26) COF objects (item id, name) never to (re)attach in the outfit send, e.g. the Firestorm LSL Bridge.
++        /// They still count as listed, so they're never detached for being missing from the COF.</summary>
++        public System.Func<UUID, string, bool>? OutfitSendExclude = null;
++        /// <summary>(galatay 2026-11-09) True while the app is changing the outfit (e.g. its wardrobe lock is held). After the settle
++        /// wait the outfit send waits until it is false (at most about OutfitSendSkipAttachedSettleMs more), then re-reads the COF.</summary>
++        public System.Func<bool>? OutfitSendBusy = null;
+         public bool SendThrottle = true;
+         public bool DisableUpdateDuplicateCheck = true;
+         public bool MultipleSims = false;

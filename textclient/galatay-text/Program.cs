@@ -331,9 +331,13 @@ public static partial class Program
         // dedupe = re-send each COF object once, never detach-all; add-missing = dedupe + only objects not yet attached; legacy = old library behaviour (detach-all + every object twice)
         // 13:00: 'off' left the bracelet + earrings (2nd/3rd object on RightHand) off: the sim only restores one object per point,
         // so the default is now 'add-missing': wait for attachments to settle, then add only COF objects not attached, no detach-all
-        var outfitMode = Env("GT_OUTFIT_RESEND", "add-missing").Trim().ToLowerInvariant();
+        // 2026-12-06 (LibreMetaverse #218 rework): the library now always sends only the delta after a bake (attach what the COF
+        // lists and isn't on, detach what's on and the COF doesn't list, never detach-all). 'delta' = that upstream behaviour;
+        // 'add-missing' keeps our settle wait and never detaches (we attach HUDs, hand poses etc. without COF links);
+        // 'dedupe' and 'legacy' are gone (no detach-all any more) and fall back to add-missing.
+        var outfitMode = OutfitResendMode(Env("GT_OUTFIT_RESEND", "add-missing"));
         client.Settings.Agent.SendOutfitAfterBake = outfitMode != "off";
-        client.Settings.Agent.OutfitSendDetachAll = outfitMode == "legacy";
+        client.Settings.Agent.OutfitSendDetachUnlisted = outfitMode == "delta";
         client.Settings.Agent.OutfitSendSkipAttachedSettleMs = outfitMode == "add-missing" ? 15000 : 0;
         // 13:03 (David): the Firestorm LSL Bridge is only for Firestorm (which re-adds it itself): never re-attach it from the text client.
         // The COF link stays as it is. Comma-separated name prefixes, GT_OUTFIT_KEEP_OFF.
@@ -343,7 +347,7 @@ public static partial class Program
         client.Settings.Agent.OutfitSendRank = OutfitSendRank;
         client.Settings.Agent.OutfitSendBusy = OutfitChanging;   // Wardrobe.cs: never re-add from a COF read taken while an outfit change was running   // LoginStart.cs: body / head / hands first, accessories and HUDs last
         Log("appearance", $"login outfit send keeps off: {string.Join(", ", keepOff)}");
-        Log("appearance", $"login outfit re-send mode: {outfitMode} (SendOutfitAfterBake={client.Settings.Agent.SendOutfitAfterBake}, detach-all={client.Settings.Agent.OutfitSendDetachAll})");
+        Log("appearance", $"login outfit re-send mode: {outfitMode} (SendOutfitAfterBake={client.Settings.Agent.SendOutfitAfterBake}, detach-unlisted={client.Settings.Agent.OutfitSendDetachUnlisted})");
         client.Throttle.Wind = 0; client.Throttle.Cloud = 0;
         client.Throttle.Land = 200000; client.Throttle.Task = 1338000; // task = object updates; LMV max. Warehouse 21 (2026-10-05): 1000 -> 1338 kbps took 49 -> 89 objects/s
         client.Throttle.Texture = 50000; client.Throttle.Asset = 100000;

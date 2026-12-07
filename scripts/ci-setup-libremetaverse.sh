@@ -4,6 +4,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TC="$ROOT/textclient"
 DEST="$TC/src-libremetaverse"
+# 2026-12-06: outfit-send.patch is now the reworked #218 (Cinder's review): after a server bake the library diffs what's
+# attached against the COF and sends only the delta (attach missing, detach unlisted, nothing when they match; no
+# FirstDetachAll, no settings). Our hooks moved to outfit-send-local.patch (SendOutfitAfterBake, OutfitSendExclude,
+# OutfitSendDetachUnlisted, event-driven settle wait, OutfitSendBusy + COF re-read; replaces outfit-send-recheck.patch);
+# outfit-order.patch (OutfitSendRank) now applies after it.
 # 2026-11-29: v3.5.0 6296280e (release tag = master; 7 commits past cf64363a). GridClient.Dispose()
 # now disposes AssetManager (new IDisposable: unregisters transfer callbacks, disposes HttpDownloads
 # and a disposable Cache) plus Avatars, Directory, Environment, Estate, Friends, Grid, Groups,
@@ -49,8 +54,8 @@ apply() {
 }
 apply "$TC/libremetaverse-outfit-send.patch"
 apply "$TC/libremetaverse-multisim.patch"       # 2026-10-06: neighbor regions; 2026-11-23 (3ee812f5): fast hand-over and ForgetSelfIn are upstream (#217/#216); kept: her local id on crossing (newest entry, terse self-heal, older copies dropped), ForgetSelfIn also at connect + 3 s after, crossing timeline stamps
-apply "$TC/libremetaverse-outfit-order.patch"     # 2026-10-27: Settings.Agent.OutfitSendRank (outfit send: body first)
-apply "$TC/libremetaverse-outfit-send-recheck.patch"   # 2026-11-09: add-missing outfit send re-reads the COF after the settle wait and waits out an outfit change (stale COF re-attached the removed bikini)
+apply "$TC/libremetaverse-outfit-send-local.patch"   # 2026-12-06: our hooks on the #218 delta: after-bake toggle, keep-off list, never detach unlisted, settle wait (event-driven, jittered), wait out an outfit change + re-read the COF (2026-11-09: stale COF re-attached the removed bikini)
+apply "$TC/libremetaverse-outfit-order.patch"     # 2026-10-27: Settings.Agent.OutfitSendRank (outfit send: body first); 2026-12-06: orders the delta's attach list
 apply "$TC/libremetaverse-utf8stringinterpolation.patch"    # 2026-11-09: overrides live in LibreMetaverse.Assets (ZLogger/MessagePack moved there in 3.2.0)
 apply "$TC/libremetaverse-system-io-hashing.patch"
 apply "$TC/libremetaverse-stringtools.patch"               # 2026-11-08: transitive override Microsoft.NET.StringTools 18.11.0 (MessagePack floor 17.11.4)

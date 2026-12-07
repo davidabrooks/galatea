@@ -12,6 +12,21 @@ public class LeashFalsePullTests
         Assert.False(P.OwnMoveOrCoast(false, Now, Now.AddSeconds(-10)));
         Assert.True(P.OwnMoveOrCoast(true, Now, DateTime.MinValue));
     }
+    // 2026-12-06 17:03: the login placement walk (server autopilot, no control flags) read as "PULL toward David ... no own movement"
+    [Fact] public void ClientDrivenWalkIsOwnMovement_AutopilotOrLoginPlacement()
+    {
+        Assert.True(P.OwnWalkRunning(true, false));
+        Assert.True(P.OwnWalkRunning(false, true));
+        Assert.False(P.OwnWalkRunning(false, false));
+        var me = new LibreMetaverse.Vector3(220.6f, 74.4f, 28.9f); var david = new[] { (LibreMetaverse.UUID.Random(), new LibreMetaverse.Vector3(218.3f, 72.8f, 29.1f)) };
+        var vel = new LibreMetaverse.Vector3(-2.6f, -1.8f, 0);                              // 3.2 m/s straight at him: a pull if it were not my own walk
+        Assert.NotNull(P.LeashPullToward(me, vel, david, false));
+        Assert.Null(P.LeashPullToward(me, vel, david, P.OwnMoveOrCoast(P.OwnWalkRunning(true, false), Now, DateTime.MinValue)));
+    }
+    [Fact] public void MyOwnWalkStopCoastsForAFewSeconds()
+    {
+        Assert.True(P.OwnMoveOrCoast(false, Now, Now.AddSeconds(-1)));                      // a walk leg/stop just now (NoteOwnWalk)
+    }
     [Fact] public void PullWithoutCollarEvidenceIsNoLeash()
     {
         Assert.False(P.PullLeashHasEvidence(Now, DateTime.MinValue));      // the 15:48 case: no chain, no collar text

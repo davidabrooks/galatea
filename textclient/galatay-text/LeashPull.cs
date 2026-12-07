@@ -33,6 +33,12 @@ public static partial class Program
     // pure (tested): a leash inferred from a pull alone ends when no pull and no collar evidence for a while
     internal static bool PullLeashStale(string how, DateTime now, DateTime lastPull, DateTime evidenceAt) =>
         (how ?? "").StartsWith("collar pull", StringComparison.Ordinal) && (now - lastPull).TotalSeconds > PullOnlyStaleSec && (now - evidenceAt).TotalSeconds > PullOnlyStaleSec;
+    // 2026-12-06 17:03 (David: "I did not leash you"): the login placement walk drives the server autopilot (no control flags, no route, no follow) and
+    // finished between two 1 s ticks, so its 3 m/s read as a collar pull toward David. A client-driven walk (AutoPilotTo / the walk stop) now marks me as
+    // moving on my own (and the 4 s coast after it); the login placement counts for its whole length.
+    // pure (tested): a client-driven walk is running
+    internal static bool OwnWalkRunning(bool serverAutopilot, bool loginPlacementWalking) => serverAutopilot || loginPlacementWalking;
+    static void NoteOwnWalk() => lastOwnMoveAt = DateTime.Now;
     static int pullTicks; static UUID pullId; internal static DateTime lastPullAt = DateTime.MinValue;
     // pure (tested): a lost particle chain ends the leash only when the collar has not pulled me lately (invisible leash)
     internal static bool LeashChainLossEnds(DateTime now, DateTime lastPull) => (now - lastPull).TotalSeconds > 30;
@@ -46,7 +52,7 @@ public static partial class Program
                 if (!LoggedIn || client.Self.SittingOn != 0) { pullTicks = 0; continue; }
                 var ctl = client.Self.Movement.AgentControls;
                 bool own = (ctl & (uint) (AgentManager.ControlFlags.AGENT_CONTROL_AT_POS | AgentManager.ControlFlags.AGENT_CONTROL_AT_NEG | AgentManager.ControlFlags.AGENT_CONTROL_NUDGE_AT_POS
-                    | AgentManager.ControlFlags.AGENT_CONTROL_LEFT_POS | AgentManager.ControlFlags.AGENT_CONTROL_LEFT_NEG | AgentManager.ControlFlags.AGENT_CONTROL_UP_POS)) != 0 || followId != UUID.Zero || routeState != "idle" || ManualWalkActive;
+                    | AgentManager.ControlFlags.AGENT_CONTROL_LEFT_POS | AgentManager.ControlFlags.AGENT_CONTROL_LEFT_NEG | AgentManager.ControlFlags.AGENT_CONTROL_UP_POS)) != 0 || followId != UUID.Zero || routeState != "idle" || ManualWalkActive || OwnWalkRunning(serverPilotOn, loginWalking);
                 var nowT = DateTime.Now; if (own) lastOwnMoveAt = nowT; own = OwnMoveOrCoast(own, nowT, lastOwnMoveAt);
                 var avs = Avatars().Where(a => a.av != null).Select(a => (a.av.ID, a.av.Position)).ToList();
                 var t = LeashPullToward(client.Self.SimPosition, client.Self.Velocity, avs, own);

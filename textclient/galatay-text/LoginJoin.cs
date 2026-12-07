@@ -80,7 +80,7 @@ public static partial class Program
     // Otherwise a floor spot: the seat's own stand_spot / approach when he is on that seat, else the nearest ring point around him (1.2-3.5 m)
     // that is outside every footprint (+0.35 m body margin) and reachable from me in a straight line that crosses no furniture or wall.
     internal static LoginGoal LoginJoinGoal(Vector3 me, Vector3 him, bool davidSeated, UUID seatRoot, IEnumerable<HomeSeatInfo> seats,
-                                            IReadOnlyList<FurnitureBox> boxes, Func<float, float, bool> blocked = null)
+                                            IReadOnlyList<FurnitureBox> boxes, Func<float, float, bool> blocked = null, float minFromHim = 0f)
     {
         boxes ??= new List<FurnitureBox>(); blocked ??= (_, _) => false;
         bool onFurniture = davidSeated || InFurnitureMargin(him, boxes, ClearBodyMargin) != null;
@@ -89,9 +89,10 @@ public static partial class Program
         var cands = new List<Vector3>();
         var seat = seats?.FirstOrDefault(x => seatRoot != UUID.Zero && x.Id == seatRoot) ?? (onFurniture ? NearestHomeSeat(him, seats) : null);
         var spot = seat?.StandSpot ?? seat?.Approach;
-        if (onFurniture && spot != null) cands.Add(new Vector3(spot.Value.X, spot.Value.Y, me.Z));
+        // 2026-12-06 17:03 (David): the seat's stand_spot lay 1.17 m from him and the walk ended 0.6 m away: no spot closer than minFromHim
+        if (onFurniture && spot != null && HDist(spot.Value, him) >= minFromHim - 0.01f) cands.Add(new Vector3(spot.Value.X, spot.Value.Y, me.Z));
         var ring = new List<(Vector3 c, float score)>();
-        foreach (var r in new[] { 1.2f, 1.6f, 2.0f, 2.5f, 3.0f, 3.5f })
+        foreach (var r in LoginRingRadii(minFromHim))
             for (int k = 0; k < 24; k++)
             {
                 float a = k * MathF.PI / 12; var c = new Vector3(him.X + MathF.Cos(a) * r, him.Y + MathF.Sin(a) * r, me.Z);
@@ -103,6 +104,45 @@ public static partial class Program
                 return new LoginGoal("spot", c, onFurniture ? "he is on furniture" : "furniture beside him or on the way");
         return new LoginGoal("none", null, "no clear floor spot reachable without crossing furniture or a wall");
     }
+
+    // pure (tested): ring radii around him: the old 1.2-3.5 m set, none closer than minFromHim (which then is the first radius)
+    internal static IReadOnlyList<float> LoginRingRadii(float minFromHim)
+    {
+        var r = new List<float>();
+        if (minFromHim > 0f) r.Add(minFromHim);
+        foreach (var x in new[] { 1.2f, 1.6f, 2.0f, 2.5f, 3.0f, 3.5f }) if (x > minFromHim + 0.05f) r.Add(x);
+        return r;
+    }
+
+    // ---- 2026-12-06 17:03 (David): at least the follow distance from him, stop short, never closer ----
+    // The spot walk's arrival is polled every ~0.5 s and the autopilot moves ~3 m/s, so the stop lands past the spot (1.6 m leg: stopped 2.2 m out, 0.6 m
+    // from him). The autopilot is aimed LoginStopShortM before the spot on the approach line, and afterwards a too-close finish backs off to a clear spot.
+    internal const float LoginMinFromDavidM = FollowDistStd, LoginStopShortM = 0.7f, LoginCloseSlackM = 0.05f;   // ponytail: constant overshoot allowance; ceiling = autopilot speed far above ~3 m/s
+    // pure (tested): where to aim the autopilot so its overshoot lands on the spot; null = I am already within the allowance of the spot (no walk needed)
+    internal static Vector3? LoginAimShort(Vector3 me, Vector3 spot, float stopShortM = LoginStopShortM)
+    {
+        float d = HDist(me, spot);
+        if (d <= stopShortM) return null;
+        float k = (d - stopShortM) / d;
+        return new Vector3(me.X + (spot.X - me.X) * k, me.Y + (spot.Y - me.Y) * k, spot.Z);
+    }
+    // pure (tested): finished closer to him than the follow distance?
+    internal static bool LoginTooClose(float distToHim, float minFromHim = LoginMinFromDavidM) => distToHim < minFromHim - LoginCloseSlackM;
+    // pure (tested): the clear floor spot to back off to: on the line from him through me first, then fanned around him, all at minFromHim + 0.1 m,
+    // outside every footprint (+ body margin), off walls, with a straight line from me that crosses no furniture or wall; null = none
+    internal static Vector3? LoginBackOffSpot(Vector3 me, Vector3 him, float minFromHim, IReadOnlyList<FurnitureBox> boxes, Func<float, float, bool> blocked = null)
+    {
+        boxes ??= new List<FurnitureBox>(); blocked ??= (_, _) => false;
+        float a0 = MathF.Atan2(me.Y - him.Y, me.X - him.X), r = minFromHim + 0.1f;
+        for (int k = 0; k < 24; k++)
+        {
+            float a = a0 + ((k + 1) / 2) * (k % 2 == 1 ? 1 : -1) * MathF.PI / 12;
+            var c = new Vector3(him.X + MathF.Cos(a) * r, him.Y + MathF.Sin(a) * r, me.Z);
+            if (InFurnitureMargin(c, boxes, ClearBodyMargin) == null && !blocked(c.X, c.Y) && ClearLine(me, c, boxes, blocked)) return c;
+        }
+        return null;
+    }
+    static volatile bool loginWalking;   // the whole login placement walk (LeashPull.cs: my own walk, not a collar pull)
 
     static (int worn, int near) LoginLoadCounts(Vector3 me)
     {
@@ -145,16 +185,34 @@ public static partial class Program
         return "logged out";
     }
 
-    static async Task<string> LoginWalkToSpot(Vector3 goal)
+    // after the placement walk: never finish closer to him than the follow distance. Waits for me to settle (no fixed timer), and if too close backs off
+    // to a clear floor spot (LoginBackOffSpot); returns his horizontal distance now (fallback = lastKnown when he is out of view)
+    static async Task<float> LoginKeepDistance(IReadOnlyList<FurnitureBox> boxes, Func<float, float, bool> blocked, float lastKnown)
     {
+        await SimPace.Until(() => new Vector2(client.Self.Velocity.X, client.Self.Velocity.Y).Length() <= WalkSettledSpeedMps, 2000);
+        var dv = Avatars().FirstOrDefault(a => a.av != null && a.av.ID == DavidId);
+        if (dv.av == null || dv.pos == Vector3.Zero) return lastKnown;
+        float d = HDist(client.Self.SimPosition, dv.pos);
+        if (!LoginTooClose(d)) return d;
+        var back = LoginBackOffSpot(client.Self.SimPosition, dv.pos, LoginMinFromDavidM, boxes, blocked);
+        Log("login", $"placement: finished {d:F1} m from David, closer than {LoginMinFromDavidM:F1} m: {(back is Vector3 b ? "backing off to " + P3(b) : "no clear spot to back off to, staying")}");
+        if (back is Vector3 bs) await LoginWalkToSpot(bs, stopShort: false);
+        dv = Avatars().FirstOrDefault(a => a.av != null && a.av.ID == DavidId);
+        return dv.av != null && dv.pos != Vector3.Zero ? HDist(client.Self.SimPosition, dv.pos) : d;
+    }
+
+    static async Task<string> LoginWalkToSpot(Vector3 goal, bool stopShort = true)
+    {
+        var aim = stopShort ? LoginAimShort(client.Self.SimPosition, goal) : goal;
+        if (aim == null) return null;   // already within the stop-short allowance of the spot
         using var cts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromSeconds(40)));
         var t1 = DateTime.Now; var best = new System.Collections.Generic.List<(DateTime t, float d)>();
-        var walk = WalkLeg(goal, 0.6f, "login join", cts.Token, navMode: true);
+        var walk = WalkLeg(aim.Value, 0.6f, "login join", cts.Token, navMode: true);
         string why = null;
         while (!walk.IsCompleted && LoggedIn)
         {
             await Task.Delay(Jitter.Of(500));
-            best.Add((DateTime.Now, HDist(client.Self.SimPosition, goal)));
+            best.Add((DateTime.Now, HDist(client.Self.SimPosition, aim.Value)));
             if (LoginJoinStalled(best.Select(b => ((DateTime.Now - b.t).TotalSeconds, b.d)).ToList()))
             { why = $"approach blocked (no progress in {LoginStallS:F0} s): stopping, staying put"; cts.Cancel(); break; }
         }
@@ -199,21 +257,22 @@ public static partial class Program
             uint par = dav2.av.ParentID; var rootId = UUID.Zero;
             if (par != 0 && sim2 != null && sim2.ObjectsPrimitives.TryGetValue(par, out var pp) && pp != null)
             { if (pp.ParentID != 0 && sim2.ObjectsPrimitives.TryGetValue(pp.ParentID, out var rp) && rp != null) pp = rp; rootId = pp.ID; }
-            var goal = LoginJoinGoal(me2, dav2.pos, par != 0, rootId, LoadHomeSeats(), boxes, blocked);
+            var goal = LoginJoinGoal(me2, dav2.pos, par != 0, rootId, LoadHomeSeats(), boxes, blocked, LoginMinFromDavidM);
             Log("login", $"placement: {goal.Kind} ({goal.Why}){(goal.To is Vector3 gt ? $" -> {P3(gt)}" : "")}; David {P3(dav2.pos)}{(par != 0 ? $" on seat {(rootId == UUID.Zero ? "(prim unknown)" : rootId.ToString())}" : "")}, me {P3(me2)}, {d0:F1} m");
             float d = d0;
             if (goal.Kind == "none") { loginPlacement = new(spawn, "no-route", d0); return; }
+            loginWalking = true;
             if (goal.Kind == "spot")
             {
                 var fail = await LoginWalkToSpot(goal.To.Value);
-                var dv = Avatars().FirstOrDefault(a => a.av != null && a.av.ID == DavidId); d = dv.av != null ? dv.dist : d0;
+                d = await LoginKeepDistance(boxes, blocked, d0);
                 if (fail != null) Log("login", $"placement: {fail} ({HDist(client.Self.SimPosition, goal.To.Value):F1} m from the spot)");
                 loginPlacement = new(spawn, fail == null ? "spot-walked" : "walk-failed", d);
                 Log("login", $"placement: {(fail == null ? "beside the furniture, on the floor" : "could not reach the spot")}, {d:F1} m from David");
                 return;
             }
             Log("login", $"placement: walking over to David ({d0:F1} m){(leash != null ? " (leashed: walking myself, not dragged)" : "")}");
-            followDistThis = 1.2f; followName = DavidName; followId = DavidId;
+            followDistThis = LoginMinFromDavidM; followName = DavidName; followId = DavidId;
             var t1 = DateTime.Now; var best = new System.Collections.Generic.List<(DateTime t, float d)>();
             while ((DateTime.Now - t1).TotalSeconds < 40 && LoggedIn)
             {
@@ -226,10 +285,11 @@ public static partial class Program
                 { Log("login", $"placement: approach blocked (no progress in {LoginStallS:F0} s, {d:F1} m): stopping, staying put"); break; }
             }
             if (followId == DavidId) { followId = UUID.Zero; followDistThis = null; try { client.Self.AutoPilotCancel(); } catch { } }
+            d = await LoginKeepDistance(boxes, blocked, d);
             loginPlacement = new(spawn, d <= LoginJoinWithin ? "walked" : "walk-failed", d);
             Log("login", $"placement: {(d <= LoginJoinWithin ? "beside" : "could not reach")} David, {d:F1} m");
         }
         catch (Exception ex) { Log("login", "placement: " + ex.GetBaseException().Message); }
-        finally { loginJoinDone.TrySetResult(true); }
+        finally { loginWalking = false; loginJoinDone.TrySetResult(true); }
     }
 }

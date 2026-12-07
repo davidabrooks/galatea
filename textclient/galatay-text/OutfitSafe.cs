@@ -274,26 +274,43 @@ public static partial class Program
             var wornLayersAfterRemoval = cur.Where(w => !removeIds.Contains(w.ItemID)).Select(w => (w.ItemID, w.WearableType)).ToList();
             var t0 = DateTime.Now;
 
-            foreach (var step in OutfitSwapOrder(detach.Count, removeCloth.Count, tBody.Count, addCloth.Count, attach.Count, offFirst))
+            // under the swap veil the swap runs in phases (RedressFast.OutfitSwapOrder): other old pieces, skin/shape + bake, new body family on,
+            // old body family off, the rest on, old hair and eyes off last
+            var phases = offFirst ? PlanVeiledSwap(detach.Select(d => (d, worn.FirstOrDefault(w => w.Item == d)?.Name ?? "")).ToList(),
+                                                   attach.Select(a => (a, objs.FirstOrDefault(o => o.UUID == a)?.Name ?? "")).ToList()) : null;
+            string NameOf(UUID id) => worn.FirstOrDefault(w => w.Item == id)?.Name ?? objs.FirstOrDefault(o => o.UUID == id)?.Name ?? id.ToString();
+            foreach (var step in OutfitSwapOrder(detach.Count, removeCloth.Count, tBody.Count, addCloth.Count, attach.Count, offFirst,
+                         phases?.AttachCover.Count ?? 0, phases?.DetachCover.Count ?? 0, phases?.DetachLate.Count ?? 0))
                 switch (step)
                 {
-                    case SwapStep.DetachAll: // old attachments off AFTER the new ones went on (never undressed if interrupted); under the swap veil the old mesh body FIRST
+                    case SwapStep.DetachAll: // old attachments off AFTER the new ones went on (never undressed if interrupted); under the swap veil only the old "other" pieces
+                    case SwapStep.DetachCover:
                     case SwapStep.DetachRest:
-                        if (attach.Count > 0 && (!offFirst || step == SwapStep.DetachRest)) await UntilWorn(attach, 8000, ct);   // ends when they rez (SimPace: event-driven, server-paced)
-                        var (bodyOff, restOff) = offFirst ? SplitVeiledDetach(detach.Select(d => (d, worn.FirstOrDefault(w => w.Item == d)?.Name ?? "")).ToList()) : (detach, new List<UUID>());
-                        var offNow = step == SwapStep.DetachAll ? bodyOff : restOff;
-                        foreach (var id in offNow)
                         {
-                            var nm = worn.FirstOrDefault(w => w.Item == id)?.Name ?? id.ToString();
-                            var r = DetachItem(id, "outfit swap");
-                            sb.AppendLine($"  off: '{nm}'");
-                            Log("outfit", $"swap '{folder.Name}': detach '{nm}' {id}: {r}");
+                            // each phase waits for what must be on first: cover off only once the new cover is worn, old hair/eyes only once all new pieces are
+                            var needOn = !offFirst ? attach : step == SwapStep.DetachCover ? phases.AttachCover : step == SwapStep.DetachRest ? attach : new List<UUID>();
+                            if (needOn.Count > 0) await UntilWorn(needOn, 8000, ct);   // ends when they rez (SimPace: event-driven, server-paced)
+                            var offNow = !offFirst ? detach : step == SwapStep.DetachAll ? phases.DetachOther : step == SwapStep.DetachCover ? phases.DetachCover : phases.DetachLate;
+                            foreach (var id in offNow)
+                            {
+                                var nm = NameOf(id);
+                                var r = DetachItem(id, "outfit swap");
+                                sb.AppendLine($"  off: '{nm}'");
+                                Log("outfit", $"swap '{folder.Name}': detach '{nm}' {id}: {r}");
+                            }
+                            if (offFirst && offNow.Count > 0)
+                            {
+                                var td = DateTime.Now; bool gone = await UntilNotWorn(offNow, 8000, ct);   // ends on the detaches themselves; deadline follows server speed
+                                var left = gone ? "" : $"; still worn: {string.Join(", ", offNow.Where(d => WornPrims().Any(p => AttachItemId(p) == d)).Select(d => "'" + NameOf(d) + "'"))}";
+                                Log("outfit", $"swap '{folder.Name}' (veil on): {step} ({offNow.Count}): {(gone ? "all gone" : "NOT all gone")} after {(DateTime.Now - td).TotalSeconds:F1} s{left}: {string.Join(", ", offNow.Select(NameOf))}");
+                            }
                         }
-                        if (offFirst && step == SwapStep.DetachAll && offNow.Count > 0)
+                        break;
+                    case SwapStep.AttachCover: // veil on: the NEW body family on while the old one is still on, so the head never floats without a body
                         {
-                            var td = DateTime.Now; bool gone = await UntilNotWorn(offNow, 8000, ct);   // ends on the detaches themselves; deadline follows server speed
-                            var left = gone ? "" : $"; still worn: {string.Join(", ", offNow.Where(d => WornPrims().Any(p => AttachItemId(p) == d)).Select(d => "'" + (worn.FirstOrDefault(w => w.Item == d)?.Name ?? d.ToString()) + "'"))}";
-                            Log("outfit", $"swap '{folder.Name}' (veil on): old body pieces off first ({offNow.Count}): {(gone ? "all gone" : "NOT all gone")} after {(DateTime.Now - td).TotalSeconds:F1} s{left}; new attachments go on after the bake, the other {restOff.Count} old ones after them");
+                            foreach (var id in phases.AttachCover) { var it = objs.First(o => o.UUID == id); client.Appearance.Attach(it, AttachmentPoint.Default, false); sb.AppendLine($"  on: '{it.Name}'"); }
+                            var tc = DateTime.Now; bool coverOn = await WaitWorn(phases.AttachCover, 8000, ct);
+                            Log("outfit", $"swap '{folder.Name}' (veil on): new body family {(coverOn ? "all worn" : "NOT all seen")} after {(DateTime.Now - tc).TotalSeconds:F1} s: {string.Join(", ", phases.AttachCover.Select(NameOf))}");
                         }
                         break;
                     case SwapStep.LayersOff:
@@ -312,10 +329,19 @@ public static partial class Program
                         var descs = LayerLinkDescs(addCloth.OfType<InventoryWearable>().Select(w => (w.UUID, w.WearableType)), wornLayersAfterRemoval);
                         sb.AppendLine("  " + await CofLinksOnBatch(addCloth, descs, "outfit swap", ct));
                         break;
-                    case SwapStep.RebakeNow: sb.AppendLine($"  {await RebakeNow($"outfit '{folder.Name}'")} at +{(DateTime.Now - t0).TotalSeconds:F1} s"); break;
-                    case SwapStep.AttachAll: // ADD, never replace. The mesh body first and on its own, then its add-on, head, hair, clothing (SwapAttachOrder)
+                    case SwapStep.RebakeNow:
+                        sb.AppendLine($"  {await RebakeNow($"outfit '{folder.Name}'")} at +{(DateTime.Now - t0).TotalSeconds:F1} s");
+                        if (offFirst)
+                        {   // the new skin/shape is baked (head included) before the old body family comes off; ends on the sim's appearance for this COF, deadline follows server speed
+                            var cofNow = CofVersionNow(cofF?.UUID ?? UUID.Zero); var tk = DateTime.Now;
+                            bool baked = cofNow > 0 && await SimPace.Until(() => simAttCof >= cofNow, 6000, ct);
+                            Log("outfit", $"swap '{folder.Name}' (veil on): sim bake for COF v{cofNow} {(baked ? "confirmed" : "not confirmed (going on)")} after {(DateTime.Now - tk).TotalSeconds:F1} s");
+                        }
+                        break;
+                    case SwapStep.AttachAll: // ADD, never replace. The mesh body first and on its own, then its add-on, head, hair, clothing (SwapAttachOrder); under the veil only what the cover phase did not put on
                         {
-                            var (firstOn, restOn) = SwapAttachOrder(attach.Select(a => (a, objs.FirstOrDefault(o => o.UUID == a)?.Name ?? "")).ToList());
+                            var todo = offFirst ? phases.AttachRest : attach;
+                            var (firstOn, restOn) = SwapAttachOrder(todo.Select(a => (a, objs.FirstOrDefault(o => o.UUID == a)?.Name ?? "")).ToList());
                             foreach (var id in firstOn) { var it = objs.First(o => o.UUID == id); client.Appearance.Attach(it, AttachmentPoint.Default, false); sb.AppendLine($"  on: '{it.Name}'"); }
                             if (firstOn.Count > 0)
                             {

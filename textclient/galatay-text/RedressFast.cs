@@ -57,33 +57,44 @@ public static partial class Program
     }
 
     // ---- outfit wear order ----------------------------------------------------------------------------------------
-    internal enum SwapStep { DetachAll, LayersOff, BodyOn, LayersOn, CofLinksOff, CofLinksOn, RebakeNow, AttachAll, DetachRest }
+    internal enum SwapStep { DetachAll, LayersOff, BodyOn, LayersOn, CofLinksOff, CofLinksOn, RebakeNow, AttachAll, DetachRest, AttachCover, DetachCover }
 
     // Pure: the order of an outfit wear (the bikini on/off included). Old attachments all detached at once, layer changes
     // sent together, COF links removed / added in one batch each, the bake right away; new attachments only after that
     // (and after the short pause that keeps a new hair from landing on the old one).
     // 2026-10-12 16:13 (beach swap interrupted by a 96 s freeze left her naked): put the NEW things on first, then take
     // the old ones off, so an interrupted swap leaves her wearing both outfits, never nothing.
-    // 2026-12-06 (GAL-23, David t3734u/t3745u: "your human clothes appeared before you put the veil over your robot body"): on an
-    // android -> human change the swap veil is a SYSTEM body alpha, so it hides the system avatar but never the Kay mesh. Log 21:45:14-16:
-    // top, jeans and Petite add-on rezzed at :14, the LaraX body at :16, the Kay pieces only went at :16. offFirst (veil on) turns the order
-    // round: the old mesh body pieces come off first (the veil hides the bare system body meanwhile), then the new body parts and layers,
-    // the COF and the bake, then the new attachments (mesh body first, see SwapAttachOrder), and last the rest of the old attachments
-    // (hair, eyes, headphones: off only once the new ones are on, so the head is never bald; see SplitVeiledDetach).
-    internal static List<SwapStep> OutfitSwapOrder(int detach, int layersOff, int bodyParts, int layersOn, int attach, bool offFirst = false)
+    // 2026-12-06 (GAL-23, David t3734u/t3745u: "your human clothes appeared before you put the veil over your robot body"): the swap veil is a
+    // SYSTEM body alpha: it hides the system avatar and BOM skin on the LaraX body, never mesh with its own textures (Kay body and head pieces,
+    // clothes). offFirst (veil on, either direction) therefore runs in phases, so the mesh that is NOT hidden never shows next to the mesh
+    // that goes away and the head never floats without a body (2026-12-07 10:37-10:38 test, GAL-23 follow-up):
+    //   1 DetachAll    old "other" pieces (clothes, jewellery, shoes, HUD-less extras): the LaraX clothes must not sit on the Kay body
+    //   2 LayersOff, BodyOn (new shape/skin), CofLinksOff (old links), LayersOn, CofLinksOn, RebakeNow: the human/android skin is baked before
+    //     anything else changes, so the head (BOM) shows the new skin early
+    //   3 AttachCover  the NEW mesh body family on (body, add-on, skeleton, hands, feet, Kay HP): hidden by the veil when BOM, else visible,
+    //                  while the OLD body is still on, so the head always has a body
+    //   4 DetachCover  the OLD body family off (Kay body/hands/feet/headphones/HP, or the LaraX body and add-on)
+    //   5 AttachAll    the rest of the new outfit (hair, eyes, clothes, ...)
+    //   6 DetachRest   old hair, eyes and head pieces last: eyes and hair are swapped, never missing
+    // coverOn / coverOff / lateOff say how many of attach / detach belong to phases 3, 4 and 6; without them (and without offFirst) the order is
+    // the one from before: new things on, old things off.
+    internal static List<SwapStep> OutfitSwapOrder(int detach, int layersOff, int bodyParts, int layersOn, int attach, bool offFirst = false,
+        int coverOn = 0, int coverOff = 0, int lateOff = 0)
     {
         var s = new List<SwapStep>();
         if (offFirst)
         {
-            if (detach > 0) s.Add(SwapStep.DetachAll);
+            if (detach - coverOff - lateOff > 0) s.Add(SwapStep.DetachAll);
             if (layersOff > 0) s.Add(SwapStep.LayersOff);
             if (bodyParts > 0) s.Add(SwapStep.BodyOn);
             if (detach > 0 || layersOff > 0 || bodyParts > 0) s.Add(SwapStep.CofLinksOff);
             if (layersOn > 0) s.Add(SwapStep.LayersOn);
             if (layersOn > 0) s.Add(SwapStep.CofLinksOn);
             if (layersOff > 0 || layersOn > 0 || bodyParts > 0) s.Add(SwapStep.RebakeNow);
-            if (attach > 0) s.Add(SwapStep.AttachAll);
-            if (detach > 0) s.Add(SwapStep.DetachRest);
+            if (coverOn > 0) s.Add(SwapStep.AttachCover);
+            if (coverOff > 0) s.Add(SwapStep.DetachCover);
+            if (attach - coverOn > 0) s.Add(SwapStep.AttachAll);
+            if (lateOff > 0) s.Add(SwapStep.DetachRest);
             return s;
         }
         if (bodyParts > 0) s.Add(SwapStep.BodyOn);
@@ -112,12 +123,36 @@ public static partial class Program
         return r == 0 ? 4 : r + 1;                                                                // 'Body' in a garment name is no body
     }
 
-    // Pure (tested): under the swap veil, which old attachments come off FIRST (the old mesh body family: Kay / CALISTA / LaraX pieces) and
-    // which only after the new attachments are on (everything else).
-    internal static (List<UUID> first, List<UUID> rest) SplitVeiledDetach(IReadOnlyList<(UUID id, string name)> detach)
+    static readonly System.Text.RegularExpressions.Regex SwapEyesRx = new(@"eyes?\b|lel evox|teeth|gums", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    static readonly System.Text.RegularExpressions.Regex KayHpRx = new(@"^\s*Kay\s+HP\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    internal enum SwapClass { Other, Cover, Late }
+
+    /// <summary>Pure (tested): which swap phase an attachment belongs to. Cover = a mesh body family piece (Kay / CALISTA / LaraX body and add-on,
+    /// Kay HP), Late = hair, head, eyes, teeth (swapped last so they are never missing), Other = everything else (clothes, jewellery, shoes).
+    /// HUDs are Other.</summary>
+    internal static SwapClass ClassifySwap(string name)
     {
-        var d = detach ?? Array.Empty<(UUID, string)>();
-        return (d.Where(x => BodyFamily(x.name) != null).Select(x => x.id).ToList(), d.Where(x => BodyFamily(x.name) == null).Select(x => x.id).ToList());
+        var n = name ?? "";
+        if (OutfitSendRank(n) == 8) return SwapClass.Other;
+        if (OutfitGroup(n) is "hair" or "head" || SwapEyesRx.IsMatch(n)) return SwapClass.Late;
+        if (BodyFamily(n) != null || KayHpRx.IsMatch(n)) return SwapClass.Cover;
+        return SwapClass.Other;
+    }
+
+    internal sealed record SwapPhases(List<UUID> DetachOther, List<UUID> DetachCover, List<UUID> DetachLate, List<UUID> AttachCover, List<UUID> AttachRest);
+
+    /// <summary>Pure (tested): the veil's phases for a planned swap (see OutfitSwapOrder). Cover attaches come out body first.</summary>
+    internal static SwapPhases PlanVeiledSwap(IReadOnlyList<(UUID id, string name)> detach, IReadOnlyList<(UUID id, string name)> attach)
+    {
+        var d = detach ?? Array.Empty<(UUID, string)>(); var a = attach ?? Array.Empty<(UUID, string)>();
+        var cover = a.Where(x => ClassifySwap(x.name) == SwapClass.Cover).ToList();
+        var rest = a.Where(x => ClassifySwap(x.name) != SwapClass.Cover).ToList();
+        var (cf, cr) = SwapAttachOrder(cover); var (rf, rr) = SwapAttachOrder(rest);
+        return new SwapPhases(
+            d.Where(x => ClassifySwap(x.name) == SwapClass.Other).Select(x => x.id).ToList(),
+            d.Where(x => ClassifySwap(x.name) == SwapClass.Cover).Select(x => x.id).ToList(),
+            d.Where(x => ClassifySwap(x.name) == SwapClass.Late).Select(x => x.id).ToList(),
+            cf.Concat(cr).ToList(), rf.Concat(rr).ToList());
     }
 
     internal static (List<UUID> first, List<UUID> rest) SwapAttachOrder(IReadOnlyList<(UUID id, string name)> attach)

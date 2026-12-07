@@ -13,29 +13,64 @@ public class Gal23SwapTests
     static UUID U(int n) => new($"00000000-0000-0000-0000-{n:D12}");
 
     [Fact]
-    public void Under_the_swap_veil_the_old_mesh_comes_off_before_anything_new_goes_on()
+    public void Under_the_swap_veil_the_swap_runs_in_phases_with_the_head_never_bodiless()
     {
-        var o = OutfitSwapOrder(detach: 15, layersOff: 2, bodyParts: 4, layersOn: 6, attach: 8, offFirst: true);
-        Assert.Equal(SwapStep.DetachAll, o[0]);
-        Assert.Equal(SwapStep.DetachRest, o[^1]);                                      // hair, eyes etc. off only after the new ones are on
-        Assert.Equal(SwapStep.AttachAll, o[^2]);
-        Assert.True(o.IndexOf(SwapStep.BodyOn) < o.IndexOf(SwapStep.CofLinksOff));      // old body-part links go after the new parts are on
-        Assert.True(o.IndexOf(SwapStep.CofLinksOff) < o.IndexOf(SwapStep.RebakeNow));   // and before the bake: never two shapes baked
-        Assert.True(o.IndexOf(SwapStep.CofLinksOn) < o.IndexOf(SwapStep.RebakeNow));
-        Assert.True(o.IndexOf(SwapStep.RebakeNow) < o.IndexOf(SwapStep.AttachAll));
-        Assert.Equal(o.Count, o.Distinct().Count());
+        var o = OutfitSwapOrder(detach: 15, layersOff: 2, bodyParts: 4, layersOn: 6, attach: 8, offFirst: true, coverOn: 4, coverOff: 5, lateOff: 3);
+        Assert.Equal(new[]
+        {
+            SwapStep.DetachAll, SwapStep.LayersOff, SwapStep.BodyOn, SwapStep.CofLinksOff, SwapStep.LayersOn, SwapStep.CofLinksOn, SwapStep.RebakeNow,
+            SwapStep.AttachCover, SwapStep.DetachCover, SwapStep.AttachAll, SwapStep.DetachRest,
+        }, o);
+        Assert.True(o.IndexOf(SwapStep.AttachCover) < o.IndexOf(SwapStep.DetachCover));   // the new body family is on before the old one goes: no floating head
+        Assert.True(o.IndexOf(SwapStep.RebakeNow) < o.IndexOf(SwapStep.AttachCover));     // the new skin is baked before any Kay piece rezzes
+        Assert.Equal(SwapStep.DetachRest, o[^1]);                                          // old hair and eyes last
     }
 
     [Fact]
-    public void Under_the_veil_only_the_old_body_pieces_come_off_first()
+    public void Human_to_android_clothes_come_off_the_body_before_the_Kay_pieces_go_on()
     {
-        var (first, rest) = SplitVeiledDetach(new List<(UUID, string)>
+        var o = OutfitSwapOrder(detach: 6, layersOff: 0, bodyParts: 2, layersOn: 0, attach: 9, offFirst: true, coverOn: 7, coverOff: 2, lateOff: 1);
+        Assert.True(o.IndexOf(SwapStep.DetachAll) < o.IndexOf(SwapStep.AttachCover));
+        Assert.DoesNotContain(SwapStep.LayersOff, o);
+        Assert.Equal(1, o.Count(x => x == SwapStep.AttachAll));
+    }
+
+    [Fact]
+    public void Phases_with_nothing_to_do_are_left_out()
+    {
+        var o = OutfitSwapOrder(detach: 5, layersOff: 0, bodyParts: 0, layersOn: 0, attach: 4, offFirst: true, coverOn: 4, coverOff: 5, lateOff: 0);
+        Assert.Equal(new[] { SwapStep.CofLinksOff, SwapStep.AttachCover, SwapStep.DetachCover }, o);   // nothing 'other', nothing late, nothing besides the cover to attach
+    }
+
+    [Fact]
+    public void Swap_classes_cover_late_and_other()
+    {
+        foreach (var n in new[] { "MISAKI -Kay Body", "MISAKI -Kay HandL", "MISAKI -Kay 3.0 Skeleton", "Kay HP", "MISAKI -Kay Headphones", "Maitreya Mesh Body - LaraX V1.1", "Maitreya Mesh Body - LaraX Petite Add-on V1.1", "CALISTA body" })
+            Assert.Equal(SwapClass.Cover, ClassifySwap(n));
+        foreach (var n in new[] { "CALISTA hair long (chrome cap)", "Cyber_Eyes(mech) L", "Cyber_Eyes(mech) R", "/ EYES / lel evox 4.0", "DOUX - Oasis Hairstyle [M/Long]" })
+            Assert.Equal(SwapClass.Late, ClassifySwap(n));
+        foreach (var n in new[] { "[ARTi'S] Strapless Top - Lara PetiteX", "TETRA Bodysuit - LaraX Petite", "Maitreya Mesh Body - LaraX HUD V1.1", "Heol earrings" })
+            Assert.Equal(SwapClass.Other, ClassifySwap(n));
+    }
+
+    [Fact]
+    public void Android_to_human_plan_Kay_head_pieces_leave_with_the_body_and_hair_and_eyes_last()
+    {
+        var p = PlanVeiledSwap(new List<(UUID, string)>
         {
             (U(1), "MISAKI -Kay Body"), (U(2), "MISAKI -Kay HandL"), (U(3), "MISAKI -Kay 3.0 Skeleton"), (U(4), "CALISTA hair long (chrome cap)"),
-            (U(5), "Cyber_Eyes(mech) L"), (U(6), "Kay HP"),
+            (U(5), "Cyber_Eyes(mech) L"), (U(6), "Kay HP"), (U(7), "MISAKI -Kay Headphones"), (U(8), "Heol earrings"),
+        }, new List<(UUID, string)>
+        {
+            (U(21), "[ARTi'S] Strapless Top - Lara PetiteX"), (U(22), "Maitreya Mesh Body - LaraX Petite Add-on V1.1"), (U(23), "DOUX - Oasis Hairstyle [M/Long]"),
+            (U(24), "Maitreya Mesh Body - LaraX V1.1"), (U(25), "/ EYES / lel evox 4.0"),
         });
-        Assert.Equal(new[] { U(1), U(2), U(3) }, first);
-        Assert.Equal(new[] { U(4), U(5), U(6) }, rest);   // no bald head: the old hair goes after the new hair is on
+        Assert.Equal(new[] { U(8) }, p.DetachOther);
+        Assert.Equal(new[] { U(1), U(2), U(3), U(6), U(7) }, p.DetachCover.OrderBy(x => x));   // body, hands, skeleton, HP and headphones together
+        Assert.Equal(new[] { U(4), U(5) }, p.DetachLate);                                       // old hair and eyes after the new ones
+        Assert.Equal(new[] { U(24), U(22) }, p.AttachCover);                                    // body first, then the add-on
+        Assert.Equal(3, p.AttachRest.Count);
+        Assert.True(p.AttachRest.IndexOf(U(23)) < p.AttachRest.IndexOf(U(21)));                 // hair before the top
     }
 
     [Fact]

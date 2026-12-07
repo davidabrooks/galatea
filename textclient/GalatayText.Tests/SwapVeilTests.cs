@@ -19,10 +19,18 @@ public class SwapVeilTests
         Assert.True(SwapVeil.Wanted(true, null, "TETRA Chill T-Shirt", Human, true, false).veil);
     }
 
+    [Fact] public void HumanToAndroidGetsTheVeilToo()
+    {
+        var (v, why) = SwapVeil.Wanted(false, "TETRA Chill T-Shirt", "Android Base", Android, true, false);
+        Assert.True(v); Assert.Contains("human -> android", why);
+        Assert.True(SwapVeil.Wanted(false, null, "Robot spare", Android, true, false).veil);                            // an android body family counts, whatever the outfit is called
+        Assert.False(SwapVeil.Wanted(false, "TETRA Chill T-Shirt", "Android Base", Android, false, false).veil);        // no veil item
+        Assert.False(SwapVeil.Wanted(false, "TETRA Chill T-Shirt", "Android Base", Android, true, true).veil);          // login veil on
+    }
+
     [Fact] public void OtherSwapsGetNoVeil()
     {
         Assert.False(SwapVeil.Wanted(false, "TETRA Chill T-Shirt", "Valentine Dress", Human, true, false).veil);        // human -> human
-        Assert.False(SwapVeil.Wanted(false, "TETRA Chill T-Shirt", "Android Base", Android, true, false).veil);         // human -> android
         Assert.False(SwapVeil.Wanted(true, "Android", "Android Base", Android, true, false).veil);                      // android -> android
         Assert.False(SwapVeil.Wanted(true, "Android", "Robot spare", Android, true, false).veil);                       // android body, other name
         Assert.False(SwapVeil.Wanted(true, "Android", "Hat only", new[] { "Straw hat" }, true, false).veil);            // keeps the current body

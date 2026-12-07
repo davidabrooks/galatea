@@ -37,16 +37,23 @@ internal static class SwapVeil
     /// <summary>Pure (tested): only a body-only veil may be the swap veil (never the full-avatar login veil: eyes, teeth and hair would float).</summary>
     internal static bool IsBodyVeilName(string name) => name is LoginVeilAsset.SwapName or LegacyBodyVeilName;
 
-    /// <summary>Pure (tested): does this outfit change get the swap veil? Only android -> human: she is in an android body (or an Android*
-    /// outfit), the target is not an Android* outfit, and it brings a human mesh body (a body swap happens). Human -> human, human -> android,
-    /// android -> android and outfits that keep the current body: no veil. Never while the login veil is on.</summary>
+    /// <summary>Pure (tested): does this outfit change get the swap veil? A body swap in EITHER direction: android -> human (she is in an android
+    /// body or an Android* outfit, the target is not an Android* outfit and brings a human mesh body) and human -> android (she is not in an
+    /// android body, the target is an Android* outfit or brings an android body family; GAL-23 2026-12-07: the Kay pieces rezzed on top of
+    /// the human BOM skin). Human -> human, android -> android and outfits that keep the current body: no veil. Never while the login veil is on.</summary>
     internal static (bool veil, string why) Wanted(bool androidBodyWorn, string currentOutfit, string targetOutfit, IEnumerable<string> targetItemNames,
         bool veilConfigured, bool loginVeilActive)
     {
         bool androidNow = androidBodyWorn || Program.IsAndroidOutfit(currentOutfit);
-        if (!androidNow) return (false, "not in an android body");
-        if (Program.IsAndroidOutfit(targetOutfit)) return (false, $"'{targetOutfit}' is an android outfit");
         var fams = (targetItemNames ?? Enumerable.Empty<string>()).Select(Program.BodyFamily).Where(f => f != null).ToHashSet();
+        if (!androidNow)
+        {
+            if (!Program.IsAndroidOutfit(targetOutfit) && !fams.Any(Program.IsAndroidFamily)) return (false, "not in an android body");
+            if (!veilConfigured) return (false, "no swap veil configured");
+            if (loginVeilActive) return (false, "the login veil is on");
+            return (true, $"human -> android ('{targetOutfit}')");
+        }
+        if (Program.IsAndroidOutfit(targetOutfit)) return (false, $"'{targetOutfit}' is an android outfit");
         if (fams.Any(Program.IsAndroidFamily)) return (false, $"'{targetOutfit}' brings an android body");
         if (fams.Count == 0) return (false, $"'{targetOutfit}' has no mesh body (the current body stays)");
         if (!veilConfigured) return (false, "no swap veil configured");

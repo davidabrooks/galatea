@@ -57,7 +57,7 @@ public static partial class Program
     }
 
     // ---- outfit wear order ----------------------------------------------------------------------------------------
-    internal enum SwapStep { DetachAll, LayersOff, BodyOn, LayersOn, CofLinksOff, CofLinksOn, RebakeNow, AttachAll, DetachRest, AttachCover, DetachCover }
+    internal enum SwapStep { DetachAll, LayersOff, BodyOn, LayersOn, CofLinksOff, CofLinksOn, BodyLinksOn, RebakeNow, AttachAll, DetachRest, AttachCover, DetachCover, VeilOn }
 
     // Pure: the order of an outfit wear (the bikini on/off included). Old attachments all detached at once, layer changes
     // sent together, COF links removed / added in one batch each, the bake right away; new attachments only after that
@@ -79,7 +79,7 @@ public static partial class Program
     // coverOn / coverOff / lateOff say how many of attach / detach belong to phases 3, 4 and 6; without them (and without offFirst) the order is
     // the one from before: new things on, old things off.
     internal static List<SwapStep> OutfitSwapOrder(int detach, int layersOff, int bodyParts, int layersOn, int attach, bool offFirst = false,
-        int coverOn = 0, int coverOff = 0, int lateOff = 0)
+        int coverOn = 0, int coverOff = 0, int lateOff = 0, bool veilLate = false)
     {
         var s = new List<SwapStep>();
         if (offFirst)
@@ -90,8 +90,10 @@ public static partial class Program
             if (detach > 0 || layersOff > 0 || bodyParts > 0) s.Add(SwapStep.CofLinksOff);
             if (layersOn > 0) s.Add(SwapStep.LayersOn);
             if (layersOn > 0) s.Add(SwapStep.CofLinksOn);
+            if (bodyParts > 0) s.Add(SwapStep.BodyLinksOn);   // GAL-26: the new shape/skin links go in before this bake (they used to be linked only after the loop)
             if (layersOff > 0 || layersOn > 0 || bodyParts > 0) s.Add(SwapStep.RebakeNow);
             if (coverOn > 0) s.Add(SwapStep.AttachCover);
+            if (veilLate) s.Add(SwapStep.VeilOn);             // GAL-26: human -> android: the body veil only once the new android body is on (it would hide the BOM LaraX body)
             if (coverOff > 0) s.Add(SwapStep.DetachCover);
             if (attach - coverOn > 0) s.Add(SwapStep.AttachAll);
             if (lateOff > 0) s.Add(SwapStep.DetachRest);
@@ -102,9 +104,10 @@ public static partial class Program
         if (attach > 0) s.Add(SwapStep.AttachAll);
         if (detach > 0) s.Add(SwapStep.DetachAll);
         if (layersOff > 0) s.Add(SwapStep.LayersOff);
-        if (detach > 0 || layersOff > 0) s.Add(SwapStep.CofLinksOff);
+        if (detach > 0 || layersOff > 0 || bodyParts > 0) s.Add(SwapStep.CofLinksOff);   // GAL-26: the replaced body-part links too
         if (layersOn > 0) s.Add(SwapStep.CofLinksOn);
-        if (layersOff > 0 || layersOn > 0) s.Add(SwapStep.RebakeNow);
+        if (bodyParts > 0) s.Add(SwapStep.BodyLinksOn);
+        if (layersOff > 0 || layersOn > 0 || bodyParts > 0) s.Add(SwapStep.RebakeNow);
         return s;
     }
 
@@ -153,6 +156,29 @@ public static partial class Program
             d.Where(x => ClassifySwap(x.name) == SwapClass.Cover).Select(x => x.id).ToList(),
             d.Where(x => ClassifySwap(x.name) == SwapClass.Late).Select(x => x.id).ToList(),
             cf.Concat(cr).ToList(), rf.Concat(rr).ToList());
+    }
+
+    // GAL-26 (2026-12-07 14:09-14:11 PT, David t3779u + 14:12: in both directions "you never hid your face, so it was floating by itself and
+    // had the wrong shape until the very end"). Two causes:
+    //  - shape: the early CofLinksOff removed the OLD shape/skin links, but the NEW body-part links were only added after the whole step loop
+    //    ('outfit swap (body parts)' 14:09:39 / 14:11:02), so the early bake (COF v4317 14:09:33, v4361 14:10:58) had NO shape linked.
+    //    Fix: SwapStep.BodyLinksOn right before the early RebakeNow.
+    //  - head: the LeLutka EvoX head is in BOTH outfits and stays on; the swap veil is a body-only system alpha, which hides the BOM LaraX
+    //    body but not the mesh EvoX head nor the Kay mesh. So whenever the veil was on and the Kay pieces were not worn, only the head showed.
+    //    human -> android: veil on 14:09:30, Kay on 14:09:33-37 -> veil only after the new Kay family is worn (SwapStep.VeilOn).
+    //    android -> human: Kay off 14:11:00, veil off 14:11:14 -> the old Kay family comes off only after the veil is off.
+    internal enum BodySwapDir { None, HumanToAndroid, AndroidToHuman }
+
+    /// <summary>Pure (tested): which way a body swap goes, from the body families worn and in the target outfit.</summary>
+    internal static BodySwapDir BodySwapDirection(IEnumerable<string> wornNames, IEnumerable<string> targetNames)
+    {
+        var worn = (wornNames ?? Enumerable.Empty<string>()).Where(n => OutfitSendRank(n) != 8).Select(BodyFamily).Where(f => f != null).ToHashSet();   // the LaraX HUD stays on in android outfits
+        var target = (targetNames ?? Enumerable.Empty<string>()).Select(BodyFamily).Where(f => f != null).ToHashSet();
+        bool wornAndroid = worn.Any(IsAndroidFamily), targetAndroid = target.Any(IsAndroidFamily);
+        bool wornHuman = worn.Contains("larax"), targetHuman = target.Contains("larax");
+        if (wornHuman && targetAndroid && !wornAndroid) return BodySwapDir.HumanToAndroid;
+        if (wornAndroid && targetHuman && !targetAndroid) return BodySwapDir.AndroidToHuman;
+        return BodySwapDir.None;
     }
 
     internal static (List<UUID> first, List<UUID> rest) SwapAttachOrder(IReadOnlyList<(UUID id, string name)> attach)

@@ -140,10 +140,9 @@ public static partial class Program
     internal static async Task<PilotResult> PilotWalkTo((double x, double y) target, float targetZ, float tol, string label, CancellationToken ct,
         bool avoidAvatars = false)
     {
-        await EnsureStandingForWalk(ct);
+        await StandReadyBeforeWalk("pilot", ct);   // WalkStandDoors.cs: idle pose exit awaited in full (was the 8 s sync wait), seat stand-up
         var aoRefuse = await AoGuardBeforeWalk("pilot", ct);
         if (aoRefuse != null) { Log("walk", "REFUSED - " + aoRefuse); walkState = "refused: " + aoRefuse; return PilotResult.Refused; }
-        IdlePoseExitBeforeMove("walk");
         var sim = client.Network.CurrentSim;
         if (sim == null) return PilotResult.RegionLost;
         var t0 = DateTime.Now; double Now() => (DateTime.Now - t0).TotalSeconds;
@@ -172,6 +171,7 @@ public static partial class Program
         }
         try
         {
+            if (sim != null) await DoorsBeforeFirstStep($"pilot {label}", RoamFromGlobal(sim.Handle, target.x, target.y, client.Self.SimPosition.Z), ct);   // WalkStandDoors.cs
             while (true)
             {
                 ct.ThrowIfCancellationRequested();

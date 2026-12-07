@@ -417,7 +417,13 @@ public static partial class Program
                     await Task.Delay(Jitter.Of(50));
                     if (!doorWatch.TryGetValue(d.Id, out var cur) || cur != t0) { Log("door", $"{d.Name} touched again before it read open (first touch {(int)(DateTime.Now - t0).TotalMilliseconds} ms ago)"); return; }
                     var st = DoorState(d);
-                    if (st.known && st.open) { Log("door", $"{d.Name} read open {(int)(DateTime.Now - t0).TotalMilliseconds} ms after the touch ({st.how})"); doorWatch.TryRemove(new KeyValuePair<UUID, DateTime>(d.Id, t0)); return; }
+                    if (st.known && st.open)
+                    {
+                        Log("door", $"{d.Name} read open {(int)(DateTime.Now - t0).TotalMilliseconds} ms after the touch ({st.how})");
+                        doorWatch.TryRemove(new KeyValuePair<UUID, DateTime>(d.Id, t0));
+                        await WatchDoorCloses(d, t0);   // WalkStandDoors.cs: learn how long it stays open (touch -> auto-close)
+                        return;
+                    }
                 }
                 Log("door", $"{d.Name} never read open within {DoorWatchMaxMs} ms after the touch ({DoorState(d).how})");
                 doorWatch.TryRemove(new KeyValuePair<UUID, DateTime>(d.Id, t0));
@@ -487,8 +493,7 @@ public static partial class Program
     static string P2(Vector2 v) => string.Format(CultureInfo.InvariantCulture, "{0:F1},{1:F1}", v.X, v.Y);
     static async Task<bool> NavWalkTo(NavGrid g, Vector2 goal, float lastTol, CancellationToken ct)
     {
-        await IdlePoseExitAsync("walk");   // IdlePose.cs
-        await EnsureStandingForWalk(ct);
+        await StandReadyBeforeWalk("nav", ct);   // WalkStandDoors.cs: idle pose exit + seat stand-up, before any door is opened
         var aoRefuse = await AoGuardBeforeWalk("nav", ct);
         if (aoRefuse != null) { Log("walk", "REFUSED - " + aoRefuse); walkState = "refused: " + aoRefuse; return false; }
         int crossings = 0;

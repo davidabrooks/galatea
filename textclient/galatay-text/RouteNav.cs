@@ -392,7 +392,7 @@ public static partial class Program
     // ---- the follower -------------------------------------------------------------------------------
     static async Task<(bool ok, string msg)> FollowPoly(Poly poly, RouteOpts o, CancellationToken ct)
     {
-        await EnsureStandingForWalk(ct);
+        await StandReadyBeforeWalk(o.Label, ct);   // WalkStandDoors.cs: idle pose / seat stand-up finished BEFORE the start door pre-open (14:22 Dec 7)
         var aoRefuse = await AoGuardBeforeWalk(o.Label, ct);
         if (aoRefuse != null) { RLogR($"{o.Label}: REFUSED - {aoRefuse}"); return (false, "stopped: " + aoRefuse); }
         DateTime? aoBadSince = null; bool aoRestoreTried = false;
@@ -439,11 +439,13 @@ public static partial class Program
                 {
                     RLogR($"{o.Label}: door(s) {dS:F1} m ahead at the start ({string.Join(", ", sdoors.Select(nd => nd.Name))}): opening before walking");
                     await EnsureDoorsOpen(shutS, ct, DoorPreOpenWaitFor(dS));
+                    await WaitDoorsReadOpen(shutS, o.Label, ct);   // WalkStandDoors.cs: the first step waits for the leaf to read open (the wait above is cut short by the walk to the door)
                 }
             }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { RLogR($"{o.Label}: start door pre-open failed: {ex.Message}"); }
+        bool firstStepPending = true;   // WalkStandDoors.cs: re-read the doors just ahead right before the first movement
         // steering state + heading instrumentation (sampled every 100 ms from the sim's own-avatar rotation while moving > 0.8 m/s)
         Vector3? aim = null; DateTime aimAt = DateTime.MinValue; bool needAim = true, driftMode = false; float aimLane = 0;
         int aimSends = 0, yawSnaps = 0, yawSamples = 0; float maxYawStep = 0, yawWalked = 0;
@@ -679,6 +681,13 @@ public static partial class Program
                     lastProgT = now; lastProgS = s; needAim = true;
                 }
                 // steer
+                if (firstStepPending)
+                {
+                    firstStepPending = false;
+                    var ahead0 = zoneGrids.Select(gz => DoorsToPreOpen(gz, u => V2(poly.At(s + u)), Math.Min(ScanEnd(), s + DoorPreOpenM) - s)).Where(x => x != null)
+                        .SelectMany(x => x.Value.doors).GroupBy(nd => nd.Id).Select(gg => gg.First()).ToList();
+                    await DoorsBeforeFirstStep(o.Label, ahead0, ct);   // WalkStandDoors.cs: scan the path from here, within DoorPreOpenM
+                }
                 float lookD = legacy ? Look : SteerLook(poly, s);
                 lookD = NarrowLook(poly.P, poly.C, s, lookD, narrow);   // never look past a corner on/onto a pier
                 float cs = Math.Min(poly.Len, s + lookD);
@@ -695,7 +704,7 @@ public static partial class Program
                     c = poly.At(Math.Min(poly.Len, pj.s + 1.0f));
                     if ((now - lastDriftLog).TotalSeconds > 5) { lastDriftLog = now; RLogR($"{o.Label}: DRIFT {pj.dist:F1} m off the path at {P3(me)} -> steering back"); }
                 }
-                if (legacy) { AutoPilotTo(c); aimSends++; continue; }
+                if (legacy) { if (AutoPilotTo(c)) aimSends++; continue; }
                 bool send;
                 if (aim == null || needAim || lane != aimLane || drift != driftMode) send = true;
                 else
@@ -710,7 +719,8 @@ public static partial class Program
                 }
                 if (send)
                 {
-                    AutoPilotTo(c); aim = c; aimAt = now; needAim = false; aimLane = lane; driftMode = drift; aimSends++;
+                    if (!AutoPilotTo(c)) continue;   // WalkStandDoors.cs: still leaving the idle pose: aim not recorded, retried next tick
+                    aim = c; aimAt = now; needAim = false; aimLane = lane; driftMode = drift; aimSends++;
                     if (HDist(me, c) > 0.5f) client.Self.Movement.TurnToward(new Vector3(c.X, c.Y, me.Z)); // keep the client's BodyRotation in step with the autopilot
                 }
             }

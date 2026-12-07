@@ -312,7 +312,8 @@ public static partial class Program
         double since = (now - fAimAt).TotalSeconds;
         bool send = fAim == null || since >= 1.5 || (since >= 0.5 && HDist(step, fAim.Value) > 0.4f);
         if (!send) return;
-        AutoPilotTo(step); fAim = step; fAimAt = now;
+        if (!AutoPilotTo(step)) return;   // WalkStandDoors.cs: still leaving the idle pose: not recorded, retried next tick
+        fAim = step; fAimAt = now;
         if (HDist(me, step) > 0.5f) client.Self.Movement.TurnToward(new Vector3(step.X, step.Y, me.Z));   // keep BodyRotation in step with the autopilot
     }
 

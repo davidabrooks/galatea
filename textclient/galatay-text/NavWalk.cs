@@ -213,13 +213,17 @@ public static partial class Program
         return ok;
     }
 
-    static void AutoPilotTo(Vector3 p)
+    static bool AutoPilotTo(Vector3 p)
     {
-        IdlePoseExitBeforeMove("walk");   // IdlePose.cs: STOP the pose / AO ground sit first
+        // WalkStandDoors.cs (14:22 Dec 7): the old sync IdlePoseExitBeforeMove gave up after 8 s while the AO ground-sit exit took ~13 s, so the
+        // autopilot went out while she was still getting up. Now the exit runs in the background and no autopilot is sent until it is done;
+        // the async walk starters have already awaited it (StandReadyBeforeWalk), so this only catches the sync senders (follow).
+        if (!IdleExitClearForMove("autopilot")) return false;
         Utils.LongToUInts(client.Network.CurrentSim.Handle, out var rx, out var ry);
         client.Self.AutoPilot(p.X + (double)rx, p.Y + (double)ry, p.Z);
         serverPilotOn = true; NoteOwnWalk();
         if (xline.Active && client.Network.CurrentSim?.Name == xline.To) XMark("autopilot_reissued");   // Crossing.cs timeline
+        return true;
     }
 
     static float? Ground(float x, float y)
@@ -254,6 +258,8 @@ public static partial class Program
         int recoveries = 0; bool flew = false, doorTried = false, unfrozeTried = false; Vector3? firstStuckAt = null;
         var legStart = DateTime.Now; var legT0 = DateTime.Now; var lastPush = DateTime.MinValue;
         Vector3 goal = target;
+        await StandReadyBeforeWalk($"leg {label}", ct);            // WalkStandDoors.cs
+        await DoorsBeforeFirstStep($"leg {label}", target, ct);    // WalkStandDoors.cs: a closed door just ahead is re-opened before the first step
         AutoPilotTo(goal);
         var hist = new Queue<(DateTime t, Vector3 p)>();
         ulong frame = client.Network.CurrentSim?.Handle ?? 0;   // target/goal are local to this region (Neighbors.cs)
@@ -406,7 +412,7 @@ public static partial class Program
 
     static async Task<bool> WalkPath(List<Vector3> pts, CancellationToken ct, float lastTol = 1.0f, bool giveUpOnStall = false)
     {
-        await EnsureStandingForWalk(ct);
+        await StandReadyBeforeWalk("walk_path", ct);   // WalkStandDoors.cs: before any door is opened
         var aoRefuse = await AoGuardBeforeWalk("walk_path", ct);
         if (aoRefuse != null) { Log("walk", "REFUSED - " + aoRefuse); walkState = "refused: " + aoRefuse; return false; }
         pts = pts.ToList();   // waypoints are local to the region she starts in; re-expressed after a border crossing

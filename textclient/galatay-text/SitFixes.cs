@@ -189,12 +189,12 @@ public static partial class Program
             if (leaf < 0) return $"'{seatName}': no lap-like pose in {menu} [{string.Join(" | ", d.ButtonLabels)}]; tell me which one";
             var pick = d.ButtonLabels[leaf];
             client.Self.ReplyToScriptDialog(d.Channel, leaf, pick, d.ObjectID);
-            wLastPosePath = new() { menu.Trim(), pick.Trim() };
+            SetLastPosePath(new() { menu.Trim(), pick.Trim() });
             return $"lap pose: {menu} > {pick}";
         }
         var p2 = d.ButtonLabels[leaf];
         client.Self.ReplyToScriptDialog(d.Channel, leaf, p2, d.ObjectID);
-        wLastPosePath = new() { p2.Trim() };
+        SetLastPosePath(new() { p2.Trim() });
         return $"lap pose: {p2}";
     }
 

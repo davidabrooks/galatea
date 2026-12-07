@@ -616,6 +616,7 @@ public static partial class Program
                 wLegsUntilSit = r ? wRnd.Next(1, 4) : 1;
                 continue;
             }
+            await OutfitSettledBeforeWalk("home leg", ct);   // OutfitSettle.cs
             wTarget ??= PickHomeLegTarget(g, lastPlace);
             var target = wTarget;
             try { await BeachOutfitForTarget(g, g.N[g.Places[target].node], null, "leg to " + target, ct); }
@@ -928,6 +929,7 @@ public static partial class Program
         }
         await DressAfterSeatIfPending();
         wLastSit = $"{t0:HH:mm:ss} '{c.name}' {c.p.ID} {sat:F0} s";
+        await OutfitSettledBeforeWalk("after standing up", ct);   // OutfitSettle.cs: the re-dress and the foot pose finish before she walks off
         WLog($"STOOD UP from '{c.name}' {c.p.ID} after {sat:F0} s; rejoining the path");
         return true;
     }
@@ -995,6 +997,7 @@ public static partial class Program
                 continue;
             }
             // next leg
+            await OutfitSettledBeforeWalk("wander leg", ct);   // OutfitSettle.cs
             if (wTarget == "zendo" && QIn("zendo")) { WLog("QUIET: skipping the zendo-edge spur (zendo in session)"); wTarget = afterSpur ?? "deerpark"; afterSpur = null; continue; }
             var target = wTarget;
             wanderPhase = $"walking to {target}";
@@ -1341,6 +1344,7 @@ public static partial class Program
         if (client.Self.SittingOn == 0) { wLastSit = $"{t0:HH:mm:ss} '{c.name}' {c.p.ID} {sat:F0} s (stood up by something else)"; WLog($"no longer seated after {sat:F0} s"); return true; }
         await EnsureStandingForWalk(ct);
         wLastSit = $"{t0:HH:mm:ss} '{c.name}' {c.p.ID} {sat:F0} s";
+        await OutfitSettledBeforeWalk("after standing up", ct);   // OutfitSettle.cs: the re-dress and the foot pose finish before she walks off
         WLog($"STOOD UP from '{c.name}' {c.p.ID} after {sat:F0} s; rejoining the path");
         return true;
     }

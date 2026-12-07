@@ -87,7 +87,7 @@ public static partial class Program
             var key = $"{seat?.LocalID}|{pose}";
             bool online; try { online = davidOnline || client.Friends.FriendList.TryGetValue(DavidAgent, out var f) && f.IsOnline; } catch { online = davidOnline; }
             string line; (bool send, string skip) dec;
-            lock (seatUnmeasNotified) { dec = SeatAdjust.UnmeasurableNotifyDecision(seatUnmeasNotified, key, online); if (dec.send) seatUnmeasNotified.Add(key); }
+            lock (seatUnmeasNotified) { dec = SeatAdjust.UnmeasurableNotifyDecision(seatUnmeasNotified, key, online, SeatAdjust.IsWaterSeat(seatName)); if (dec.send) seatUnmeasNotified.Add(key); }
             line = SeatAdjust.UnmeasurableIm(seatName, pose, why);
             if (!dec.send) { SALog($"'{seatName}' {pose}: unmeasurable, not IMed ({dec.skip}): {line}"); return; }
             var (sent, skip) = ImGuardedSend(DavidAgent.ToString(), DavidName, true, true, () => client.Self.InstantMessage(DavidAgent, line), null, false, null, line);

@@ -52,6 +52,13 @@ public static partial class Program
     static readonly ConcurrentQueue<(DateTime at, ScriptDialogEventArgs e)> wDialogs = new();
     static string wLastPose = "-";
     static List<string> wLastPosePath = new(); // last AVsitter menu path we pressed/restored
+    // 2026-12-07 (David: the adult face ran in the tub): the path belongs to the seat it was pressed on. Standing up from the sofa left
+    // 'Solo* > Solo Adult* > Backhand' in wLastPosePath, so the next (adult-looking) seat's default pose [faucet] counted as an adult pose and
+    // The V's face started 1 s before the wanted non-adult pose was chosen. SexualPoseRunningNow only trusts the path on the seat it was set on.
+    static string wLastPoseSeatKey = "";
+    static void SetLastPosePath(List<string> path) { wLastPosePath = path; wLastPoseSeatKey = SeatedSeatKey() ?? ""; }
+    /// <summary>Pure: does a pose path recorded on <paramref name="pathSeatKey"/> describe the pose on <paramref name="seatKey"/>? An unknown key (not seated when it was set) counts as yes.</summary>
+    internal static bool PosePathBelongsToSeat(string pathSeatKey, string seatKey) => string.IsNullOrEmpty(pathSeatKey) || string.IsNullOrEmpty(seatKey) || string.Equals(pathSeatKey, seatKey, StringComparison.OrdinalIgnoreCase);
     static List<string> wLastSoloPosePath = new(); // last non-couples path on this seat (for David-left restore)
     // Leaf pose name -> came from a couples menu path (Magnetize under Couples PG*, etc.)
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> poseLeafFromCouples = new(StringComparer.OrdinalIgnoreCase);
@@ -719,12 +726,14 @@ public static partial class Program
     static void ClearKeptPoseCopies()
     {   // hard stop: intentional pose change so the seat's new anim shows
         foreach (var id in keptPose.Keys.ToList()) { try { client.Self.AnimationStop(id, true); } catch { } keptPose.TryRemove(id, out _); }
+        seatPoseSeen.Clear();
         lastSeatPoseMenuAt = DateTime.Now;
         seatPoseMissingSince = null;
     }
     static void SoftForgetKeptPoseCopies()
     {
         foreach (var id in keptPose.Keys.ToList()) keptPose.TryRemove(id, out _);
+        seatPoseSeen.Clear();
         seatPoseMissingSince = null;
     }
 
@@ -756,9 +765,9 @@ public static partial class Program
         // Wander / pose default / recovery: always prefer Solo*/SINGLE* and skip adult when a solo menu exists
         // (2026-10-06 Mirage Fist* was not couples-named and won over Solo* without preferPgSolo).
         if (!couplesMode) preferPgSolo = true;
-        if (recovery && !davidHere && wLastPosePath.Count > 0 && !PosePathIsCouples(wLastPosePath))
+        if (recovery && !davidHere && wLastPosePath.Count > 0 && PosePathBelongsToSeat(wLastPoseSeatKey, SeatedSeatKey()) && !PosePathIsCouples(wLastPosePath))
         {
-            var rest = await SeatPosePath(seat, seatName, wLastPosePath.ToList(), ct);
+            var rest = await SeatPosePath(seat, seatName, wLastPosePath.ToList(), ct, force: true);   // force: the menu header still shows the pose whose anims are gone
             if (rest.Contains("restored") || rest.Contains("already") || rest.Contains("chose"))
             { WLog("POSE recovery restore: " + rest); return rest; }
             WLog("POSE recovery: path restore failed (" + rest + "); falling back to solo/leave");
@@ -831,7 +840,7 @@ public static partial class Program
             }
             else
             {
-                if (wLastPosePath.Count == 0) wLastPosePath = new List<string> { current };
+                if (wLastPosePath.Count == 0) SetLastPosePath(new List<string> { current });
                 var m = $"'{seatName}': recovery — seat already shows [{current}]; leaving it (no couples auto-pick)";
                 WLog("POSE " + m); return m;
             }
@@ -897,7 +906,7 @@ public static partial class Program
             if (sub && PoseIsCouplesNamed(pick)) inCouples = true;
             if (!sub)
             {
-                wLastPosePath = path.ToList();
+                SetLastPosePath(path.ToList());
                 NotePoseLeafMenu(path);
                 if (!PosePathIsCouples(path)) wLastSoloPosePath = path.ToList();
                 var tag = recovery ? " (recovery)" : change ? " (mid-sit change)" : "";
@@ -947,7 +956,7 @@ public static partial class Program
                 if (PoseSexualRefused(path, allowSexual, PoseSeatIsAdult(seat.ID.ToString(), seatName))) { WLog($"POSE '{seatName}': default pose {pick} refused (sexual rule)"); return null; }
                 ClearKeptPoseCopies();
                 client.Self.ReplyToScriptDialog(root.Channel, root.ButtonLabels.IndexOf(pick), pick, root.ObjectID);
-                wLastPosePath = path; wLastSoloPosePath = path.ToList();
+                SetLastPosePath(path); wLastSoloPosePath = path.ToList();
                 NotePoseLeafMenu(path);
                 wLastPose = $"{DateTime.Now:HH:mm:ss} '{seatName}' {seat.ID}: {pick.Trim()} [default, was couples {current}]";
                 var m = $"'{seatName}' {seat.ID}: {why}; switched from couples pose [{current}] to the default pose {pick.Trim()} ({how})";
@@ -1041,7 +1050,7 @@ public static partial class Program
 
     // Press an exact AVsitter menu path. If the open menu already has the final leaf (e.g. Cross legs on Solo Couch*),
     // press it directly. Otherwise BACK to the real category root, then walk the path.
-    static async Task<string> SeatPosePath(Primitive seat, string seatName, List<string> want, CancellationToken ct)
+    static async Task<string> SeatPosePath(Primitive seat, string seatName, List<string> want, CancellationToken ct, bool force = false)
     {
         if (want == null || want.Count == 0) return "empty path";
         if (PoseSexualRefused(want, SexualPosesAllowedNow(), PoseSeatIsAdult(seat.ID.ToString(), seatName))) return $"'{seatName}': refused sexual path {string.Join(" > ", want)} (android outfit / not alone with David)";
@@ -1063,9 +1072,9 @@ public static partial class Program
             if (client.Self.SittingOn == 0) return "aborted (stood)";
             var wantBtn = want[i].Trim();
             var current = PoseCurrent(d.Message);
-            if (i == want.Count - 1 && current != null && string.Equals(current, PoseBare(wantBtn), StringComparison.OrdinalIgnoreCase))
+            if (!force && i == want.Count - 1 && current != null && string.Equals(current, PoseBare(wantBtn), StringComparison.OrdinalIgnoreCase))   // force: a stop-all killed the pose but the menu header still shows it
             {
-                wLastPosePath = want.Select(x => x.Trim()).ToList();
+                SetLastPosePath(want.Select(x => x.Trim()).ToList());
                 NotePoseLeafMenu(wLastPosePath);
                 return $"'{seatName}': already [{current}] (path {string.Join(" > ", want)})";
             }
@@ -1081,7 +1090,7 @@ public static partial class Program
             path.Add(pick.Trim());
             if (i == want.Count - 1 && !sub)
             {
-                wLastPosePath = path.ToList();
+                SetLastPosePath(path.ToList());
                 NotePoseLeafMenu(path);
                 if (!PosePathIsCouples(path)) wLastSoloPosePath = path.ToList();
                 wLastPose = $"{DateTime.Now:HH:mm:ss} '{seatName}' {seat.ID}: {string.Join(" > ", path)} (restored)";
@@ -1102,7 +1111,7 @@ public static partial class Program
             if (i == want.Count - 1)
             {
                 var cur = PoseCurrent(d.Message);
-                wLastPosePath = path.ToList();
+                SetLastPosePath(path.ToList());
                 NotePoseLeafMenu(path);
                 return $"'{seatName}': restored path to menu showing [{cur ?? "?"}] via {string.Join(" > ", path)}";
             }

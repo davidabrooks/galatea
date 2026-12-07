@@ -105,6 +105,7 @@ public class FeetFitTests
         public Task<string> TouchAttachment(string rest) { Touches.Add(rest); OnTouch?.Invoke(); return Task.FromResult("touched f3"); }
         public bool PoseBusy => Busy; public double PoseSettledSec => Settled; bool IFeetHost.Sitting => Sitting;
         public bool VeilOff; bool IFeetHost.LoginSettled => VeilOff;
+        public bool OutfitRunning; bool IFeetHost.OutfitChanging => OutfitRunning;
         public Task<string> FeetCloseupJson(double exposure) { Exposures.Add(exposure); return Task.FromResult(Closeups.Count > 0 ? Closeups.Dequeue() : DefaultCloseup); }
         public Primitive Wear(UUID item, string name = null) { var p = new Primitive { ID = UUID.Random() }; if (name != null) p.Properties = new Primitive.ObjectProperties { Name = name }; Worn.Add(p); Ids[p] = item; return p; }
     }
@@ -122,6 +123,39 @@ public class FeetFitTests
     static async Task Settle(FeetAuto f, Host h) { await f.FeetTick(); Advance(f, h, 50); }   // the first poll after login sees the worn set; 50 s later it is stable and the login has settled
     static void Advance(FeetAuto f, Host h, double sec) { h.T = h.T.AddSeconds(sec); var t = h.T; f.Now = () => t; }
 
+    [Fact] public async Task NoPressWhileAnOutfitChangeRuns_ThenTheFeetFollowTheNewOutfitsBoots()
+    {
+        // 2026-12-07 redress after an adult pose: f1 was pressed (left over from the Naked outfit) while the boots were still going on, f3 ~10 s later
+        var (f, h, st) = Make(bootsWorn: false); h.DefaultCloseup = Img();
+        await Settle(f, h);                                   // login settled, nothing worn that is listed -> f1 is right and gets verified
+        await f.FeetTick(); Advance(f, h, 4); await f.FeetTick();
+        h.Touches.Clear(); h.Shown = "f1";
+        h.OutfitRunning = true;                               // the redress job starts
+        Advance(f, h, 20); await f.FeetTick(); await f.FeetTick();
+        Assert.Empty(h.Touches);                              // nothing pressed while it runs
+        h.Wear(Boots); h.Shown = "f3"; Advance(f, h, 2);       // the boots arrive while the job still runs
+        Assert.False(f.SettledNow().settled);                  // f1 is verified but the worn boots want f3: a walk must still wait
+        await f.FeetTick(); Assert.Empty(h.Touches);           // and nothing is pressed until the job is over
+        h.OutfitRunning = false; Advance(f, h, 2);             // the job is over
+        await f.FeetTick(); Advance(f, h, 2); await f.FeetTick(); Advance(f, h, 2); await f.FeetTick();
+        Assert.Contains(h.Touches, t => t.Contains(" f3 "));  // pressed for the NEW outfit, never f1
+        Assert.DoesNotContain(h.Touches, t => t.Contains(" f1 "));
+        Assert.True(f.SettledNow().settled, f.SettledNow().why);
+        Assert.Equal("f3", f.VerifiedFeet);
+    }
+    [Fact] public void PressReady_BlocksWhileAnOutfitChangeRuns_EvenForAFootwearChange()
+    {
+        Assert.False(FeetAuto.FeetPressReady(60, false, 60, false, 99, footwearChange: true, outfitChanging: true).ok);
+        Assert.Contains("outfit change", FeetAuto.FeetPressReady(60, false, 60, false, 99, footwearChange: true, outfitChanging: true).why);
+        Assert.True(FeetAuto.FeetPressReady(60, false, 60, false, 99, footwearChange: true, outfitChanging: false).ok);
+    }
+    [Theory]
+    [InlineData("f3", "f3", false, false, true)]     // verified for the worn footwear
+    [InlineData("f3", "f1", false, false, false)]    // still the Naked outfit's pose
+    [InlineData("f3", null, false, false, false)]    // not verified yet
+    [InlineData("f3", "f3", true, false, false)]     // a footwear change is waiting for its press
+    [InlineData("f3", "f1", false, true, true)]      // the feet code gave up (logged): never hang the walk
+    public void FeetSettledFor(string wanted, string verified, bool pending, bool gaveUp, bool settled) => Assert.Equal(settled, FeetAuto.FeetSettledFor(wanted, verified, pending, gaveUp).settled);
     [Fact] public async Task NoPressWhileTheOutfitIsChanging_ThenItPressesOnceStable()
     {
         // 2026-10-31: a login is a footwear change (fast path). With the right pose already recorded, the slow path (verify) still waits for a stable outfit

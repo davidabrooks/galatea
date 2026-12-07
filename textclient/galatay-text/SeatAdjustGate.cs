@@ -107,8 +107,10 @@ internal static partial class SeatAdjust
         return $"I couldn't measure my seat on {where}{(leaf.Length > 0 && !leaf.StartsWith("(") ? " / " + leaf : "")}: {ShortReason(why)}. Want to troubleshoot?";
     }
     // pure (tested): send? once per sit and pose (key = seat + pose; the set is cleared when she stands), and only while David is online
-    internal static (bool send, string why) UnmeasurableNotifyDecision(ISet<string> notified, string key, bool davidOnline)
-        => !davidOnline ? (false, "David is offline") : notified.Contains(key) ? (false, "already told David for this sit and pose") : (true, null);
+    // 2026-12-07 (David: no more IMs for the tub): a water seat (tub, bath, hot tub, pool, spa) is unmeasurable by nature, the water surface is over her; logged, never IMed
+    internal static (bool send, string why) UnmeasurableNotifyDecision(ISet<string> notified, string key, bool davidOnline, bool waterSeat = false)
+        => waterSeat ? (false, "a water seat is unmeasurable by nature (the water surface is over her); the pose counts as OK")
+         : !davidOnline ? (false, "David is offline") : notified.Contains(key) ? (false, "already told David for this sit and pose") : (true, null);
     internal static bool SameClass(SupportReading a, SupportReading b) => a?.Kind == b?.Kind && a != null && b != null && a.Bearing.OrderBy(x => x).SequenceEqual(b.Bearing.OrderBy(x => x));
 
     // Save = press the furniture's Save button for this posed position. Revert = the presses are undone (nothing unproven stays). CannotSave =

@@ -35,6 +35,7 @@ public static partial class Program
     static Dictionary<UUID, (int seq, UUID src)> ownAnims = new();
     static readonly object animLock = new();
     static readonly ConcurrentDictionary<UUID, UUID> keptPose = new(); // pose anims we re-asserted ourselves (stop them on stand)
+    static readonly ConcurrentDictionary<UUID, byte> seatPoseSeen = new(); // anim ids the seat sourced for the current pose (cleared at a menu press / stand)
     static DateTime lastKeep = DateTime.MinValue;
     static DateTime lastSeatPoseMenuAt = DateTime.MinValue; // SeatPose / ClearKeptPoseCopies — grace before auto-recovery
     static DateTime? seatPoseMissingSince; // when we first noticed no seat/kept pose while seated
@@ -170,6 +171,7 @@ public static partial class Program
             if (client.Self.SittingOn == 0)
             {
                 NotePoseSeatShared(null); // alone/shared tracking ends when we stand
+                seatPoseSeen.Clear();
                 if (!keptPose.IsEmpty)
                     foreach (var id in keptPose.Keys.ToList()) { client.Self.AnimationStop(id, true); keptPose.TryRemove(id, out _); Log("height", $"pose keeper: stopped our copy of {AnimName(id)} after standing"); }
             }
@@ -178,8 +180,14 @@ public static partial class Program
     }
 
     // Pure (offline selftest): drop kept overlay only when seat sources a *different* pose — not when our re-assert made source=self.
-    internal static bool ShouldDropKeptPose(bool keptStillPlaying, bool seatSourcesThisKept, int seatSourcedOtherCount)
+    // 2026-12-07 (David: stood up in the tub twice): the keeper re-asserts the seat's pose anims with its OWN AnimationStart, which turns their source from
+    // the seat into 'self'. The next pass saw "the seat no longer sources this, and sources another one (BORED, which it restarts every 30 s)" and DROPPED
+    // the copy, i.e. AnimationStop on the real pose anim: 11:04:35 re-asserted ae42289d, 11:04:36 stopped it, she sat posed-less in the tub (footrub). A kept copy
+    // of an anim the seat sourced for THIS pose (seenForThisPose, since the last menu press) is dropped only when the seat starts a genuinely new pose anim
+    // (newSeatPoseStarted: a pose change we did not press, e.g. David's), never because another seat anim (BORED) is still around.
+    internal static bool ShouldDropKeptPose(bool keptStillPlaying, bool seatSourcesThisKept, int seatSourcedOtherCount, bool seenForThisPose = false, bool newSeatPoseStarted = false)
     {
+        if (keptStillPlaying && seenForThisPose && !newSeatPoseStarted) return false;
         if (seatSourcesThisKept) return false;
         if (seatSourcedOtherCount > 0) return true;
         return !keptStillPlaying;
@@ -301,20 +309,24 @@ public static partial class Program
             }
         }
         catch { }
-        var seatSourced = now.Where(kv => IsSeatSource(kv.Value.src)).Select(kv => kv.Key).ToHashSet();
+        var seatSourced = now.Where(kv => IsSeatSource(kv.Value.src) && !IsNonPoseBuiltin(kv.Key)).Select(kv => kv.Key).ToHashSet();   // BORED etc. are never the seat's pose
+        // a seat-sourced anim started in this pass that was not part of this pose so far = the seat really changed pose (David's pick); the first pose after a press seeds the set
+        bool newSeatPose = seatPoseSeen.Count > 0 && started.Any(x => IsSeatSource(x.src) && !seatPoseSeen.ContainsKey(x.id));
+        if (newSeatPose) seatPoseSeen.Clear();
+        foreach (var id in seatSourced) seatPoseSeen[id] = 0;
         foreach (var id in keptPose.Keys.ToList())
         {
             bool playing = now.ContainsKey(id);
             bool seatHasThis = seatSourced.Contains(id);
-            int others = seatSourced.Count(s => s != id);
-            if (!ShouldDropKeptPose(playing, seatHasThis, others)) continue;
+            int others = seatSourced.Count(s => s != id && !keptPose.ContainsKey(s));   // our own kept copies (BORED too) are not "another pose"
+            if (!ShouldDropKeptPose(playing, seatHasThis, others, seatPoseSeen.ContainsKey(id), newSeatPose)) continue;
             if (playing) { try { client.Self.AnimationStop(id, true); } catch { } }
             keptPose.TryRemove(id, out _);
             Log("height", $"pose keeper: dropped stale copy of {AnimName(id)} (seat sourced a different pose or copy already stopped)");
         }
         bool davidSeat = poseDavidOnSeat;
         // 2026-10-09: with David on the seat never fall back to a kept copy of her old solo pose (StayWithDavid.cs)
-        var seatAnims = KeeperReassertSet(seatSourced, now.Keys.Where(k => keptPose.ContainsKey(k)).ToList(), davidSeat);
+        var seatAnims = KeeperReassertSet(seatSourced, now.Keys.Where(k => keptPose.ContainsKey(k) && !IsNonPoseBuiltin(k)).ToList(), davidSeat);
         if (davidSeat)
         {
             foreach (var (id, src, restart) in started)
@@ -619,8 +631,8 @@ public static partial class Program
             }
         }
         catch { }
-        var seatSourced = cur.Count(kv => IsSeatSource(kv.Value.src));
-        var keptPlaying = cur.Keys.Count(k => keptPose.ContainsKey(k));
+        var seatSourced = cur.Count(kv => IsSeatSource(kv.Value.src) && !IsNonPoseBuiltin(kv.Key));   // a lone BORED is not a seat pose: recovery must still fire
+        var keptPlaying = cur.Keys.Count(k => keptPose.ContainsKey(k) && !IsNonPoseBuiltin(k));
         if (seatSourced > 0 || keptPlaying > 0) { seatPoseMissingSince = null; return; }
         if (poseDavidOnSeat) { seatPoseMissingSince = null; return; }   // 2026-10-09: David picks; no auto recovery over him
         // occupancy just flipped: AVsitter often restarts anims — do not treat a brief gap as "pose lost"

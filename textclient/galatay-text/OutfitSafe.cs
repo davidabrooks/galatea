@@ -94,6 +94,31 @@ public static partial class Program
         return (detach, attach, notes);
     }
 
+    // Pure (tested): the worn body parts an outfit's body parts replace, one per wearable type (shape, skin, hair base, eyes). Fed from the
+    // library's wearables list AND the COF's body-part links: either can hold an old part the other has already dropped.
+    internal static List<UUID> ReplacedBodyParts(IEnumerable<(UUID item, WearableType type)> target, IEnumerable<(UUID item, WearableType type)> worn)
+    {
+        var t = (target ?? Enumerable.Empty<(UUID, WearableType)>()).ToList();
+        var keep = t.Select(x => x.Item1).ToHashSet();
+        var types = t.Select(x => x.Item2).ToHashSet();
+        return (worn ?? Enumerable.Empty<(UUID, WearableType)>()).Where(w => w.item != UUID.Zero && types.Contains(w.type) && !keep.Contains(w.item))
+                                                                    .Select(w => w.item).Distinct().ToList();
+    }
+
+    // Pure (tested): may the COF sync link this item? Never one that was just taken off or replaced, and never a second body part of a type
+    // the COF already links (SL bakes ONE shape: 2026-12-06 21:37-21:45 the old android shape link came back next to the human shape and the
+    // sim drew the android shape until it was unlinked by hand). null = link it; otherwise why not.
+    internal static string CofSyncSkipReason(UUID item, WearableType? bodyPartType, ICollection<UUID> skip, IEnumerable<(UUID item, WearableType type)> linkedBodyParts)
+    {
+        if (skip != null && skip.Contains(item)) return "just taken off or replaced";
+        if (bodyPartType is WearableType bt)
+        {
+            var other = (linkedBodyParts ?? Enumerable.Empty<(UUID, WearableType)>()).FirstOrDefault(l => l.Item2 == bt && l.Item1 != item);
+            if (other.Item1 != UUID.Zero) return $"the COF already links a {bt} ({other.Item1})";
+        }
+        return null;
+    }
+
     static HashSet<UUID> OutfitProtectedIds()
     {
         var s = new HashSet<UUID> { RetiredAwpAo };
@@ -217,10 +242,15 @@ public static partial class Program
             // layers linked only in the COF count as worn too: the server bakes from the COF, and the library's own list lags
             // after an ad-hoc swap (2026-10-08: Bimbette leg alphas 'COF only' stayed on under the new shorts)
             var cofF = await CofFolder(ct);
+            var cofBody = new List<(UUID item, WearableType type)>();   // body parts linked in the COF (the library's list can lag behind it)
             if (cofF != null)
                 foreach (var l in (await ReadFolderRO(cofF.UUID, ct)).OfType<InventoryItem>().Where(i => i.ParentUUID == cofF.UUID && i.IsLink() && i.InventoryType == InventoryType.Wearable))
-                    if (!curCloth.Any(c => c.ItemID == l.AssetUUID) && await FetchItemRO(l.AssetUUID, ct) is InventoryWearable tw && tw.AssetType != AssetType.Bodypart)
+                {
+                    if (await FetchItemRO(l.AssetUUID, ct) is not InventoryWearable tw) continue;
+                    if (tw.AssetType == AssetType.Bodypart) { cofBody.Add((tw.UUID, tw.WearableType)); continue; }
+                    if (!curCloth.Any(c => c.ItemID == l.AssetUUID))
                         curCloth.Add(new AppearanceManager.WearableData { ItemID = tw.UUID, AssetID = tw.AssetUUID, WearableType = tw.WearableType, AssetType = tw.AssetType });
+                }
             // clothed outfits always carry the clothed alphas (routes/_clothed-alphas.txt); the Bikini sheds them
             var clothedAlphaItems = new List<InventoryItem>();
             if (IsClothedOutfit(folder.Name))
@@ -232,29 +262,38 @@ public static partial class Program
             var removeCloth = new List<InventoryItem>();
             foreach (var cid in LayersNotInOutfit(curCloth.Select(c => c.ItemID), tClothIds)) // incl. system Alpha layers
             { var it = await FetchItemRO(cid, ct); if (it != null) removeCloth.Add(it); }
-            var replacedBody = new List<UUID>();
-            foreach (var b in tBody)
-            {
-                var old = cur.Where(w => w.WearableType == b.WearableType && w.ItemID != b.UUID).Select(w => w.ItemID).ToList();
-                replacedBody.AddRange(old);
-            }
+            // 2026-12-06 (GAL-23): the old body parts come from the library's list AND the COF links, and their links go in the same batch as
+            // the other removals, before the bake: the 21:45 swap baked COF v4107 with both shapes linked (the sim drew the android shape,
+            // Breast Size 35) and the old shape and Misaki skin links came back from the stale list (see CofSyncAddMissing).
+            var replacedBody = ReplacedBodyParts(tBody.Select(b => (b.UUID, b.WearableType)),
+                cur.Where(w => IsBodyPartType(w.WearableType)).Select(w => (w.ItemID, w.WearableType)).Concat(cofBody));
+            bool offFirst = keepLayer != UUID.Zero;   // the swap veil is on (android -> human): old mesh off first, see OutfitSwapOrder
             var curIds = cur.Select(w => w.ItemID).ToHashSet();
             var addCloth = tCloth.Where(c => !curIds.Contains(c.UUID)).Cast<InventoryItem>().ToList();
             var removeIds = removeCloth.Select(r => r.UUID).ToHashSet();
             var wornLayersAfterRemoval = cur.Where(w => !removeIds.Contains(w.ItemID)).Select(w => (w.ItemID, w.WearableType)).ToList();
             var t0 = DateTime.Now;
 
-            foreach (var step in OutfitSwapOrder(detach.Count, removeCloth.Count, tBody.Count, addCloth.Count, attach.Count))
+            foreach (var step in OutfitSwapOrder(detach.Count, removeCloth.Count, tBody.Count, addCloth.Count, attach.Count, offFirst))
                 switch (step)
                 {
-                    case SwapStep.DetachAll: // old attachments off AFTER the new ones went on (never undressed if interrupted)
-                        if (attach.Count > 0) { for (int w = 0; w < 16 && !attach.All(a => WornPrims().Any(p => AttachItemId(p) == a)); w++) await Task.Delay(Jitter.Of(500), ct); }
-                        foreach (var id in detach)
+                    case SwapStep.DetachAll: // old attachments off AFTER the new ones went on (never undressed if interrupted); under the swap veil the old mesh body FIRST
+                    case SwapStep.DetachRest:
+                        if (attach.Count > 0 && (!offFirst || step == SwapStep.DetachRest)) await UntilWorn(attach, 8000, ct);   // ends when they rez (SimPace: event-driven, server-paced)
+                        var (bodyOff, restOff) = offFirst ? SplitVeiledDetach(detach.Select(d => (d, worn.FirstOrDefault(w => w.Item == d)?.Name ?? "")).ToList()) : (detach, new List<UUID>());
+                        var offNow = step == SwapStep.DetachAll ? bodyOff : restOff;
+                        foreach (var id in offNow)
                         {
                             var nm = worn.FirstOrDefault(w => w.Item == id)?.Name ?? id.ToString();
                             var r = DetachItem(id, "outfit swap");
                             sb.AppendLine($"  off: '{nm}'");
                             Log("outfit", $"swap '{folder.Name}': detach '{nm}' {id}: {r}");
+                        }
+                        if (offFirst && step == SwapStep.DetachAll && offNow.Count > 0)
+                        {
+                            var td = DateTime.Now; bool gone = await UntilNotWorn(offNow, 8000, ct);   // ends on the detaches themselves; deadline follows server speed
+                            var left = gone ? "" : $"; still worn: {string.Join(", ", offNow.Where(d => WornPrims().Any(p => AttachItemId(p) == d)).Select(d => "'" + (worn.FirstOrDefault(w => w.Item == d)?.Name ?? d.ToString()) + "'"))}";
+                            Log("outfit", $"swap '{folder.Name}' (veil on): old body pieces off first ({offNow.Count}): {(gone ? "all gone" : "NOT all gone")} after {(DateTime.Now - td).TotalSeconds:F1} s{left}; new attachments go on after the bake, the other {restOff.Count} old ones after them");
                         }
                         break;
                     case SwapStep.LayersOff:
@@ -268,18 +307,22 @@ public static partial class Program
                         break;
                     // COF links: the library rebuilds its wearables from the COF after a bake, so a layer whose COF link
                     // survives the removal comes straight back (16:59 'Jiyoo tubetop')
-                    case SwapStep.CofLinksOff: sb.AppendLine("  " + await CofLinksOffBatch(detach.Concat(removeIds), "outfit swap", ct)); break;
+                    case SwapStep.CofLinksOff: sb.AppendLine("  " + await CofLinksOffBatch(detach.Concat(removeIds).Concat(replacedBody), "outfit swap", ct)); break;
                     case SwapStep.CofLinksOn:
                         var descs = LayerLinkDescs(addCloth.OfType<InventoryWearable>().Select(w => (w.UUID, w.WearableType)), wornLayersAfterRemoval);
                         sb.AppendLine("  " + await CofLinksOnBatch(addCloth, descs, "outfit swap", ct));
                         break;
                     case SwapStep.RebakeNow: sb.AppendLine($"  {await RebakeNow($"outfit '{folder.Name}'")} at +{(DateTime.Now - t0).TotalSeconds:F1} s"); break;
-                    case SwapStep.AttachAll: // ADD, never replace; a short pause after the detaches first
-                        foreach (var id in attach)
+                    case SwapStep.AttachAll: // ADD, never replace. The mesh body first and on its own, then its add-on, head, hair, clothing (SwapAttachOrder)
                         {
-                            var it = objs.First(o => o.UUID == id);
-                            client.Appearance.Attach(it, AttachmentPoint.Default, false);
-                            sb.AppendLine($"  on: '{it.Name}'");
+                            var (firstOn, restOn) = SwapAttachOrder(attach.Select(a => (a, objs.FirstOrDefault(o => o.UUID == a)?.Name ?? "")).ToList());
+                            foreach (var id in firstOn) { var it = objs.First(o => o.UUID == id); client.Appearance.Attach(it, AttachmentPoint.Default, false); sb.AppendLine($"  on: '{it.Name}'"); }
+                            if (firstOn.Count > 0)
+                            {
+                                var tb = DateTime.Now; bool bodyOn = await WaitWorn(firstOn, 8000, ct);   // ends when the body rezzes; deadline follows server speed
+                                Log("outfit", $"swap '{folder.Name}': mesh body {(bodyOn ? "worn" : "NOT seen yet")} after {(DateTime.Now - tb).TotalSeconds:F1} s; then {restOn.Count} more");
+                            }
+                            foreach (var id in restOn) { var it = objs.First(o => o.UUID == id); client.Appearance.Attach(it, AttachmentPoint.Default, false); sb.AppendLine($"  on: '{it.Name}'"); }
                         }
                         break;
                 }
@@ -288,13 +331,8 @@ public static partial class Program
             // (2026-10-11 Naked -> Android: VELOUR skin link removed, Misaki never linked -> no skin)
             if (tBody.Count > 0) sb.AppendLine("  body parts: " + await CofLinksOnBatch(tBody.Cast<InventoryItem>().ToList(), new Dictionary<UUID, string>(), "outfit swap (body parts)", ct));
 
-            // wait for them to show up (max 20 s)
-            for (int i = 0; i < 40 && attach.Count > 0; i++)
-            {
-                await Task.Delay(Jitter.Of(500), ct);
-                var have = WornPrims().Select(AttachItemId).ToHashSet();
-                if (attach.All(have.Contains)) break;
-            }
+            // wait for them to show up (nominal 20 s, stretched by server speed; ends the moment they rez)
+            if (attach.Count > 0) await UntilWorn(attach, 20000, ct);
             await SimPace.Settle(1500, ct);
             // verify the layers really came off; retry once (COF link + wearable), then report
             var removedIds = removeCloth.Select(r => r.UUID).ToHashSet();
@@ -322,7 +360,7 @@ public static partial class Program
                 sb.AppendLine($"  layer retry on: {string.Join(", ", again.Select(a => "'" + a.Name + "'"))}");
                 await SimPace.Settle(3000, ct);
             }
-            var cofSync = await CofSyncAddMissing(ct, removedIds, addCloth.Select(c => c.UUID).Concat(tBody.Select(b => b.UUID)));
+            var cofSync = await CofSyncAddMissing(ct, removedIds.Concat(replacedBody).ToHashSet(), addCloth.Select(c => c.UUID).Concat(tBody.Select(b => b.UUID)));
             // body parts actually worn? (the library's list after the bake) -> re-send once
             try
             {
@@ -433,6 +471,9 @@ public static partial class Program
         var cof = await CofFolder(ct); if (cof == null) return "COF sync: Current Outfit folder not found";
         var links = (await ReadFolderRO(cof.UUID, ct)).OfType<InventoryItem>().Where(l => l.ParentUUID == cof.UUID && l.IsLink()).ToList();
         var linked = links.Select(l => l.AssetUUID).ToHashSet();
+        var linkedBody = new List<(UUID item, WearableType type)>();
+        foreach (var l in links.Where(l => l.InventoryType == InventoryType.Wearable))
+            if (await FetchItemRO(l.AssetUUID, ct) is InventoryWearable lw && lw.AssetType == AssetType.Bodypart) linkedBody.Add((lw.UUID, lw.WearableType));
         var want = new List<UUID>();
         foreach (var p in WornPrims())
         {
@@ -444,8 +485,10 @@ public static partial class Program
         var added = new List<string>();
         foreach (var id in want.Distinct())
         {
-            if (skip != null && skip.Contains(id)) continue; // just taken off: never re-link it
+            if (skip != null && skip.Contains(id)) continue; // just taken off or replaced: never re-link it
             var it = await FetchItemRO(id, ct); if (it == null || it.IsLink()) continue;
+            var bpType = it is InventoryWearable iw && iw.AssetType == AssetType.Bodypart ? iw.WearableType : (WearableType?)null;
+            if (CofSyncSkipReason(id, bpType, skip, linkedBody) is string why) { Log("outfit", $"COF sync: not linking '{it.Name}': {why}"); continue; }
             if (it.Name.StartsWith("#Firestorm LSL Bridge", StringComparison.OrdinalIgnoreCase)) continue;
             if (ClothingHudNameRx.IsMatch(it.Name)) continue; // clothing HUDs are transient
             try

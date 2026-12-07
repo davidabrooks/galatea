@@ -173,7 +173,7 @@ textclient/galatay-text/Outfit.cs	.CancelAfter(15000)	1	keep-deadline	FetchItemR
 textclient/galatay-text/Outfit.cs	newCancellationTokenSource(90000)	1	keep-deadline	WornAll: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/OutfitCollarLinks.cs	newCancellationTokenSource(180000)	1	keep-deadline	OutfitsCollarCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/OutfitJob.cs	Task.Delay(OutfitPostStepsCapS*1000)	1	keep-deadline	OutfitJobStart: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/OutfitSafe.cs	Task.Delay(500,ct)	7	keep-poll	OutfitWearSafeLocked: tick of a loop that ends on the state it checks | HudRandomize: tick of a loop that ends on the state it checks | Changed: tick of a loop that ends on the state it checks
+textclient/galatay-text/OutfitSafe.cs	Task.Delay(500,ct)	5	keep-poll	HudRandomize: tick of a loop that ends on the state it checks | Changed: tick of a loop that ends on the state it checks
 textclient/galatay-text/OutfitSafe.cs	.CancelAfter(20000)	1	keep-deadline	CofSyncAddMissing: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/OutfitSafe.cs	newCancellationTokenSource(180000)	1	keep-deadline	WearOutfitWithHuds: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/OutfitSafe.cs	newCancellationTokenSource(60000)	1	keep-deadline	OutfitLinkEdit: safety deadline on an awaited answer, lock or request; ends early when it comes

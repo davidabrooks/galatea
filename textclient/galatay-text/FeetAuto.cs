@@ -143,9 +143,11 @@ internal sealed class FeetAuto
     /// <summary>Pure: may a feet press happen now? Not while the outfit is changing, a pose / sit transition runs, the posture just changed, or she sits (a press must be verifiable standing).</summary>
     /// 2026-10-31 (12:53 login: boots came off in the daily swap, f1 pressed only ~40 s later): footwearChange = the listed footwear set changed and
     /// has held FeetFootwearStableSec. Then the rest of the outfit settling and unrelated pose / posture transitions no longer block the press.
-    internal static (bool ok, string why) FeetPressReady(double outfitStableSec, bool poseBusy, double poseSettledSec, bool sitting, double sinceLoginSec = double.MaxValue, bool footwearChange = false, bool loginSettled = false)
+    internal static (bool ok, string why) FeetPressReady(double outfitStableSec, bool poseBusy, double poseSettledSec, bool sitting, double sinceLoginSec = double.MaxValue, bool footwearChange = false, bool loginSettled = false, bool outfitChanging = false)
     {
         if (sinceLoginSec < FeetLoginGraceSec && !loginSettled) return (false, $"login settling ({sinceLoginSec:F0} s since login, no HUD round trip before {FeetLoginGraceSec:F0} s or the veil off)");
+        // 2026-12-07 (redress after an adult pose): an outfit job / redress is running: the worn footwear is about to change, a press now is for the OLD set (f1 pressed while the boots were still going on)
+        if (outfitChanging) return (false, "an outfit change is running: the feet follow the footwear of the new outfit");
         if (footwearChange) return sitting ? (false, "sitting: the feet are pressed and verified only while standing") : (true, null);
         if (outfitStableSec < FeetOutfitStableSec) return (false, $"outfit change in progress (worn attachments changed {outfitStableSec:F0} s ago, need {FeetOutfitStableSec:F0} s stable)");
         if (poseBusy) return (false, "a pose / sit transition is in progress");
@@ -237,7 +239,7 @@ internal sealed class FeetAuto
     {
         var wornSig = FeetWornSignature(h.WornPrims().Select(h.AttachItemId));
         if (wornSig != prevWornSig) { if (prevWornSig != null) wornChangedAt = Now(); prevWornSig = wornSig; }   // the first poll is a baseline, not a change
-        return FeetPressReady((Now() - wornChangedAt).TotalSeconds, h.PoseBusy, h.PoseSettledSec, h.Sitting, (Now() - loginAt).TotalSeconds, footChangePending, h.LoginSettled);
+        return FeetPressReady((Now() - wornChangedAt).TotalSeconds, h.PoseBusy, h.PoseSettledSec, h.Sitting, (Now() - loginAt).TotalSeconds, footChangePending, h.LoginSettled, h.OutfitChanging);
     }
 
     int loopClaimed;
@@ -299,11 +301,22 @@ internal sealed class FeetAuto
         finally { footChangePending = false; }
     }
 
+    /// <summary>Pure (tested): are the feet settled for the footwear worn now? Verified for the wanted pose, no footwear change pending; a feet code that gave up
+    /// (its bounded rounds failed, logged) counts as settled so a walk never waits for it forever.</summary>
+    internal static (bool settled, string why) FeetSettledFor(string wanted, string verified, bool footChangePending, bool gaveUp)
+        => gaveUp ? (true, "the feet code gave up (NOT verified, logged)")
+         : footChangePending ? (false, "a footwear change is pending a press")
+         : verified != wanted ? (false, $"feet {wanted} not verified yet (verified: {verified ?? "none"})")
+         : (true, null);
+    /// <summary>The feet are verified for the worn footwear now (wander waits for this after an outfit change).</summary>
+    internal (bool settled, string why) SettledNow() { var (f, _, _) = FeetNow(); return FeetSettledFor(f, VerifiedFeet, footChangePending, failedRounds >= FeetGiveUpRounds); }
+
     string LogFit(bool verified, string feet, string why)
     {
         LastFitText = verified ? $"feet fit verified at {Now():HH:mm:ss} ({feet}): {why}" : $"FEET NOT VERIFIED at {Now():HH:mm:ss} ({feet}): {why}";
         h.Log("feet", verified ? "feet fit verified: " + why : "feet NOT verified: " + why);
         VerifiedFeet = verified ? feet : null; if (verified) VerifiedFeetAt = Now();
+        SimPace.Pulse();   // a wander walk waits for this (OutfitSettle.cs)
         if (verified) try { FeetVerified?.Invoke(feet); } catch { }
         return LastFitText;
     }

@@ -181,7 +181,7 @@ public static partial class Program
         ClearKeptPoseCopies();
         client.Self.ReplyToScriptDialog(d.Channel, d.ButtonLabels.IndexOf(pose), pose, d.ObjectID);
         path.Add(pose.Trim());
-        wLastPosePath = path.ToList(); wLastSoloPosePath = path.ToList();
+        SetLastPosePath(path.ToList()); wLastSoloPosePath = path.ToList();
         wLastPose = $"{DateTime.Now:HH:mm:ss} '{name}' {boat.ID}: {string.Join(" > ", path)} [boat, solo]";
         // 2026-10-14 13:17: 'tan 1' put her on top of David: verify, then the next free seat
         var ov = await PoseCheckOverlap(boat, pose, ct);

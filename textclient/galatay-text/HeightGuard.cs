@@ -54,6 +54,10 @@ public static partial class Program
 
     static string AnimName(UUID id) => BuiltinAnims.TryGetValue(id, out var n) ? n : id.ToString();
     static List<UUID> SelfAnims() => client.Self.SignaledAnimations.Keys.ToList();
+    // 2026-12-07 (David: stood up in the tub three times): BORED (express_bored, a built-in idle the tub's script restarts every 30 s) counted as "the seat's pose":
+    // the keeper re-asserted it, the maintenance tick never saw the real pose missing, and the real AVsitter anims were dropped. Built-in idles / expressions are
+    // never a seat pose; the built-in SIT anims stay (some furniture only plays those).
+    internal static bool IsNonPoseBuiltin(UUID id) => BuiltinAnims.ContainsKey(id) && !SitAnims.Contains(id);
     static bool HasPoseAnim(List<UUID> anims) => anims.Any(a => !BuiltinAnims.ContainsKey(a));
 
     // hover_height as our OWN AvatarAppearance reports it, or null if not received. 2026-10-26: this is NOT the hover David's viewer shows:

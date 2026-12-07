@@ -144,6 +144,7 @@
     <Compile Include="../galatay-text/VisitorArrival.cs" Link="Core/VisitorArrival.cs" />
     <Compile Include="../galatay-text/ParcelWatch.cs" Link="Core/ParcelWatch.cs" />
     <Compile Include="../galatay-text/AdultRedress.cs" Link="Core/AdultRedress.cs" />
+    <Compile Include="../galatay-text/OutfitSettle.cs" Link="Core/OutfitSettle.cs" />
     <Compile Include="../galatay-text/PoseRules.cs" Link="Core/PoseRules.cs" />
     <Compile Include="../galatay-text/Pay.cs" Link="Core/Pay.cs" />
     <Compile Include="../galatay-text/Donations.cs" Link="Core/Donations.cs" />

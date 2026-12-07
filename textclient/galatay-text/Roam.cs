@@ -1366,6 +1366,7 @@ public static partial class Program
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { RoamLog("sit check error: " + ex.GetBaseException().Message); }
 
+                await OutfitSettledBeforeWalk("roam leg", ct);   // OutfitSettle.cs
                 legs++;
                 var legFrom = RoamToGlobal(cur.Handle, meNow.X, meNow.Y);
                 RoamLog($"walk to {V(destLocal)} (leg {legs}, support z {supportZ:F2}, aim z {targetZ:F2} = support + {targetZ - supportZ:F2} measured, {HDist(meNow, destLocal):F0} m{(pick.Poi is { } why0 ? $", for the {RoamPoiWhy(why0, pick.PoiDistM)}" : "")}" +

@@ -64,7 +64,7 @@ public static partial class Program
     static string SeatedSeatKey() => SeatedSeatRoot()?.ID.ToString();
 
     // is the pose she is in now a sexual one (parent menus included)?
-    static bool SexualPoseRunningNow() => client.Self.SittingOn != 0 && PosePathIsSexual(wLastPosePath, PoseSeatIsAdult(SeatedSeatKey(), SeatedSeatName()));
+    static bool SexualPoseRunningNow() => client.Self.SittingOn != 0 && PosePathBelongsToSeat(wLastPoseSeatKey, SeatedSeatKey()) && PosePathIsSexual(wLastPosePath, PoseSeatIsAdult(SeatedSeatKey(), SeatedSeatName()));
 
     static void NakedRedressTick()
     {
@@ -88,7 +88,7 @@ public static partial class Program
             try { WLog("topless extras off: " + await ToplessExtrasOff()); } catch (Exception ex) { WLog("topless extras off failed: " + ex.GetBaseException().Message); }
         }
         catch (Exception ex) { nakedRetryAt = DateTime.Now.AddSeconds(30); WLog($"REDRESS in '{name}' failed (retry in 30 s): " + ex.GetBaseException().Message); }
-        finally { nakedRedressBusy = 0; }
+        finally { nakedRedressBusy = 0; SimPace.Pulse(); }
     }
 
     // quick relog (2026-11-03 David: "do you really need to get dressed when you're doing a quick naked relog?"): run/quick-relog is written by
@@ -106,11 +106,16 @@ public static partial class Program
 
     static async Task LeaveAdultPoseBeforeSwitch(bool nextSexual)
     {
-        switch (AdultExitStep(nextSexual, nakedRedressOutfit != null && !nakedFlowBusy, theVFaceOn))
+        Interlocked.Increment(ref theVStopNoRestore);   // the pose switch itself follows the STOP: no seat pose restore in between (TheVFace.cs)
+        try
         {
-            case "redress": await NakedRedressRun("switching to a non-adult pose"); for (int k = 0; k < 240 && Volatile.Read(ref nakedRedressBusy) == 1; k++) await Task.Delay(Jitter.Of(250)); break;
-            case "face-stop": await TheVFaceStop("switching to a non-adult pose"); break;
+            switch (AdultExitStep(nextSexual, nakedRedressOutfit != null && !nakedFlowBusy, theVFaceOn))
+            {
+                case "redress": await NakedRedressRun("switching to a non-adult pose"); for (int k = 0; k < 240 && Volatile.Read(ref nakedRedressBusy) == 1; k++) await Task.Delay(Jitter.Of(250)); break;
+                case "face-stop": await TheVFaceStop("switching to a non-adult pose"); break;
+            }
         }
+        finally { Interlocked.Decrement(ref theVStopNoRestore); }
     }
 
     // 2026-11-04 David: no re-dress while she is still seated at the end of a stay. The old NakedRedressBeforeStand ("put it back while

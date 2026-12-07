@@ -260,6 +260,7 @@ textclient/galatay-text/SwapVeil.cs	Task.Delay(180000)	1	keep-deadline	SwapVeilL
 textclient/galatay-text/SwapVeil.cs	newCancellationTokenSource(20000)	1	keep-deadline	SwapVeilLoginCleanup: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/TheVFace.cs	.Wait(4000)	1	keep-deadline	StandFaceFirst: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/TheVFace.cs	Task.Delay(250)	1	keep-poll	TheVFaceStop: tick of a loop that ends on the state it checks
+textclient/galatay-text/TheVFace.cs	newCancellationTokenSource(40000)	1	keep-deadline	SeatPoseRestoreAfterStopAll: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/Toilet.cs	Task.Delay(1000,ct)	1	keep-poll	ToiletUndress: 1 s pacing tick of the staged undress loop
 textclient/galatay-text/Toilet.cs	newCancellationTokenSource(60000)	1	keep-deadline	ToiletRestoreIfPending: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/VAuto.cs	Task.Delay(4000)	1	keep-process	VAutoCheckSoon: debounce window that merges a burst of removals into one check

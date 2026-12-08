@@ -18,7 +18,8 @@ public class Gal23SwapTests
         var o = OutfitSwapOrder(detach: 15, layersOff: 2, bodyParts: 4, layersOn: 6, attach: 8, offFirst: true, coverOn: 4, coverOff: 5, lateOff: 3);
         Assert.Equal(new[]
         {
-            SwapStep.DetachAll, SwapStep.LayersOff, SwapStep.BodyOn, SwapStep.CofLinksOff, SwapStep.LayersOn, SwapStep.CofLinksOn, SwapStep.BodyLinksOn, SwapStep.RebakeNow,
+            SwapStep.BodyOn, SwapStep.OldBodyLinksOff, SwapStep.BodyLinksOn, SwapStep.RebakeNow,   // the target shape first
+            SwapStep.DetachAll, SwapStep.LayersOff, SwapStep.CofLinksOff, SwapStep.LayersOn, SwapStep.CofLinksOn, SwapStep.RebakeNow,
             SwapStep.AttachCover, SwapStep.DetachCover, SwapStep.AttachAll, SwapStep.DetachRest,
         }, o);
         Assert.True(o.IndexOf(SwapStep.AttachCover) < o.IndexOf(SwapStep.DetachCover));   // the new body family is on before the old one goes: no floating head
@@ -85,7 +86,7 @@ public class Gal23SwapTests
     public void Body_parts_only_under_the_veil_still_bake()
     {
         var o = OutfitSwapOrder(0, 0, 4, 0, 0, offFirst: true);
-        Assert.Equal(new[] { SwapStep.BodyOn, SwapStep.CofLinksOff, SwapStep.BodyLinksOn, SwapStep.RebakeNow }, o);
+        Assert.Equal(new[] { SwapStep.BodyOn, SwapStep.OldBodyLinksOff, SwapStep.BodyLinksOn, SwapStep.RebakeNow }, o);
         Assert.DoesNotContain(SwapStep.DetachRest, OutfitSwapOrder(2, 0, 4, 0, 2));   // never in the normal order
     }
 

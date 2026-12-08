@@ -125,7 +125,7 @@ public static partial class Program
         foreach (var k in KeepAttachedIds()) s.Add(k);   // routes/_keep-attached.txt (Real Kisser): never detached by outfit/undress/bikini
         foreach (var k in AlwaysWearIds()) s.Add(k);     // routes/_always-wear.txt + the hard-coded N° 9 collar: never detached either
         foreach (var k in RlvLockedItems()) s.Add(k);    // Rlv.cs: items an RLV source locked on (@detach=n)
-        var sv = SwapVeilItem(); if (sv != UUID.Zero) s.Add(sv);   // SwapVeil.cs: no alpha-follow / undress / RLV strip takes the swap veil off
+        var sv = swapVeilRun?.Id ?? UUID.Zero; if (sv != UUID.Zero) s.Add(sv);   // SwapVeil.cs: while a swap runs under the veil, no alpha-follow / undress / RLV strip takes it off (the veil is the login veil: cof_unlink stays possible between swaps)
         try { var ao = AoItem; if (ao != UUID.Zero) s.Add(ao); } catch { }
         foreach (var p in WornPrims())
         {
@@ -193,41 +193,19 @@ public static partial class Program
         {
         using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
             var ctl = new SwapVeilCtl(); string r = null;
-            try { r = await OutfitWearSafeLocked(folder, ct, async plan => (await SwapVeilOnIfWanted(folder.Name, plan, ctl))?.Id ?? UUID.Zero, ctl); }
+            try { r = await OutfitWearSafeLocked(folder, ct, plan => SwapVeilOnIfWanted(folder.Name, plan, ctl)); }
             finally
             {
-                var veil = ctl.Early is { Added: true } e ? e : ctl.Deferred is { Added: true } d ? d : null;
-                if (veil != null) { var v = await SwapVeilOffAfterSettle(veil, failed: r == null); if (r != null) r += "\n  " + v; }
-                if (ctl.DeferredOff.Count > 0)
-                {   // GAL-26 android -> human: the old Kay body family stayed on under the veil (it was the visible body); off now that the veil is off
-                    var off = await SwapDeferredBodyOff(folder.Name, ctl.DeferredOff, CancellationToken.None);
-                    if (r != null) r += "\n  " + off;
+                if (ctl.Run is { Added: true } veil)
+                {
+                    if (veil.LeaveForLogin) Log("swap-veil", $"veil left on after '{folder.Name}': the login veil is still in charge of it");
+                    else { var v = await SwapVeilOffAfterSettle(veil, failed: r == null); if (r != null) r += "\n  " + v; }
                 }
             }
             WardrobeDressed(folder.Name); CollarStealthAfterOutfit(folder.Name); currentOutfit = folder.Name; NoteClothedOutfit(folder.Name); preStripOutfit = null; VAutoCheckSoon("outfit " + folder.Name); return r;
         }, ct);
 
-    /// <summary>GAL-26: take off the old android body family that was kept on until the swap veil came off (android -> human), with its COF links.</summary>
-    static async Task<string> SwapDeferredBodyOff(string outfit, List<(UUID Item, string Name)> off, CancellationToken ct)
-    {
-        try
-        {
-
-            foreach (var (id, nm) in off)
-            {
-                var r = DetachItem(id, "outfit swap (after the swap veil)");
-                Log("outfit", $"swap '{outfit}': detach '{nm}' {id} after the swap veil is off: {r}");
-            }
-            var td = DateTime.Now; bool gone = await UntilNotWorn(off.Select(o => o.Item).ToList(), 8000, ct);
-            var links = await CofLinksOffBatch(off.Select(o => o.Item), "outfit swap (after the swap veil)", ct);
-            var msg = $"old android body off after the swap veil ({off.Count}): {(gone ? "all gone" : "NOT all gone")} after {(DateTime.Now - td).TotalSeconds:F1} s: {string.Join(", ", off.Select(o => o.Name))}; {links}";
-            Log("outfit", $"swap '{outfit}': {msg}");
-            return msg;
-        }
-        catch (Exception ex) { var m = "old android body off after the swap veil FAILED: " + ex.GetBaseException().Message; Log("outfit", $"swap '{outfit}': WARNING {m}"); return m; }
-    }
-
-    static async Task<string> OutfitWearSafeLocked(InventoryFolder folder, CancellationToken ct, Func<SwapPlan, Task<UUID>> beforeChange = null, SwapVeilCtl veilCtl = null)
+    static async Task<string> OutfitWearSafeLocked(InventoryFolder folder, CancellationToken ct, Func<SwapPlan, Task<(SwapVeilRun run, UUID keepId)>> beforeChange = null)
     {
         await IdlePoseExitAsync("outfit change");   // IdlePose.cs
         IdleNoteActivity();   // 2026-11-11: an outfit change is not idle; restart the wait even if she was not posed
@@ -256,7 +234,8 @@ public static partial class Program
                 sb.AppendLine($"  always-wear: '{awi.Name}' goes on with every outfit");
             }
             // the swap veil (SwapVeil.cs) goes on HERE: planned, nothing changed yet; it is kept out of this change's layer removal
-            var keepLayer = beforeChange == null ? UUID.Zero : await beforeChange(new SwapPlan(items,
+            // keepLayer: a full veil that is on (put on now or already worn) stays linked through every COF removal of this change
+            var (_, keepLayer) = beforeChange == null ? (null, UUID.Zero) : await beforeChange(new SwapPlan(items,
                 attach.Select(a => (a, objs.FirstOrDefault(o => o.UUID == a)?.Name ?? a.ToString())).ToList(),
                 detach.Select(d => (d, worn.FirstOrDefault(w => w.Item == d)?.Name ?? d.ToString())).ToList()));
 
@@ -308,14 +287,8 @@ public static partial class Program
             var phases = offFirst ? PlanVeiledSwap(detach.Select(d => (d, worn.FirstOrDefault(w => w.Item == d)?.Name ?? "")).ToList(),
                                                    attach.Select(a => (a, objs.FirstOrDefault(o => o.UUID == a)?.Name ?? "")).ToList()) : null;
             string NameOf(UUID id) => worn.FirstOrDefault(w => w.Item == id)?.Name ?? objs.FirstOrDefault(o => o.UUID == id)?.Name ?? id.ToString();
-            // GAL-26: which way the body swap goes decides when the body veil is on (see RedressFast.BodySwapDirection)
-            var swapDir = offFirst && veilCtl != null ? BodySwapDirection(worn.Select(w => w.Name), target.Select(t => t.Name)) : BodySwapDir.None;
-            bool veilLate = swapDir == BodySwapDir.HumanToAndroid && veilCtl?.Deferred is { Added: false };
-            bool deferOldBody = swapDir == BodySwapDir.AndroidToHuman && veilCtl?.Early is { Added: true };
-            if (swapDir != BodySwapDir.None) Log("outfit", $"swap '{folder.Name}': {swapDir}; " + (veilLate ? "the swap veil goes on once the new android body family is worn"
-                : deferOldBody ? "the old android body family comes off only after the swap veil is off" : "swap veil timing unchanged"));
             foreach (var step in OutfitSwapOrder(detach.Count, removeCloth.Count, tBody.Count, addCloth.Count, attach.Count, offFirst,
-                         phases?.AttachCover.Count ?? 0, phases?.DetachCover.Count ?? 0, phases?.DetachLate.Count ?? 0, veilLate))
+                         phases?.AttachCover.Count ?? 0, phases?.DetachCover.Count ?? 0, phases?.DetachLate.Count ?? 0))
                 switch (step)
                 {
                     case SwapStep.DetachAll: // old attachments off AFTER the new ones went on (never undressed if interrupted); under the swap veil only the old "other" pieces
@@ -326,15 +299,6 @@ public static partial class Program
                             var needOn = !offFirst ? attach : step == SwapStep.DetachCover ? phases.AttachCover : step == SwapStep.DetachRest ? attach : new List<UUID>();
                             if (needOn.Count > 0) await UntilWorn(needOn, 8000, ct);   // ends when they rez (SimPace: event-driven, server-paced)
                             var offNow = !offFirst ? detach : step == SwapStep.DetachAll ? phases.DetachOther : step == SwapStep.DetachCover ? phases.DetachCover : phases.DetachLate;
-                            if (step == SwapStep.DetachCover && deferOldBody && offNow.Count > 0)
-                            {   // GAL-26 android -> human: the Kay mesh is the visible body while the veil hides the BOM LaraX body: it stays until the veil is off
-                                veilCtl.DeferredOff.AddRange(offNow.Select(id => (id, NameOf(id))));
-                                var kept = offNow.ToHashSet();   // the veil-off settle must not wait for them to be off
-                                veilCtl.Early?.Detach.RemoveAll(d => kept.Contains(d.Item));
-                                sb.AppendLine($"  old android body kept until the swap veil is off: {string.Join(", ", offNow.Select(id => "'" + NameOf(id) + "'"))}");
-                                Log("outfit", $"swap '{folder.Name}' (veil on): DetachCover ({offNow.Count}) deferred until the swap veil is off: {string.Join(", ", offNow.Select(NameOf))}");
-                                break;
-                            }
                             foreach (var id in offNow)
                             {
                                 var nm = NameOf(id);
@@ -361,7 +325,10 @@ public static partial class Program
                         client.Appearance.RemoveFromOutfit(removeCloth);
                         foreach (var it in removeCloth) sb.AppendLine($"  layer off: '{it.Name}'");
                         break;
-                    case SwapStep.BodyOn: client.Appearance.AddToOutfit(tBody.Cast<InventoryItem>().ToList(), true); break;
+                    case SwapStep.BodyOn:
+                        client.Appearance.AddToOutfit(tBody.Cast<InventoryItem>().ToList(), true);
+                        if (offFirst) Log("outfit", $"swap '{folder.Name}' (veil on): target body parts first, before any attachment changes: {string.Join(", ", tBody.Select(b => "'" + b.Name + "'"))}");
+                        break;
                     case SwapStep.LayersOn:
                         client.Appearance.AddToOutfit(addCloth, false);
                         foreach (var c in addCloth) sb.AppendLine($"  layer on: '{c.Name}'");
@@ -385,15 +352,11 @@ public static partial class Program
                             Log("outfit", $"swap '{folder.Name}' (veil on): sim bake for COF v{cofNow} {(baked ? "confirmed" : "not confirmed (going on)")} after {(DateTime.Now - tk).TotalSeconds:F1} s");
                         }
                         break;
+                    case SwapStep.OldBodyLinksOff: // the replaced shape/skin links out before the target shape is baked (SL bakes ONE shape)
+                        if (replacedBody.Count > 0) sb.AppendLine("  old body parts: " + await CofLinksOffBatch(replacedBody.Distinct(), "outfit swap (old body parts, target shape first)", ct));
+                        break;
                     case SwapStep.BodyLinksOn: // GAL-26: the new shape/skin COF links before the early bake (the old ones went in CofLinksOff)
                         sb.AppendLine("  body parts: " + await CofLinksOnBatch(tBody.Cast<InventoryItem>().ToList(), new Dictionary<UUID, string>(), "outfit swap (body parts, before the bake)", ct));
-                        break;
-                    case SwapStep.VeilOn: // GAL-26 human -> android: the new android body family is worn; now the body veil may hide the old BOM LaraX body
-                        if (veilCtl?.Deferred is { Added: false } late)
-                        {
-                            await SwapVeilPutOn(late, $"human -> android ('{folder.Name}'), after the new android body family");
-                            if (!late.Added) veilCtl.Deferred = null;
-                        }
                         break;
                     case SwapStep.AttachAll: // ADD, never replace. The mesh body first and on its own, then its add-on, head, hair, clothing (SwapAttachOrder); under the veil only what the cover phase did not put on
                         {

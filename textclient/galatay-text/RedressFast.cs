@@ -57,43 +57,41 @@ public static partial class Program
     }
 
     // ---- outfit wear order ----------------------------------------------------------------------------------------
-    internal enum SwapStep { DetachAll, LayersOff, BodyOn, LayersOn, CofLinksOff, CofLinksOn, BodyLinksOn, RebakeNow, AttachAll, DetachRest, AttachCover, DetachCover, VeilOn }
+    internal enum SwapStep { DetachAll, LayersOff, BodyOn, LayersOn, CofLinksOff, CofLinksOn, BodyLinksOn, OldBodyLinksOff, RebakeNow, AttachAll, DetachRest, AttachCover, DetachCover }
 
     // Pure: the order of an outfit wear (the bikini on/off included). Old attachments all detached at once, layer changes
     // sent together, COF links removed / added in one batch each, the bake right away; new attachments only after that
     // (and after the short pause that keeps a new hair from landing on the old one).
     // 2026-10-12 16:13 (beach swap interrupted by a 96 s freeze left her naked): put the NEW things on first, then take
     // the old ones off, so an interrupted swap leaves her wearing both outfits, never nothing.
-    // 2026-12-06 (GAL-23, David t3734u/t3745u: "your human clothes appeared before you put the veil over your robot body"): the swap veil is a
-    // SYSTEM body alpha: it hides the system avatar and BOM skin on the LaraX body, never mesh with its own textures (Kay body and head pieces,
-    // clothes). offFirst (veil on, either direction) therefore runs in phases, so the mesh that is NOT hidden never shows next to the mesh
-    // that goes away and the head never floats without a body (2026-12-07 10:37-10:38 test, GAL-23 follow-up):
-    //   1 DetachAll    old "other" pieces (clothes, jewellery, shoes, HUD-less extras): the LaraX clothes must not sit on the Kay body
-    //   2 LayersOff, BodyOn (new shape/skin), CofLinksOff (old links), LayersOn, CofLinksOn, RebakeNow: the human/android skin is baked before
-    //     anything else changes, so the head (BOM) shows the new skin early
-    //   3 AttachCover  the NEW mesh body family on (body, add-on, skeleton, hands, feet, Kay HP): hidden by the veil when BOM, else visible,
-    //                  while the OLD body is still on, so the head always has a body
+    // 2026-12-06 (GAL-23, David t3734u/t3745u: "your human clothes appeared before you put the veil over your robot body"): under the swap veil
+    // (offFirst) the swap runs in phases:
+    //   0 BodyOn, OldBodyLinksOff, BodyLinksOn, RebakeNow: the TARGET outfit's shape (and skin) on first, the old shape/skin links out, the new ones
+    //     in, baked and confirmed by the sim, before any attachment changes (2026-12-07 16:04 PT, David: the Kay body showed on the human shape
+    //     with very large breasts)
+    //   1 DetachAll    old "other" pieces (clothes, jewellery, shoes, HUD-less extras)
+    //   2 LayersOff, CofLinksOff (old attachment and layer links), LayersOn, CofLinksOn, RebakeNow (when layers changed)
+    //   3 AttachCover  the NEW mesh body family on (body, add-on, skeleton, hands, feet, Kay HP) while the OLD body is still on
     //   4 DetachCover  the OLD body family off (Kay body/hands/feet/headphones/HP, or the LaraX body and add-on)
     //   5 AttachAll    the rest of the new outfit (hair, eyes, clothes, ...)
     //   6 DetachRest   old hair, eyes and head pieces last: eyes and hair are swapped, never missing
+    // The swap veil is the FULL-avatar login veil since 2026-12-07 (it hides head, eyes and hair too) and is on before step 0 in both directions.
     // coverOn / coverOff / lateOff say how many of attach / detach belong to phases 3, 4 and 6; without them (and without offFirst) the order is
     // the one from before: new things on, old things off.
     internal static List<SwapStep> OutfitSwapOrder(int detach, int layersOff, int bodyParts, int layersOn, int attach, bool offFirst = false,
-        int coverOn = 0, int coverOff = 0, int lateOff = 0, bool veilLate = false)
+        int coverOn = 0, int coverOff = 0, int lateOff = 0)
     {
         var s = new List<SwapStep>();
         if (offFirst)
         {
+            if (bodyParts > 0) { s.Add(SwapStep.BodyOn); s.Add(SwapStep.OldBodyLinksOff); s.Add(SwapStep.BodyLinksOn); s.Add(SwapStep.RebakeNow); }   // the target shape first
             if (detach - coverOff - lateOff > 0) s.Add(SwapStep.DetachAll);
             if (layersOff > 0) s.Add(SwapStep.LayersOff);
-            if (bodyParts > 0) s.Add(SwapStep.BodyOn);
-            if (detach > 0 || layersOff > 0 || bodyParts > 0) s.Add(SwapStep.CofLinksOff);
+            if (detach > 0 || layersOff > 0) s.Add(SwapStep.CofLinksOff);
             if (layersOn > 0) s.Add(SwapStep.LayersOn);
             if (layersOn > 0) s.Add(SwapStep.CofLinksOn);
-            if (bodyParts > 0) s.Add(SwapStep.BodyLinksOn);   // GAL-26: the new shape/skin links go in before this bake (they used to be linked only after the loop)
-            if (layersOff > 0 || layersOn > 0 || bodyParts > 0) s.Add(SwapStep.RebakeNow);
+            if (layersOff > 0 || layersOn > 0) s.Add(SwapStep.RebakeNow);
             if (coverOn > 0) s.Add(SwapStep.AttachCover);
-            if (veilLate) s.Add(SwapStep.VeilOn);             // GAL-26: human -> android: the body veil only once the new android body is on (it would hide the BOM LaraX body)
             if (coverOff > 0) s.Add(SwapStep.DetachCover);
             if (attach - coverOn > 0) s.Add(SwapStep.AttachAll);
             if (lateOff > 0) s.Add(SwapStep.DetachRest);
@@ -167,6 +165,8 @@ public static partial class Program
     //    body but not the mesh EvoX head nor the Kay mesh. So whenever the veil was on and the Kay pieces were not worn, only the head showed.
     //    human -> android: veil on 14:09:30, Kay on 14:09:33-37 -> veil only after the new Kay family is worn (SwapStep.VeilOn).
     //    android -> human: Kay off 14:11:00, veil off 14:11:14 -> the old Kay family comes off only after the veil is off.
+    //    2026-12-07 16:03 PT (David): the FULL-avatar login veil hides everything, head and mesh included, so both of those timings were undone:
+    //    the full veil is on before any change in both directions and the old body family comes off under it. BodySwapDirection is only tested now.
     internal enum BodySwapDir { None, HumanToAndroid, AndroidToHuman }
 
     /// <summary>Pure (tested): which way a body swap goes, from the body families worn and in the target outfit.</summary>

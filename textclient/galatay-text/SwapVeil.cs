@@ -11,10 +11,12 @@
 //   (or was silent ReadyTimeoutSec / KnownSilentTimeoutSec, the login veil's rules), the worn set has not changed for StableSec, the sim has
 //   sent our appearance for the COF version the swap ended on (the bake), plus GraceSec. MaxSettleSec after the swap ends it comes off
 //   regardless, with a WARNING naming what was still missing: the veil never sticks.
-// The login veil item (routes/_login-veil.txt) is a FULL-avatar alpha since 2026-10-30 12:03 (head, eyes and hair masked too: hair, teeth, eyes
-// and lashes are stashed at logout so nothing floats). Mid-session nothing is stashed, so that veil would leave eyes, teeth, hair and lashes
-// floating; the swap veil is the body-only alpha: routes/_swap-veil.txt, else the original body-only login veil build of 2026-10-30 11:33
-// (d87120d0, 'Galatea login veil (body alpha)'); 'veil create swap' makes a new one. Only an Alpha wearable with one of BodyVeilNames is used.
+// 2026-12-07 16:02-16:06 PT (David, watching): the body-only swap veil did not hide the EvoX head / face or the Kay mesh, and PR 535 (GAL-26)
+// had moved the human -> android veil to after the new Kay body (+13 s), so he was flashed. The FULL-avatar login veil
+// (routes/_login-veil.txt, f722f58d 'Galatea login veil (full avatar alpha)') worn by hand before a swap hid everything and the swap "looked
+// correct". So the swap veil IS the full-avatar login veil (routes/_login-veil.txt), put on and baked (sim-confirmed) BEFORE any change in BOTH
+// directions, and taken off only by the veil-off step after the swap settled. A full veil already worn (the login veil during the login, or one
+// worn by hand) is reused: kept out of the swap's layer removal, and taken off at the end unless the login itself still owns it.
 // Never saved into an outfit (OutfitSave excludes it), protected from alpha-follow / undress / RLV strips (OutfitProtectedIds), not removed
 // by the swap's own layer pass, its COF link removed and read back at veil-off; a login finding it still linked/worn takes it off.
 using LibreMetaverse;
@@ -27,22 +29,20 @@ internal static class SwapVeil
     internal static readonly UUID LegacyBodyVeil = new("d87120d0-e113-3763-83ee-0d682730f955");
     internal const string LegacyBodyVeilName = "Galatea login veil (body alpha)";
 
-    /// <summary>Pure (tested): the swap veil item: routes/_swap-veil.txt's first id, else the original body-only veil build.</summary>
-    internal static UUID ItemFrom(string fileText)
-    {
-        var id = fileText == null ? UUID.Zero : LoginVeil.ParseVeilFile(fileText);
-        return id != UUID.Zero ? id : LegacyBodyVeil;
-    }
+    /// <summary>Pure (tested): the swap veil item is the full-avatar login veil, routes/_login-veil.txt's first id (2026-12-07 16:03 PT, David:
+    /// the full veil hides everything; the body-only one left the head and mesh showing). No file: no swap veil.</summary>
+    internal static UUID ItemFrom(string loginVeilFileText) => loginVeilFileText == null ? UUID.Zero : LoginVeil.ParseVeilFile(loginVeilFileText);
 
-    /// <summary>Pure (tested): only a body-only veil may be the swap veil (never the full-avatar login veil: eyes, teeth and hair would float).</summary>
-    internal static bool IsBodyVeilName(string name) => name is LoginVeilAsset.SwapName or LegacyBodyVeilName;
+    /// <summary>Pure (tested): the swap veil must be an Alpha wearable and never the old body-only veil.</summary>
+    internal static bool IsFullVeil(bool isAlphaWearable, string name) => isAlphaWearable && name != LoginVeilAsset.SwapName && name != LegacyBodyVeilName;
 
     /// <summary>Pure (tested): does this outfit change get the swap veil? A body swap in EITHER direction: android -> human (she is in an android
     /// body or an Android* outfit, the target is not an Android* outfit and brings a human mesh body) and human -> android (she is not in an
     /// android body, the target is an Android* outfit or brings an android body family; GAL-23 2026-12-07: the Kay pieces rezzed on top of
-    /// the human BOM skin). Human -> human, android -> android and outfits that keep the current body: no veil. Never while the login veil is on.</summary>
+    /// the human BOM skin). Human -> human, android -> android and outfits that keep the current body: no veil. A full veil already worn does not
+    /// cancel it: that veil is reused (see SwapVeilOnIfWanted).</summary>
     internal static (bool veil, string why) Wanted(bool androidBodyWorn, string currentOutfit, string targetOutfit, IEnumerable<string> targetItemNames,
-        bool veilConfigured, bool loginVeilActive)
+        bool veilConfigured)
     {
         bool androidNow = androidBodyWorn || Program.IsAndroidOutfit(currentOutfit);
         var fams = (targetItemNames ?? Enumerable.Empty<string>()).Select(Program.BodyFamily).Where(f => f != null).ToHashSet();
@@ -50,14 +50,12 @@ internal static class SwapVeil
         {
             if (!Program.IsAndroidOutfit(targetOutfit) && !fams.Any(Program.IsAndroidFamily)) return (false, "not in an android body");
             if (!veilConfigured) return (false, "no swap veil configured");
-            if (loginVeilActive) return (false, "the login veil is on");
             return (true, $"human -> android ('{targetOutfit}')");
         }
         if (Program.IsAndroidOutfit(targetOutfit)) return (false, $"'{targetOutfit}' is an android outfit");
         if (fams.Any(Program.IsAndroidFamily)) return (false, $"'{targetOutfit}' brings an android body");
         if (fams.Count == 0) return (false, $"'{targetOutfit}' has no mesh body (the current body stays)");
         if (!veilConfigured) return (false, "no swap veil configured");
-        if (loginVeilActive) return (false, "the login veil is on");
         return (true, $"android -> human ('{targetOutfit}', body {string.Join("/", fams.OrderBy(f => f))})");
     }
 
@@ -126,110 +124,79 @@ public static partial class Program
         public List<(UUID Item, string Name)> Targets = new(), Attach = new(), Detach = new();
         public readonly System.Collections.Concurrent.ConcurrentDictionary<UUID, double> SeenSec = new();
         public volatile bool Done;
+        public bool Reused;        // the full veil was already worn (login veil / worn by hand): not put on by this swap
+        public bool LeaveForLogin; // the login itself still owns the veil (loginVeilOffAt == MaxValue): the veil-off step leaves it on
     }
     static volatile SwapVeilRun swapVeilRun;
 
-    /// <summary>GAL-26: the swap veil runs of one outfit change. Early = put on before any change (android -> human, and when the direction is
-    /// unknown); Deferred = prepared but put on later, once the new android body family is worn (human -> android). DeferredOff = the old
-    /// android body family, taken off only after the veil is off (android -> human).</summary>
+    /// <summary>The swap veil run of one outfit change (put on before any change, both directions). OutfitWearSafe takes it off after the change.</summary>
     internal sealed class SwapVeilCtl
     {
-        public SwapVeilRun Early, Deferred;
-        public List<(UUID Item, string Name)> DeferredOff = new();
+        public SwapVeilRun Run;
     }
     /// <summary>Every object's latest "Ready" owner-say (LoginOrderNoteChat); the login's loginReadyAt keeps only the first one since login.</summary>
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> objectReadyAt = new();
     static UUID SwapVeilItem()
     {
         if (Env("GT_SWAP_VEIL", "1") == "0") return UUID.Zero;
-        try { var f = Path.Combine(RouteDir, "_swap-veil.txt"); return SwapVeil.ItemFrom(File.Exists(f) ? File.ReadAllText(f) : null); } catch { return SwapVeil.LegacyBodyVeil; }
+        try { var f = Path.Combine(RouteDir, "_login-veil.txt"); return SwapVeil.ItemFrom(File.Exists(f) ? File.ReadAllText(f) : null); } catch { return UUID.Zero; }
     }
     static int CofVersionNow(UUID cofId)
     {
         try { return cofId != UUID.Zero && client.Inventory.Store.Contains(cofId) && client.Inventory.Store[cofId] is InventoryFolder f ? f.Version : -1; } catch { return -1; }
     }
 
-    /// <summary>OutfitWearSafeLocked's hook, after the plan and before any change: on an android -> human change, the body veil on and baked.
-    /// Returns the run (the caller takes the veil off after the change, whatever happens), or null: no veil.</summary>
-    static async Task<SwapVeilRun> SwapVeilOnIfWanted(string outfit, SwapPlan plan, SwapVeilCtl ctl = null)
+    /// <summary>OutfitWearSafeLocked's hook, after the plan and before any change: on a body swap (either direction) the full-avatar veil on and
+    /// baked (sim-confirmed) before anything changes. A full veil already worn is reused. Returns the run (OutfitWearSafe takes the veil off
+    /// after the change, whatever happens), or null: no veil. keepId = the veil id to keep out of this change's layer removal.</summary>
+    static async Task<(SwapVeilRun run, UUID keepId)> SwapVeilOnIfWanted(string outfit, SwapPlan plan, SwapVeilCtl ctl = null)
     {
         var id = SwapVeilItem(); bool androidBody = AndroidWorn();
-        bool loginVeil = loginVeilOffAt == DateTime.MaxValue || LoginVeilWorn(LoginVeilItem());
-        var (want, why) = SwapVeil.Wanted(androidBody, currentOutfit, outfit, plan.Items.Select(i => i.Name), id != UUID.Zero, loginVeil);
-        if (!want) { if (androidBody || IsAndroidOutfit(currentOutfit)) Log("swap-veil", $"outfit '{outfit}': no swap veil ({why})"); return null; }
+        var (want, why) = SwapVeil.Wanted(androidBody, currentOutfit, outfit, plan.Items.Select(i => i.Name), id != UUID.Zero);
+        if (!want) { if (androidBody || IsAndroidOutfit(currentOutfit)) Log("swap-veil", $"outfit '{outfit}': no swap veil ({why})"); return (null, UUID.Zero); }
         var run = new SwapVeilRun { Id = id, T0 = DateTime.Now, Outfit = outfit, SimAtOn = simAttCof,
             Targets = plan.Items.Where(i => i is InventoryObject || i is InventoryAttachment).Select(i => (i.UUID, i.Name)).ToList(), Attach = plan.Attach.ToList(), Detach = plan.Detach.ToList() };
-        // GAL-26: human -> android (the worn LaraX body is BOM, hidden by the body veil; the new Kay mesh is not): prepare the veil, put it on later
-        List<string> wornNow; try { wornNow = WornPrims().Select(p => p.Properties?.Name ?? "").ToList(); } catch { wornNow = new(); }
-        var dir = BodySwapDirection(wornNow, plan.Items.Select(i => i.Name));
-        if (ctl != null && dir == BodySwapDir.HumanToAndroid)
-        {
-            try
-            {
-                using var pc = new CancellationTokenSource();
-                var pit = await FetchItemRO(id, pc.Token);
-                if (pit is InventoryWearable pw && pw.WearableType == WearableType.Alpha && SwapVeil.IsBodyVeilName(pit.Name))
-                {
-                    run.Item = pit;
-                    var pcof = await CofFolder(pc.Token); run.CofId = pcof?.UUID ?? UUID.Zero;
-                    ctl.Deferred = run;
-                    Log("swap-veil", $"outfit '{outfit}': swap veil '{pit.Name}' prepared; it goes on once the new android body family is worn (human -> android)");
-                    return run;   // its id keeps the veil out of this change's layer removal and keeps the phased order
-                }
-                Log("swap-veil", $"WARNING outfit '{outfit}': swap veil {id} not usable ({(pit == null ? "not found" : $"'{pit.Name}'")}); changing without a veil");
-            }
-            catch (Exception ex) { Log("swap-veil", $"veil prepare failed for '{outfit}': {ex.GetBaseException().Message}; changing without a veil"); }
-            return null;
-        }
-        if (ctl != null) ctl.Early = run;
+        if (ctl != null) ctl.Run = run;
+        using var cts = new CancellationTokenSource(Jitter.Of(15000));
+        bool linked = false;
         try
         {
-            using var cts = new CancellationTokenSource(Jitter.Of(15000));
             var it = await FetchItemRO(id, cts.Token);
-            if (it is not InventoryWearable w || w.WearableType != WearableType.Alpha || !SwapVeil.IsBodyVeilName(it.Name))
-            { Log("swap-veil", $"WARNING outfit '{outfit}': swap veil {id} not usable ({(it == null ? "not found" : $"'{it.Name}'")}; 'veil create swap' makes a body-only one): changing without a veil"); return null; }
+            if (it is not InventoryWearable w || !SwapVeil.IsFullVeil(w.WearableType == WearableType.Alpha, it.Name))
+            { Log("swap-veil", $"WARNING outfit '{outfit}': swap veil {id} not usable ({(it == null ? "not found" : $"'{it.Name}'")}; routes/_login-veil.txt must name the full-avatar alpha): changing without a veil"); if (ctl != null) ctl.Run = null; return (null, UUID.Zero); }
             run.Item = it;
             var cof = await CofFolder(cts.Token); run.CofId = cof?.UUID ?? UUID.Zero;
+            if (run.CofId != UUID.Zero)
+            {
+                var (kids, okRead) = await ReadFolderTimed(run.CofId, cts.Token, 8000);
+                linked = okRead && kids.OfType<InventoryItem>().Any(l => l.ParentUUID == run.CofId && l.IsLink() && l.AssetUUID == id);
+            }
+            run.Reused = linked || LoginVeilWorn(id);
+            run.LeaveForLogin = loginVeilOffAt == DateTime.MaxValue;   // the login is still running its veil: it takes it off itself
             run.SimAtOn = simAttCof; swapVeilRun = run; SwapVeilWatchSeen(run);
             run.Added = true;
-            if (!LoginVeilWorn(id)) client.Appearance.AddToOutfit(new List<InventoryItem> { it }, false);
-            var add = await CofLinksOnBatch(new List<InventoryItem> { it }, null, "swap veil on", cts.Token);
+            string add;
+            if (linked) add = "already linked in Current Outfit, reused";
+            else
+            {
+                if (!LoginVeilWorn(id)) client.Appearance.AddToOutfit(new List<InventoryItem> { it }, false);
+                add = (run.Reused ? "worn but not linked, link added: " : "") + await CofLinksOnBatch(new List<InventoryItem> { it }, null, "swap veil on", cts.Token);
+                var (kids2, ok2) = run.CofId != UUID.Zero ? await ReadFolderTimed(run.CofId, cts.Token, 8000) : (new List<InventoryBase>(), false);
+                if (ok2 && !kids2.OfType<InventoryItem>().Any(l => l.ParentUUID == run.CofId && l.IsLink() && l.AssetUUID == id))
+                    Log("swap-veil", $"WARNING outfit '{outfit}': veil link not in Current Outfit after putting it on ({add}); it may not hide anything");
+            }
             var bake = await RebakeNow("swap veil on");
-            bool conf = false;
-            for (int i = 0; i < SwapVeil.OnConfirmMaxSec * 10; i++) { if (LoginVeil.BakeConfirmed(run.SimAtOn, simAttCof)) { conf = true; break; } await Task.Delay(Jitter.Of(100)); }
+            bool conf = await SimPace.Until(() => LoginVeil.BakeConfirmed(run.SimAtOn, simAttCof), (int)(SwapVeil.OnConfirmMaxSec * 1000), cts.Token);
             Log("swap-veil", $"veil '{it.Name}' on before the change ({why}): {add}; {bake}; " + (conf ? $"sim appearance COF v{run.SimAtOn} -> v{simAttCof} at +{(DateTime.Now - run.T0).TotalSeconds:F1} s"
-                : $"no sim appearance for a newer COF than v{run.SimAtOn} in {SwapVeil.OnConfirmMaxSec:F0} s (changing anyway)"));
+                : $"no sim appearance for a newer COF than v{run.SimAtOn} in {SwapVeil.OnConfirmMaxSec:F0} s" + (run.Reused ? " (already worn before this change)" : " (changing anyway)"))
+                + (run.LeaveForLogin ? "; the login owns it: left on at the end" : ""));
         }
         catch (Exception ex)
         {
             Log("swap-veil", $"veil on failed for '{outfit}': {ex.GetBaseException().Message}" + (run.Added ? "; it comes off after the change anyway" : ""));
-            if (!run.Added) { swapVeilRun = null; run.Done = true; return null; }
+            if (!run.Added) { swapVeilRun = null; run.Done = true; if (ctl != null) ctl.Run = null; return (null, UUID.Zero); }
         }
-        return run;
-    }
-
-    /// <summary>GAL-26: put a prepared (deferred) swap veil on now, and wait for the sim's appearance that bakes it (event-driven, capped by
-    /// OnConfirmMaxSec). Sets run.Added. Never throws.</summary>
-    static async Task SwapVeilPutOn(SwapVeilRun run, string why)
-    {
-        try
-        {
-            using var cts = new CancellationTokenSource();
-            var it = run.Item;
-            run.T0 = DateTime.Now;
-            run.SimAtOn = simAttCof; swapVeilRun = run; SwapVeilWatchSeen(run);
-            run.Added = true;
-            if (!LoginVeilWorn(run.Id)) client.Appearance.AddToOutfit(new List<InventoryItem> { it }, false);
-            var add = await CofLinksOnBatch(new List<InventoryItem> { it }, null, "swap veil on", cts.Token);
-            var bake = await RebakeNow("swap veil on");
-            bool conf = await SimPace.Until(() => LoginVeil.BakeConfirmed(run.SimAtOn, simAttCof), (int)(SwapVeil.OnConfirmMaxSec * 1000));
-            Log("swap-veil", $"veil '{it.Name}' on ({why}): {add}; {bake}; " + (conf ? $"sim appearance COF v{run.SimAtOn} -> v{simAttCof} at +{(DateTime.Now - run.T0).TotalSeconds:F1} s"
-                : $"no sim appearance for a newer COF than v{run.SimAtOn} in {SwapVeil.OnConfirmMaxSec:F0} s (going on)"));
-        }
-        catch (Exception ex)
-        {
-            Log("swap-veil", $"veil on failed ({why}): {ex.GetBaseException().Message}" + (run.Added ? "; it comes off after the change anyway" : ""));
-        }
+        return (run, id);
     }
 
     /// <summary>While the veil is on: when each outfit object is first seen worn (seconds since veil-on), for the silent-garment timeout.</summary>
@@ -308,10 +275,11 @@ public static partial class Program
         catch (Exception ex) { return (false, "veil off failed: " + ex.GetBaseException().Message); }
     }
 
-    /// <summary>Every login, once the login veil is done: a swap veil still worn or linked (a disconnect mid-change) comes off.</summary>
+    /// <summary>Every login, once the login veil is done: an OLD body-only swap veil (d87120d0) still worn or linked (a disconnect mid-change
+    /// before 2026-12-07) comes off. The swap veil is the full-avatar login veil now, and that one belongs to the login: never touched here.</summary>
     static void SwapVeilLoginCleanup()
     {
-        var id = SwapVeilItem(); if (id == UUID.Zero) return;
+        var id = SwapVeil.LegacyBodyVeil; if (id == SwapVeilItem()) return;
         _ = Task.Run(async () =>
         {
             try

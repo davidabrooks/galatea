@@ -1,5 +1,6 @@
 using GalatayText;
 using LibreMetaverse;
+using System.Linq;
 using Xunit;
 using static GalatayText.Program;
 
@@ -34,7 +35,7 @@ public class Gal26SwapHeadTests
     public void Under_the_veil_the_new_shape_links_go_in_before_the_early_bake_both_directions()
     {
         var o = OutfitSwapOrder(detach: 8, layersOff: 6, bodyParts: 4, layersOn: 2, attach: 15, offFirst: true, coverOn: 12, coverOff: 2, lateOff: 2);
-        Assert.True(o.IndexOf(SwapStep.CofLinksOff) < o.IndexOf(SwapStep.BodyLinksOn));   // old shape link out ...
+        Assert.True(o.IndexOf(SwapStep.OldBodyLinksOff) < o.IndexOf(SwapStep.BodyLinksOn));   // old shape link out ...
         Assert.True(o.IndexOf(SwapStep.BodyLinksOn) < o.IndexOf(SwapStep.RebakeNow));      // ... new shape link in before the bake
         Assert.True(o.IndexOf(SwapStep.RebakeNow) < o.IndexOf(SwapStep.AttachCover));
     }
@@ -47,12 +48,37 @@ public class Gal26SwapHeadTests
     }
 
     [Fact]
-    public void Human_to_android_the_veil_goes_on_after_the_new_android_body_and_before_the_old_LaraX_body_goes()
+    public void Under_the_full_veil_the_target_shape_goes_on_first_before_any_attachment_changes_both_directions()
     {
-        var o = OutfitSwapOrder(detach: 8, layersOff: 6, bodyParts: 4, layersOn: 2, attach: 15, offFirst: true, coverOn: 12, coverOff: 2, lateOff: 2, veilLate: true);
-        Assert.True(o.IndexOf(SwapStep.AttachCover) < o.IndexOf(SwapStep.VeilOn));    // Kay on (visible) first: the head keeps a body
-        Assert.True(o.IndexOf(SwapStep.VeilOn) < o.IndexOf(SwapStep.DetachCover));    // then the veil may hide the BOM LaraX body, then it goes
-        var early = OutfitSwapOrder(detach: 15, layersOff: 2, bodyParts: 4, layersOn: 6, attach: 8, offFirst: true, coverOn: 2, coverOff: 12, lateOff: 3);
-        Assert.DoesNotContain(SwapStep.VeilOn, early);                                 // android -> human: the veil is on from the start
+        // 2026-12-07 16:04 PT, David: human -> android, the Kay body showed on the human shape with very large breasts
+        foreach (var o in new[]
+        {
+            OutfitSwapOrder(detach: 8, layersOff: 6, bodyParts: 4, layersOn: 2, attach: 15, offFirst: true, coverOn: 12, coverOff: 2, lateOff: 2),   // human -> android
+            OutfitSwapOrder(detach: 15, layersOff: 2, bodyParts: 4, layersOn: 6, attach: 8, offFirst: true, coverOn: 2, coverOff: 12, lateOff: 3),  // android -> human
+        })
+        {
+            Assert.Equal(new[] { SwapStep.BodyOn, SwapStep.OldBodyLinksOff, SwapStep.BodyLinksOn, SwapStep.RebakeNow }, o.Take(4));
+            int firstAttachChange = o.FindIndex(x => x is SwapStep.DetachAll or SwapStep.AttachCover or SwapStep.AttachAll);
+            Assert.True(firstAttachChange > o.IndexOf(SwapStep.RebakeNow));   // no attachment changes before the shape bake
+        }
+    }
+
+    [Fact]
+    public void No_deferred_veil_and_no_old_body_kept_past_the_veil_off()
+    {
+        // the full veil hides the mesh too, so the old body family comes off under the veil (in its DetachCover phase)
+        var src = File.ReadAllText(Path.Combine(RepoRoot(), "textclient", "galatay-text", "OutfitSafe.cs"));
+        Assert.DoesNotContain("SwapStep.VeilOn", src);
+        Assert.DoesNotContain("deferred until the swap veil is off", src);
+        var sv = File.ReadAllText(Path.Combine(RepoRoot(), "textclient", "galatay-text", "SwapVeil.cs"));
+        Assert.DoesNotContain("_swap-veil.txt\"", sv);
+        Assert.Contains("_login-veil.txt", sv);
+    }
+
+    static string RepoRoot()
+    {
+        var d = new DirectoryInfo(AppContext.BaseDirectory);
+        while (d != null && !File.Exists(Path.Combine(d.FullName, "README.md"))) d = d.Parent;
+        return d?.FullName ?? throw new InvalidOperationException("repo root not found");
     }
 }

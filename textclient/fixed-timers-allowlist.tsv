@@ -254,7 +254,7 @@ textclient/galatay-text/StandStepOff.cs	Task.Delay(350,ct)	1	keep-human	step-off
 textclient/galatay-text/StandStepOff.cs	Task.Delay(150,ct)	1	keep-human	step-off nudge: 150 ms release between movement pulses
 textclient/galatay-text/StopAnims.cs	Task.Delay(4000)	1	keep-report	StopAnimsCmd: observation window: reports which animations come back (from several sources, at different times) after a stop
 textclient/galatay-text/SwapVeil.cs	newCancellationTokenSource(15000)	1	keep-deadline	SwapVeilOnIfWanted: safety deadline on an awaited answer, lock or request; ends early when it comes
-textclient/galatay-text/SwapVeil.cs	Task.Delay(100)	2	keep-poll	SwapVeilOnIfWanted: tick of a loop that ends on the state it checks | SwapVeilTakeOff: tick of a loop that ends on the state it checks
+textclient/galatay-text/SwapVeil.cs	Task.Delay(100)	1	keep-poll	SwapVeilTakeOff: tick of a loop that ends on the state it checks
 textclient/galatay-text/SwapVeil.cs	newCancellationTokenSource(30000)	1	keep-deadline	SwapVeilTakeOff: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/SwapVeil.cs	Task.Delay(180000)	1	keep-deadline	SwapVeilLoginCleanup: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/SwapVeil.cs	newCancellationTokenSource(20000)	1	keep-deadline	SwapVeilLoginCleanup: safety deadline on an awaited answer, lock or request; ends early when it comes

@@ -79,7 +79,7 @@ public static partial class Program
         catch (Exception ex) { return "veil create failed: " + ex.GetBaseException().Message; }
     }
 
-    /// <summary>'veil create swap [force]': the body-only swap veil (SwapVeil.cs), written to routes/_swap-veil.txt. Not worn.</summary>
+    /// <summary>'veil create swap [force]': makes a body-only alpha (routes/_swap-veil.txt). Not used by outfit swaps since 2026-12-07 (they use the full-avatar login veil); kept for hand use. Not worn.</summary>
     static async Task<string> SwapVeilCreateCmd(bool force)
     {
         var file = Path.Combine(RouteDir, "_swap-veil.txt");

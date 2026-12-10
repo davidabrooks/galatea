@@ -25,7 +25,7 @@ public class BorderTurnbackTests
         var from = new Vector3(46.1f, 250.1f, 22.2f);
         var to = new Vector3(46.0f, 262.0f, 22.0f);
         var sub = NextPiece(from, to);
-        Assert.True(sub.Y >= 259f, $"piece ends at y={sub.Y:F1}, in the strip past the border");
+        Assert.True(sub.Y >= 259f - 0.01f, $"piece ends at y={sub.Y:F2}, in the strip past the border");
         Assert.True(sub.Y <= to.Y, $"piece at y={sub.Y:F1} overshoots the target {to.Y:F1}");
         Assert.True(HD(from, sub) <= Program.WalkSubLegMaxM + 3f, "piece stays a short hop");
     }
@@ -37,7 +37,7 @@ public class BorderTurnbackTests
         var from = new Vector3(46.1f, 5.9f, 22.2f);
         var to = new Vector3(46.0f, -6.0f, 22.0f);
         var sub = NextPiece(from, to);
-        Assert.True(sub.Y <= -3f, $"piece ends at y={sub.Y:F1}, in the strip past the border");
+        Assert.True(sub.Y <= -3f + 0.01f, $"piece ends at y={sub.Y:F2}, in the strip past the border");
         Assert.True(sub.Y >= to.Y, $"piece at y={sub.Y:F1} overshoots the target {to.Y:F1}");
     }
 

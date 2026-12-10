@@ -55,7 +55,35 @@ public static partial class Program
     // the end (live 15:38:10-12 on the Morris hill: three autopilot stops in 4 s).
     internal const float WalkSubLegMaxM = 8f;
     internal static int SubLegPiecesLeft(float remainingM) => Math.Max(1, (int)Math.Ceiling(remainingM / WalkSubLegMaxM));
-    internal static Vector3 NextSubLegPoint(Vector3 from, Vector3 to, int piecesLeft) => from + (to - from) * (1f / Math.Max(1, piecesLeft));
+
+    // pure (tested, 2026-12-10 task 1 border turn-back): a piece-end must not land in the thin strip just past a
+    // region border. The even split put the logged Dec 7 walk's first piece at y = 256.1, 0.1 m past the N border;
+    // after the crossing WalkLeg re-aimed her at that point (<46.1,0.1> in the new frame), which she had already
+    // carried past, so she turned back to the border line. A piece-end across a border and less than
+    // BorderSubLegPastM past it is moved along the walk line to BorderSubLegPastM past the border (or to the
+    // final target when that is nearer, so a target just inside the neighbour is never overshot).
+    internal const float BorderSubLegPastM = 3f;
+    internal static Vector3 NextSubLegPoint(Vector3 from, Vector3 to, int piecesLeft)
+    {
+        var sub = from + (to - from) * (1f / Math.Max(1, piecesLeft));
+        var side = SimGeo.ExitBorder(from, sub);
+        if (side == null) return sub;
+        float past = side switch { "N" => sub.Y - SimGeo.Grid, "S" => -sub.Y, "E" => sub.X - SimGeo.Grid, _ => -sub.X };
+        if (past < 0f || past >= BorderSubLegPastM) return sub;
+        float axisFrom = side is "N" or "S" ? from.Y : from.X, axisTo = side is "N" or "S" ? to.Y : to.X;
+        float axisGoal = side is "N" or "E" ? SimGeo.Grid + BorderSubLegPastM : -BorderSubLegPastM;
+        float d = axisTo - axisFrom;
+        if (MathF.Abs(d) < 1e-6f) return sub;
+        float t = (axisGoal - axisFrom) / d;
+        return t >= 1f ? to : t <= 0f ? sub : from + (to - from) * t;
+    }
+
+    // pure (tested, task 1): after a border crossing the frame shift moves the goal into the new region; the
+    // travel direction is -shift (a north crossing shifts targets by -256 in y while she keeps walking north).
+    // True when the goal is already behind her along that direction, so re-issuing the autopilot to it would
+    // turn her back the way she came.
+    internal static bool TargetPassedAfterCrossing(Vector3 pos, Vector3 goal, Vector3 shift) =>
+        (goal.X - pos.X) * -shift.X + (goal.Y - pos.Y) * -shift.Y < 0f;
 
     // 2026-11-30 roam issue #5: LibreMetaverse's AutoPilotCancel() presses and releases the forward key (AtPos), which is a
     // real step forward on a slope. WalkPath chains its pieces (the next autopilot target simply replaces the current one).
@@ -282,7 +310,16 @@ public static partial class Program
                 target += shift; goal += shift; frame = curH; hist.Clear(); legStart = DateTime.Now.AddSeconds(-10);
                 Log("walk", $"leg {label}: crossed into {client.Network.CurrentSim?.Name} at {V(client.Self.SimPosition)}; target now {V(target)}");
                 await WaitHandedOver(ct);   // Crossing.cs: fast = until the new region has her (was a fixed 1 s)
-                AutoPilotTo(goal);
+                var hereC = client.Self.SimPosition;
+                // task 1 (2026-12-10): an inner piece whose target she has already carried past counts as done;
+                // re-aiming at it turned her back to the border line (live Dec 7, 17:20-17:22)
+                if (stop == WalkStop.Chain && TargetPassedAfterCrossing(hereC, goal, shift))
+                {
+                    Log("walk", $"leg {label}: piece target {V(goal)} is already behind her at {V(hereC)} after the crossing: piece done, not re-aiming back at it");
+                    return true;
+                }
+                // already within arrival reach: no re-issue (the loop's arrival check below finishes the leg)
+                if (!WalkCloseEnough(HDist(hereC, goal), MathF.Abs(hereC.Z - goal.Z), tol)) AutoPilotTo(goal);
                 continue;
             }
             var p = client.Self.SimPosition;

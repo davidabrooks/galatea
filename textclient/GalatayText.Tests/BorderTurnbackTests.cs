@@ -63,6 +63,33 @@ public class BorderTurnbackTests
     }
 
     [Fact]
+    public void Passed_target_after_a_north_crossing_is_detected()
+    {
+        // 17:20 crossing: she settled in Xaara at y = 1.1, the shifted piece target was y = 0.2 (behind her);
+        // the frame shift for a north crossing is (0,-256)
+        Assert.True(Program.TargetPassedAfterCrossing(
+            new Vector3(46.1f, 1.1f, 22.2f), new Vector3(46.1f, 0.2f, 22.1f), new Vector3(0f, -256f, 0f)));
+    }
+
+    [Fact]
+    public void Target_ahead_after_a_north_crossing_is_not_passed()
+    {
+        Assert.False(Program.TargetPassedAfterCrossing(
+            new Vector3(46.1f, 0.0f, 22.2f), new Vector3(46.0f, 6.0f, 22.0f), new Vector3(0f, -256f, 0f)));
+    }
+
+    [Fact]
+    public void Passed_target_after_a_south_crossing_is_detected()
+    {
+        // southbound mirror: settled at y = 254.4 in the new region, shifted target y = 255.9 (behind her);
+        // the frame shift for a south crossing is (0,+256)
+        Assert.True(Program.TargetPassedAfterCrossing(
+            new Vector3(46.1f, 254.4f, 22.2f), new Vector3(46.1f, 255.9f, 22.1f), new Vector3(0f, 256f, 0f)));
+        Assert.False(Program.TargetPassedAfterCrossing(
+            new Vector3(46.1f, 255.0f, 22.2f), new Vector3(46.0f, 250.0f, 22.0f), new Vector3(0f, 256f, 0f)));
+    }
+
+    [Fact]
     public void Final_target_just_past_the_border_is_not_overshot()
     {
         // the walk's final target is itself only 1 m past the border: the piece must end AT the target,

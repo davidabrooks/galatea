@@ -85,6 +85,14 @@ public static partial class Program
     internal static bool TargetPassedAfterCrossing(Vector3 pos, Vector3 goal, Vector3 shift) =>
         (goal.X - pos.X) * -shift.X + (goal.Y - pos.Y) * -shift.Y < 0f;
 
+    // pure (tested, task 2): WalkLeg waits out a hand-over only while she is still in the region the leg's
+    // target/goal are framed in. If CurrentSim has already changed, waiting on the watch is wrong even when
+    // it still says Crossing (a stale watch left in Crossing by a late duplicate CrossedRegion notice,
+    // live 2026-12-10 11:50: the leg waited ~30 s and never reached the frame-change branch below, which
+    // is the branch that re-aims in the new region).
+    internal static bool WaitForCrossing(CrossingWatch.Phase state, ulong curHandle, ulong frame) =>
+        state == CrossingWatch.Phase.Crossing && curHandle == frame;
+
     // 2026-11-30 roam issue #5: LibreMetaverse's AutoPilotCancel() presses and releases the forward key (AtPos), which is a
     // real step forward on a slope. WalkPath chains its pieces (the next autopilot target simply replaces the current one).
     // Roam issue #8 (PR 503 live 16:10: walking in place, then a drift after the "soft" re-aim stop): every stop of the walker

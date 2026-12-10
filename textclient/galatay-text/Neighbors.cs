@@ -151,6 +151,12 @@ internal sealed class CrossingWatch
     // CrossedRegion arrived (UDP packet or event queue; both can arrive for one crossing)
     public string Begin(DateTime t, ulong from, ulong to, bool ao, bool seated, UUID following)
     {
+        if (to == from) return null;                                        // a notice naming the region she is already in is not a crossing
+                                                                            // (live 2026-12-10 11:50: the event-queue duplicate arrived after the fast
+                                                                            // hand-over had settled this watch to Idle and re-opened it to Crossing
+                                                                            // with From == To; no SimChanged can ever follow, and the walk waited on
+                                                                            // it for ~30 s. The stray log line it produced — "crossing  into region
+                                                                            // 27F0000041200 from Xaara Artisan Park", Dir "" — was this case.)
         if (State == Phase.Crossing && To == to) return null;               // duplicate notice
         if (State == Phase.Settling && To == to) return null;               // late duplicate after the region change
         From = from; To = to; AoBefore = ao; SeatedBefore = seated; FollowBefore = following; crossBegan = t;

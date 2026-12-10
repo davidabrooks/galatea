@@ -296,6 +296,11 @@ public static partial class Program
         Vector3 goal = target;
         await StandReadyBeforeWalk($"leg {label}", ct);            // WalkStandDoors.cs
         await DoorsBeforeFirstStep($"leg {label}", target, ct);    // WalkStandDoors.cs: a closed door just ahead is re-opened before the first step
+        // face the goal before the first step (task 2, live 2026-12-10 11:50: she started the walk back north
+        // without turning around first). Follow.cs / RouteNav.cs keep BodyRotation in step with the autopilot
+        // the same way; the leg start never did.
+        var p0 = client.Self.SimPosition;
+        if (HDist(p0, goal) > 0.5f) { try { client.Self.Movement.TurnToward(new Vector3(goal.X, goal.Y, p0.Z)); } catch { } }
         AutoPilotTo(goal);
         var hist = new Queue<(DateTime t, Vector3 p)>();
         ulong frame = client.Network.CurrentSim?.Handle ?? 0;   // target/goal are local to this region (Neighbors.cs)
@@ -309,8 +314,8 @@ public static partial class Program
             ct.ThrowIfCancellationRequested();
             // border crossing (Neighbors.cs): wait while the region hands her over, then re-express target/goal in the new
             // region's frame and re-issue the autopilot (the sim-side autopilot does not survive the hand-over)
-            if (crossing.State == CrossingWatch.Phase.Crossing) { hist.Clear(); legStart = legStart.AddSeconds(0.5); walkState = $"leg {label}: crossing a region border"; continue; }
             var curH = client.Network.CurrentSim?.Handle ?? 0;
+            if (WaitForCrossing(crossing.State, curH, frame)) { hist.Clear(); legStart = legStart.AddSeconds(0.5); walkState = $"leg {label}: crossing a region border"; continue; }
             if (curH != 0 && frame != 0 && curH != frame)
             {
                 if (!SimGeo.Adjacent(frame, curH)) { WalkStopNow("walk"); Log("walk", $"leg {label}: region changed to non-adjacent {client.Network.CurrentSim?.Name} (teleport?): stopped"); return false; }

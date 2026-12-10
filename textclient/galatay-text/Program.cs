@@ -2265,6 +2265,9 @@ public static partial class Program
                 if (WanderOn) StopWander("stop command");
                 StopRoamIfOn("stop command");
                 followId = UUID.Zero; client.Self.AutoPilotCancel();
+                walkCts?.Cancel(); WalkStopNow("stop command");   // like walk_stop: stop must cancel a running walk_to too
+                                                                    // (live 2026-12-10 11:50: a stalled walk survived `stop` at
+                                                                    // 11:50:31 and only the next walk_to's mover claim ended it)
                 return "stopped";
             case "teleport": case "tp":
             {

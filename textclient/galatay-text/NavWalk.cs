@@ -73,6 +73,17 @@ public static partial class Program
     {
         var sub = from + (to - from) * (1f / Math.Max(1, piecesLeft));
         var side = SimGeo.ExitBorder(from, sub);
+        // ExitBorder misses a piece-end exactly ON the border line: its crossing parameter is t = 1 there,
+        // which its t < 1 test excludes — yet 0 m past the border is the deepest point of the strip below.
+        // Name the side from the line the point sits on when the walk continues past it (§3, 2026-12-11:
+        // the 32 m cap's even split of a 36 m northward walk lands its first piece exactly on y = 256).
+        if (side == null)
+        {
+            if (sub.Y == SimGeo.Grid && to.Y > sub.Y) side = "N";
+            else if (sub.Y == 0f && to.Y < sub.Y) side = "S";
+            else if (sub.X == SimGeo.Grid && to.X > sub.X) side = "E";
+            else if (sub.X == 0f && to.X < sub.X) side = "W";
+        }
         if (side == null) return sub;
         float past = side switch { "N" => sub.Y - SimGeo.Grid, "S" => -sub.Y, "E" => sub.X - SimGeo.Grid, _ => -sub.X };
         if (past < 0f || past >= BorderSubLegPastM) return sub;
@@ -294,6 +305,18 @@ public static partial class Program
         return null;
     }
 
+    internal const float WalkRecoveryDropMaxM = 3f;
+    // pure (tested, §3 addendum 2026-12-11): may a stuck recovery take a side-offset detour to a point whose
+    // ground (terrain) is known? Only when it is not a big drop below her. The check is terrain-only on
+    // purpose: under a prim deck (a bridge, a walkway) the terrain IS the riverbed far below, so on a
+    // structure every lateral detour reads as a drop and is refused — she backs off and re-aims at the
+    // target along the structure instead of sidestepping off it (live 2026-12-11 11:53, Galatea's 016:
+    // the +2 m offset aimed her off the Xaara bridge into the water). On open terrain the detour point's
+    // height is real, so ordinary slope detours (the Morris hill recoveries) pass as before. Unknown
+    // ground (off-region, unloaded) allows the detour, as today.
+    internal static bool RecoveryDetourOk(float? groundAtDetour, float herZ) =>
+        groundAtDetour is not float g || g >= herZ - WalkRecoveryDropMaxM;
+
     static async Task EnsureStandingForWalk(CancellationToken ct)
     {
         if (client.Self.SittingOn != 0)
@@ -466,7 +489,20 @@ public static partial class Program
                 Log("walk", $"leg {label}: STUCK at {V(p)} (no progress 3 s) -> back off to {V(back)}, then side offset {off:+0;-0} m");
                 await WalkStopHard($"leg {label} back off"); AutoPilotTo(back);
                 await SimPace.Until(() => Vector3.Distance(client.Self.SimPosition, back) <= 0.6f, 3000, ct);   // ends when she is back
-                var gp = client.Self.SimPosition + side * off + dir * 2f; goal = new Vector3(gp.X, gp.Y, target.Z);
+                var gp = client.Self.SimPosition + side * off + dir * 2f;
+                // §3 addendum (016): the detour point was never checked against the ground — on the Xaara
+                // bridge (live 2026-12-11 11:53) it was over the river, she walked off the deck into the
+                // water, and every later recovery started from a worse spot. Refuse a detour over a big
+                // drop (RecoveryDetourOk): back off (done above) and re-aim at the target instead.
+                if (RecoveryDetourOk(Ground(gp.X, gp.Y), p.Z))
+                {
+                    goal = new Vector3(gp.X, gp.Y, target.Z);
+                }
+                else
+                {
+                    Log("walk", $"leg {label}: side offset {off:+0;-0} m refused — no ground near her height under {V(gp)} (structure edge?); re-aiming at the target");
+                    goal = target;
+                }
                 AutoPilotTo(goal);
                 continue;
             }

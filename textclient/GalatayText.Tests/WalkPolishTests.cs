@@ -90,45 +90,78 @@ public class WalkPolishTests
     // lags the sim's own by the object-update cadence (0.1-0.5 s, ClientPilot.cs), so at walk speed the
     // re-aim lands on a point she has already passed — and an autopilot aimed at a passed point steers
     // her back toward it (the task-1 turn-back family) until the STOP update cancels it a moment later
-    // (the "[alert] Autopilot canceled" in the log). The re-aim must land on or ahead of the sim-side
-    // avatar: her spot projected along her velocity by the worst-case lag.
+    // (the "[alert] Autopilot canceled" in the log). PR #553 projected her spot along her velocity by
+    // the WORST-CASE lag (0.5 s) every time; 024 (2026-12-11 15:44, live on #553) showed the other edge
+    // of the scatter: the turn-around was gone but she stopped 0.90 m from David and bumped him — the
+    // fixed 1.35 m projection handed the still-live autopilot a drive target ahead of her true spot.
+    // The re-aim must land on her TRUE spot: project by the MEASURED age of the position sample.
     [Fact]
     public void Stop_reaim_for_a_standing_avatar_is_her_exact_spot()
     {
         var p = new Vector3(46f, 243.2f, 22.2f);
-        Assert.Equal(p, Program.StopReaimPoint(p, Vector3.Zero));
-        Assert.Equal(p, Program.StopReaimPoint(p, new Vector3(0.005f, 0f, 0f)));   // a drift, not travel
+        Assert.Equal(p, Program.StopReaimPoint(p, Vector3.Zero, 0.3f));
+        Assert.Equal(p, Program.StopReaimPoint(p, new Vector3(0.005f, 0f, 0f), 0.3f));   // a drift, not travel
     }
 
     [Fact]
-    public void Stop_reaim_lands_ahead_of_the_021_stop_never_behind()
+    public void Stop_reaim_projects_by_the_measured_lag_not_the_worst_case()
     {
-        // the 14:52 stop: at <46.0,243.2,22.2> walking south (toward David) at ~2.7 m/s
+        // the 14:52 stop geometry: at <46.0,243.2,22.2> walking south (toward David) at ~2.7 m/s,
+        // with the position sample 0.2 s old: the projection is 0.54 m, NOT the old fixed 1.35 m
         var p = new Vector3(46f, 243.2f, 22.2f);
-        var aim = Program.StopReaimPoint(p, new Vector3(0f, -2.7f, 0f));
+        var aim = Program.StopReaimPoint(p, new Vector3(0f, -2.7f, 0f), 0.2f);
         Assert.Equal(46f, aim.X, 3);
         Assert.Equal(22.2f, aim.Z, 3);
-        Assert.True(aim.Y < p.Y, $"re-aim y={aim.Y:F2} must be ahead of (south of) her stop spot {p.Y:F1}, not behind it");
-        Assert.Equal(1.35f, p.Y - aim.Y, 2);   // 0.5 s of travel at 2.7 m/s: the worst-case update lag
+        Assert.Equal(0.54f, p.Y - aim.Y, 2);
+        // a fresher sample projects less; a staler one more — the projection tracks the sample's age
+        Assert.Equal(0.27f, p.Y - Program.StopReaimPoint(p, new Vector3(0f, -2.7f, 0f), 0.1f).Y, 2);
+        Assert.Equal(1.08f, p.Y - Program.StopReaimPoint(p, new Vector3(0f, -2.7f, 0f), 0.4f).Y, 2);
     }
 
     [Fact]
-    public void Stop_reaim_projection_scales_with_speed_and_is_capped()
+    public void Stop_reaim_lands_on_the_true_spot_in_both_live_runs()
+    {
+        // constant velocity: sample = true spot - vel * age, so projecting the sample by its own age
+        // lands exactly on the true spot — never behind it (021's turn-around), never ahead (024's bump)
+        // 021: sample <46.0,243.2> at 2.7 m/s south, 0.2 s old -> true spot <46.0,242.66>
+        var aim021 = Program.StopReaimPoint(new Vector3(46f, 243.2f, 22.2f), new Vector3(0f, -2.7f, 0f), 0.2f);
+        Assert.True(HD(aim021, new Vector3(46f, 242.66f, 22.2f)) <= 0.3f, $"021 aim {aim021} must land on the true spot");
+        Assert.True(aim021.Y <= 242.66f + 0.001f, "021 aim must not overshoot ahead of the true spot");
+        // 024: sample <45.1,243.3> at 2.2 m/s south, 0.3 s old -> true spot <45.1,242.64>
+        var aim024 = Program.StopReaimPoint(new Vector3(45.1f, 243.3f, 22.2f), new Vector3(0f, -2.2f, 0f), 0.3f);
+        Assert.True(HD(aim024, new Vector3(45.1f, 242.64f, 22.2f)) <= 0.3f, $"024 aim {aim024} must land on the true spot");
+        Assert.True(aim024.Y <= 242.64f + 0.001f, "024 aim must not overshoot ahead of the true spot");
+    }
+
+    [Fact]
+    public void Stop_reaim_projection_is_clamped_to_the_documented_cadence_and_coast_cap()
     {
         var p = new Vector3(10f, 10f, 20f);
-        var slow = Program.StopReaimPoint(p, new Vector3(2f, 0f, 0f));
-        Assert.Equal(1.0f, slow.X - p.X, 2);                       // 0.5 s at 2 m/s
-        var fast = Program.StopReaimPoint(p, new Vector3(6f, 0f, 0f));
+        // a stale stamp (updates stalled) can never project past the documented worst case (0.5 s)
+        var stale = Program.StopReaimPoint(p, new Vector3(2f, 0f, 0f), 5f);
+        Assert.Equal(1.0f, stale.X - p.X, 2);                      // 0.5 s at 2 m/s, not 10 m
+        // ...and never past the coast cap either
+        var fast = Program.StopReaimPoint(p, new Vector3(6f, 0f, 0f), 0.5f);
         Assert.Equal(Program.WalkCoastMaxM, fast.X - p.X, 2);      // capped at 2.5 m, not 3.0 m
+        // a negative age (clock skew) projects nothing
+        Assert.Equal(p, Program.StopReaimPoint(p, new Vector3(2f, 0f, 0f), -1f));
     }
 
     [Fact]
     public void Stop_reaim_ignores_vertical_velocity()
     {
         var p = new Vector3(10f, 10f, 20f);
-        var aim = Program.StopReaimPoint(p, new Vector3(0f, -2f, 3f));   // walking south while rising
+        var aim = Program.StopReaimPoint(p, new Vector3(0f, -2f, 3f), 0.5f);   // walking south while rising
         Assert.Equal(1.0f, p.Y - aim.Y, 2);   // horizontal speed only (2 m/s -> 1.0 m)
         Assert.Equal(20f, aim.Z, 3);          // the re-aim keeps her z, as WalkStopNow always did
+    }
+
+    [Fact]
+    public void Self_position_sample_age_comes_from_its_receipt_stamp()
+    {
+        Assert.Equal(0f, Program.SelfPosLagS(0, 5000));          // no update seen yet: no projection
+        Assert.Equal(0f, Program.SelfPosLagS(5000, 4000));       // clock skew: no projection
+        Assert.Equal(0.35f, Program.SelfPosLagS(1000, 1350), 3); // the sample's age, in seconds
     }
 
     [Fact]
@@ -137,7 +170,8 @@ public class WalkPolishTests
         var d = new DirectoryInfo(AppContext.BaseDirectory);
         while (d != null && !Directory.Exists(Path.Combine(d.FullName, "textclient/galatay-text"))) d = d.Parent;
         var src = File.ReadAllText(Path.Combine(d!.FullName, "textclient/galatay-text/NavWalk.cs"));
-        Assert.Contains("StopReaimPoint(client.Self.SimPosition, client.Self.Velocity)", src);
+        Assert.Contains("StopReaimPoint(client.Self.SimPosition, client.Self.Velocity, SelfPosLagS(", src);
+        Assert.Contains("HookWalkStop()", src);
     }
 
     [Fact]

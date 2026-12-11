@@ -76,7 +76,10 @@ public static partial class Program
 
     // add the missing COF links for these items in parallel (layers numbered by LayerLinkDescs)
     static async Task<string> CofLinksOnBatch(IList<InventoryItem> items, IReadOnlyDictionary<UUID, string> descs, string why, CancellationToken ct)
-        => (await CofLinksOnBatchTimed(items, descs, why, ct)).Text;
+    {
+        using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic (CofLinksOnBatchTimed opens its own too; the scopes nest safely)
+        return (await CofLinksOnBatchTimed(items, descs, why, ct)).Text;
+    }
 
     // The batch, with knobs for the veil callers: a shorter pre-read (readTimeoutMs; the 20 s ReadFolderRO default is the trap in
     // exactly the degraded-inventory moments the veil cares about), a shorter create cap (createTimeoutMs), and failFastOnRefusal:

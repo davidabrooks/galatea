@@ -161,7 +161,7 @@ public class ComePathWalkableTests
     [Fact]
     public void Edge_flags_ignore_same_region_far_and_zero_handles_and_mark_diagonals()
     {
-        var f = Program.ComeEdgeFlags(Cur, new[] { Cur, H(1005, 1000), 0 }, H(1001, 1001));
+        var f = Program.ComeEdgeFlags(Cur, new[] { Cur, H(1005, 1000), 0UL }, H(1001, 1001));
         Assert.True(f.n); Assert.True(f.e);    // the diagonal target marks both its directions
         Assert.False(f.s); Assert.False(f.w);
     }

@@ -110,6 +110,12 @@ public static partial class Program
     }
     internal readonly record struct RoamPathSample(float Dist, float Z, bool Water, bool NearVoidEdge);
 
+    // pure (tested): a prim footprint expressed in another region's frame. Regions sit on an
+    // axis-aligned grid, so only the bounds move — yaw and half sizes are unchanged (the rotated
+    // footprint's centre is the bounds' centre, see RoamFootprintDist).
+    internal static RoamPrim RoamPrimShift(RoamPrim p, Vector3 off) =>
+        new(p.X0 + off.X, p.Y0 + off.Y, p.X1 + off.X, p.Y1 + off.Y, p.Top, p.CosYaw, p.SinYaw, p.Hx, p.Hy);
+
     // ---- coordinates (global metres on the 256 m region grid) ---------------------------------
     internal static (double x, double y) RoamToGlobal(ulong handle, float lx, float ly)
     {
@@ -307,17 +313,23 @@ public static partial class Program
         return uniq;
     }
 
-    internal static RoamPathReject RoamPathCheck(IReadOnlyList<RoamPathSample> samples, float stepUp = RoamStepUpMaxM, float drop = RoamDropMaxM)
+    internal static RoamPathReject RoamPathCheck(IReadOnlyList<RoamPathSample> samples, float stepUp = RoamStepUpMaxM, float drop = RoamDropMaxM) =>
+        RoamPathCheck(samples, out _, stepUp, drop);
+
+    // as above, plus the index of the sample that tripped the reject (-1 when Ok), so a caller can
+    // log where the path failed (come-here path check, 2026-12-11)
+    internal static RoamPathReject RoamPathCheck(IReadOnlyList<RoamPathSample> samples, out int badIndex, float stepUp = RoamStepUpMaxM, float drop = RoamDropMaxM)
     {
+        badIndex = -1;
         if (samples == null || samples.Count == 0) return RoamPathReject.Ok;
         for (int i = 0; i < samples.Count; i++)
         {
-            if (samples[i].NearVoidEdge) return RoamPathReject.Edge;
-            if (samples[i].Water) return RoamPathReject.Water;
+            if (samples[i].NearVoidEdge) { badIndex = i; return RoamPathReject.Edge; }
+            if (samples[i].Water) { badIndex = i; return RoamPathReject.Water; }
             if (i == 0) continue;
             float dz = samples[i].Z - samples[i - 1].Z;
-            if (dz > stepUp) return RoamPathReject.Wall;
-            if (dz < -drop) return RoamPathReject.Ledge;
+            if (dz > stepUp) { badIndex = i; return RoamPathReject.Wall; }
+            if (dz < -drop) { badIndex = i; return RoamPathReject.Ledge; }
         }
         return RoamPathReject.Ok;
     }

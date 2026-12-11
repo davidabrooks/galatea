@@ -213,11 +213,15 @@ def grid_overlay(img, faces, px):
 # ---------- main ----------
 
 def compose(man, load_tex):
+    # manifest "skip" entries are the exporter's accounting for faces it did not draw
+    # (transparent / back-facing / zero-area): never painted, but counted here so the
+    # summary's skipped total covers every face the exporter saw.
+    counts = {"drawn": 0, "placeholders": 0,
+              "skipped": sum(1 for f in man.get("faces", []) if f.get("mode") == "skip")}
     faces = [f for f in man.get("faces", []) if f.get("mode") != "skip"]
     polys = [f["poly"] for f in faces if len(f.get("poly", [])) >= 3]
     px = make_px(polys)
     canvas = checkerboard(px.size[0], px.size[1])
-    counts = {"drawn": 0, "placeholders": 0, "skipped": 0}
     for f in sorted(faces, key=lambda f: (f.get("z", 0.0), f.get("link", 0), f.get("face", 0))):
         r = render_face(canvas, f, px, load_tex)
         counts["placeholders" if r == "placeholder" else r] += 1

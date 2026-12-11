@@ -1,5 +1,6 @@
 using GalatayText;
 using LibreMetaverse;
+using LibreMetaverse.Assets;
 using Xunit;
 
 namespace GalatayText.Tests;
@@ -50,15 +51,69 @@ public class HudRenderTests
     public void Pick_faces_viewer_facing_plus_best()
     {
         // 0: front cap, 1: thin side (nz too low), 2: back cap -> only the front cap passes, and it is also best
-        Assert.Equal(new List<int> { 0 }, Program.HudPickFaces(new List<(float, double, float)> { (0.99f, 0.15, 1f), (0.05f, 0.006, 1f), (-1f, 0.15, 1f) }));
+        Assert.Equal(new List<int> { 0 }, Program.HudPickFaces(new List<(float, double, float, bool)> { (0.99f, 0.15, 1f, false), (0.05f, 0.006, 1f, false), (-1f, 0.15, 1f, false) }));
         // nothing faces her well (rotated prim): the most-facing face still draws
-        Assert.Equal(new List<int> { 1 }, Program.HudPickFaces(new List<(float, double, float)> { (0.10f, 0.02, 1f), (0.20f, 0.02, 1f) }));
+        Assert.Equal(new List<int> { 1 }, Program.HudPickFaces(new List<(float, double, float, bool)> { (0.10f, 0.02, 1f, false), (0.20f, 0.02, 1f, false) }));
         // a transparent best face does not count; the next visible one is the fallback
-        Assert.Equal(new List<int> { 1 }, Program.HudPickFaces(new List<(float, double, float)> { (0.99f, 0.15, 0f), (0.30f, 0.15, 1f) }));
+        Assert.Equal(new List<int> { 1 }, Program.HudPickFaces(new List<(float, double, float, bool)> { (0.99f, 0.15, 0f, false), (0.30f, 0.15, 1f, false) }));
         // everything transparent: nothing draws
-        Assert.Empty(Program.HudPickFaces(new List<(float, double, float)> { (0.99f, 0.15, 0f), (0.5f, 0.15, 0.005f) }));
+        Assert.Empty(Program.HudPickFaces(new List<(float, double, float, bool)> { (0.99f, 0.15, 0f, false), (0.5f, 0.15, 0.005f, false) }));
         // zero-area sliver never passes the facing test even at nz 1
-        Assert.Equal(new List<int> { 1 }, Program.HudPickFaces(new List<(float, double, float)> { (1f, 0.0, 1f), (0.3f, 0.02, 1f) }));
+        Assert.Equal(new List<int> { 1 }, Program.HudPickFaces(new List<(float, double, float, bool)> { (1f, 0.0, 1f, false), (0.3f, 0.02, 1f, false) }));
+        // a material face shows in the viewer even when its TE tint alpha is 0: it stays a candidate
+        Assert.Equal(new List<int> { 0 }, Program.HudPickFaces(new List<(float, double, float, bool)> { (0.99f, 0.15, 0f, true) }));
+        Assert.Equal(new List<int> { 0, 1 }, Program.HudPickFaces(new List<(float, double, float, bool)> { (0.99f, 0.15, 0f, true), (0.30f, 0.15, 1f, false) }));
+        // ...but a zero-area material face still draws nothing
+        Assert.Empty(Program.HudPickFaces(new List<(float, double, float, bool)> { (1f, 0.0, 0f, true) }));
+    }
+
+    [Fact]
+    public void Material_id_prefers_te_then_render_materials_dict()
+    {
+        var dict = new Dictionary<int, UUID> { [2] = Mat };
+        Assert.Equal(Mat, Program.HudMaterialId(Mat, dict, 2));        // TE field wins
+        Assert.Equal(Mat, Program.HudMaterialId(UUID.Zero, dict, 2));  // the prim's RenderMaterials param (SceneExport's source)
+        Assert.Equal(UUID.Zero, Program.HudMaterialId(UUID.Zero, dict, 3));
+        Assert.Equal(UUID.Zero, Program.HudMaterialId(UUID.Zero, null, 2));
+    }
+
+    [Theory]
+    [InlineData("texture", true, false)]     // asset fetched, has a base-colour texture
+    [InlineData("solid", true, true)]        // asset fetched, no base map -> the factor colour only
+    [InlineData("placeholder", false, false)]// asset could not be fetched/parsed
+    public void Material_mode(string want, bool assetOk, bool zeroBase)
+    {
+        var (mode, reason) = Program.HudMaterialMode(Mat, assetOk, zeroBase ? UUID.Zero : Tex);
+        Assert.Equal(want, mode);
+        if (want == "placeholder") Assert.Contains(Mat.ToString(), reason);
+    }
+
+    [Fact]
+    public void Material_mode_null_base_texture_is_solid()
+    {
+        var (mode, _) = Program.HudMaterialMode(Mat, true, AssetMaterial.GLTF_OVERRIDE_NULL_UUID);
+        Assert.Equal("solid", mode);
+    }
+
+    [Fact]
+    public void Tex_transform_identity_scale_offset_rotation()
+    {
+        var uv = new List<(float u, float v)> { (0.25f, 0.5f), (1f, 0f) };
+        Assert.Equal(uv, Program.HudTexTransform(uv, GltfTextureTransform.Default));
+        var scaled = Program.HudTexTransform(uv, new GltfTextureTransform { Scale = new Vector2(2f, 1f), Offset = new Vector2(0.5f, 0.25f), Rotation = 0f });
+        Assert.Equal((1.0f, 0.75f), scaled[0]);
+        var rot = Program.HudTexTransform(uv, new GltfTextureTransform { Scale = Vector2.One, Offset = Vector2.Zero, Rotation = MathF.PI / 2 });
+        Assert.Equal((0f, 1f), (MathF.Round(rot[1].u, 5), MathF.Round(rot[1].v, 5)));   // (1,0) rotated +90 deg -> (0,1)
+    }
+
+    [Fact]
+    public void Skip_reason_names_why_a_face_was_not_drawn()
+    {
+        Assert.Equal("fully transparent face", Program.HudSkipReason(0.99f, 0.15, 0f, false));
+        Assert.Null(Program.HudSkipReason(0.99f, 0.15, 0f, true));            // material face: TE alpha does not hide it (it was picked)
+        Assert.Contains("zero-area", Program.HudSkipReason(0.99f, 0.0, 1f, false));
+        Assert.Contains("not viewer-facing", Program.HudSkipReason(-1f, 0.15, 1f, false));
+        Assert.Contains("not viewer-facing", Program.HudSkipReason(0.1f, 0.15, 1f, false));
     }
 
     [Theory]

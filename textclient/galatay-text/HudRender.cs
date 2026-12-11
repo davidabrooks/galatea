@@ -4,6 +4,13 @@
 //   geometry: LibreMetaverse's own MeshFoundry (the scene mesher's library) — per-face normals/UVs from the
 //     generated mesh, so the display face is computed, not guessed; faces are matched back to TextureEntry
 //     indices, which are the touch coordinates Galatea already uses.
+//   appearance: a face's picture is its TextureEntry texture — or, when the face carries a PBR material, the
+//     material's base-colour texture. Material ids come from the prim's RenderMaterials param and the TE
+//     face's own fields (the sources SceneExport uses; the first live test read only TE.RenderMaterialID,
+//     which the Vista AO leaves zero, so its artwork rendered as blank "solid" faces). Material assets are
+//     fetched with SceneExport's ViewerAsset path and parsed as AssetMaterial.
+//   accounting: EVERY mesh face lands in the manifest — drawn, or mode "skip" with the reason (transparent,
+//     zero-area, not viewer-facing) — and a prim with no faces at all leaves a note. Nothing vanishes silently.
 //   textures: TextureVision (the `texture save` fetcher). A texture that will not download becomes a labelled
 //     placeholder in the manifest — never a crash, never a silently dropped prim.
 // STRICTLY read-only: no Grab/Touch/edit calls anywhere below; the only sim traffic is texture downloads.
@@ -12,6 +19,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using LibreMetaverse;
+using LibreMetaverse.Assets;
 using LibreMetaverse.Rendering;
 using SlTextureVision;
 using Path = System.IO.Path;   // LibreMetaverse.Rendering has its own Path
@@ -80,20 +88,64 @@ public static partial class Program
 
     // pure: which of a prim's mesh faces to draw — the viewer-facing ones (normal toward +Z in attachment
     // space, real projected area, not tint-transparent), plus always the single most-facing face so a prim
-    // never silently vanishes (an edge-on button still shows as its sliver).
-    internal static List<int> HudPickFaces(IReadOnlyList<(float nz, double area, float alpha)> faces)
+    // never silently vanishes (an edge-on button still shows as its sliver). A material face (hasMat) stays
+    // a candidate even at TE tint alpha 0: the viewer shows the material, not the TE diffuse, on such faces.
+    internal static List<int> HudPickFaces(IReadOnlyList<(float nz, double area, float alpha, bool hasMat)> faces)
     {
         var pick = new List<int>(); int best = -1;
         for (int i = 0; i < faces.Count; i++)
         {
             var f = faces[i];
-            if (f.alpha < 0.01f || f.area <= 1e-9) continue;
+            if ((f.alpha < 0.01f && !f.hasMat) || f.area <= 1e-9) continue;
             if (best < 0 || f.nz > faces[best].nz) best = i;
             if (f.nz >= HudFaceMinNz) pick.Add(i);
         }
         if (best >= 0 && !pick.Contains(best)) pick.Add(best);
         pick.Sort();
         return pick;
+    }
+
+    // pure: why a candidate face was not picked (null = it would have been picked). Mirrors HudPickFaces'
+    // exclusions, in the order a reader checks them.
+    internal static string HudSkipReason(float nz, double area, float alpha, bool hasMat)
+    {
+        if (alpha < 0.01f && !hasMat) return "fully transparent face";
+        if (area <= 1e-9) return "zero-area face (edge-on in HUD space)";
+        if (nz < HudFaceMinNz) return $"not viewer-facing (nz {nz:0.00})";
+        return null;
+    }
+
+    // pure: a face's PBR material asset id — the TE face's own RenderMaterialID first, then the prim's
+    // RenderMaterials param (the source SceneExport and `material get` read; HUDs like the Vista AO carry
+    // their materials there and leave the TE field zero).
+    internal static UUID HudMaterialId(UUID teRenderMat, IReadOnlyDictionary<int, UUID> renderMats, int face)
+    {
+        if (teRenderMat != UUID.Zero) return teRenderMat;
+        return renderMats != null && renderMats.TryGetValue(face, out var id) ? id : UUID.Zero;
+    }
+
+    // pure: how a material face renders once its material is known. assetOk = the AssetMaterial is in hand
+    // (fetched, or an override carried inline on the TE face); baseTex = its base-colour texture.
+    internal static (string mode, string reason) HudMaterialMode(UUID matId, bool assetOk, UUID baseTex)
+    {
+        if (!assetOk) return ("placeholder", $"glTF material {matId}: asset could not be fetched");
+        if (baseTex == UUID.Zero || baseTex == AssetMaterial.GLTF_OVERRIDE_NULL_UUID) return ("solid", null);
+        return ("texture", null);
+    }
+
+    // pure: KHR_texture_transform over exported UVs — uv' = offset + R(rotation) * (scale * uv), rotation
+    // counter-clockwise about the origin. The TE transform is already baked into the exported UVs by
+    // MeshFoundry; the material's own transform composes on top, as in the viewer.
+    internal static List<(float u, float v)> HudTexTransform(IReadOnlyList<(float u, float v)> uvs, GltfTextureTransform t)
+    {
+        float cos = MathF.Cos(t.Rotation), sin = MathF.Sin(t.Rotation);
+        var outp = new List<(float u, float v)>(uvs.Count);
+        foreach (var (u, v) in uvs)
+        {
+            float x = u * t.Scale.X, y = v * t.Scale.Y;
+            outp.Add((t.Offset.X + x * cos - y * sin, t.Offset.Y + x * sin + y * cos));
+        }
+        return outp;
     }
 
     // pure: how a face renders. blankWhy = TextureVision.KnownBlank's note for the texture (or null).
@@ -121,6 +173,7 @@ public static partial class Program
         [JsonPropertyName("mode")] public string Mode { get; set; } = "skip";
         [JsonPropertyName("reason")] public string Reason { get; set; }
         [JsonPropertyName("tex")] public string Tex { get; set; }
+        [JsonPropertyName("mat")] public string Mat { get; set; }
         [JsonPropertyName("png")] public string Png { get; set; }
         [JsonPropertyName("rgba")] public float[] Rgba { get; set; } = new float[4];
         [JsonPropertyName("repeat")] public float[] Repeat { get; set; } = new float[2];
@@ -161,7 +214,17 @@ public static partial class Program
 
         var man = new HudManifest { Name = name, AttachmentPoint = root.PrimData.AttachmentPoint.ToString(), Debug = debug, PrimCount = prims.Count };
         var mf = new MeshFoundry();
-        var pending = new List<(HudFaceOut dto, Primitive.TextureEntryFace te)>();   // mode "texture" until its download resolves
+        var pendingTex = new List<(HudFaceOut dto, UUID texId)>();   // mode "texture" until its download resolves
+        var pendingMat = new List<(HudFaceOut dto, UUID matId, AssetMaterial overrideMat)>();   // material faces, resolved below
+
+        // one drawn-or-accounted manifest entry per face; material faces defer to the resolution phase
+        void Emit(HudFaceOut dto, UUID matId, AssetMaterial overrideMat, UUID plainTex)
+        {
+            dto.Mat = matId != UUID.Zero ? matId.ToString() : null;
+            man.Faces.Add(dto);
+            if (matId != UUID.Zero || overrideMat != null) pendingMat.Add((dto, matId, overrideMat));
+            else if (dto.Mode == "texture") pendingTex.Add((dto, plainTex));
+        }
 
         for (int li = 0; li < prims.Count; li++)
         {
@@ -177,7 +240,7 @@ public static partial class Program
 
             if (fm != null)
             {
-                var cand = new List<(int teIdx, Primitive.TextureEntryFace te, List<(float x, float y, float u, float v)> hull, float nz, double z, double area)>();
+                var cand = new List<(int teIdx, Primitive.TextureEntryFace te, List<(float x, float y, float u, float v)> hull, float nz, double z, double area, UUID matId, AssetMaterial overrideMat)>();
                 for (int k = 0; k < fm.Faces.Count; k++)
                 {
                     var f = fm.Faces[k];
@@ -187,6 +250,7 @@ public static partial class Program
                     if (f.TextureFace != null && p.Textures != null)
                         for (int i = 0; i < p.Textures.FaceTextures.Length; i++)
                             if (ReferenceEquals(p.Textures.FaceTextures[i], f.TextureFace)) { refIdx = i; break; }
+                    int teIdx = HudTeIndex(k, refIdx);
                     var verts = f.Vertices.ToList();
                     mf.TransformTexCoords(verts, Vector3.Zero, tef, p.Scale);
                     var pts = new List<(float x, float y, float u, float v)>(verts.Count);
@@ -199,16 +263,27 @@ public static partial class Program
                         nzSum += an.Z; zSum += ap.Z;
                     }
                     var hull = HudHull(pts);
-                    cand.Add((HudTeIndex(k, refIdx), tef, hull, (float)(nzSum / verts.Count), zSum / verts.Count, HudHullArea(hull)));
+                    cand.Add((teIdx, tef, hull, (float)(nzSum / verts.Count), zSum / verts.Count, HudHullArea(hull),
+                              HudMaterialId(tef.RenderMaterialID, p.RenderMaterials, teIdx), tef.MaterialOverride));
                 }
-                foreach (var ci in HudPickFaces(cand.Select(c => (c.nz, c.area, c.te.RGBA.A)).ToList()))
+                if (cand.Count == 0)
+                    man.Notes.Add($"link {li + 1} '{p.Properties?.Name ?? "?"}': no mesh faces to export (texture entry {(p.Textures == null ? "absent" : "present")})");
+                var pick = HudPickFaces(cand.Select(c => (c.nz, c.area, c.te.RGBA.A, c.matId != UUID.Zero || c.overrideMat != null)).ToList()).ToHashSet();
+                for (int ci = 0; ci < cand.Count; ci++)
                 {
                     var c = cand[ci];
-                    if (c.hull.Count < 3) { man.Notes.Add($"link {li + 1} face {c.teIdx}: edge-on sliver, not drawn"); continue; }
-                    var dto = HudFaceDto(li + 1, c.teIdx, c.te, c.hull, c.z, c.nz, approx: false);
-                    if (dto.Mode == "skip") continue;
-                    man.Faces.Add(dto);
-                    if (dto.Mode == "texture") pending.Add((dto, c.te));
+                    if (!pick.Contains(ci) || c.hull.Count < 3)
+                    {
+                        // accounted, not drawn: the manifest says which face and why (no material fetch for these)
+                        var skip = HudFaceDto(li + 1, c.teIdx, c.te, new List<(float x, float y, float u, float v)>(), c.z, c.nz, approx: false);
+                        skip.Mode = "skip";
+                        skip.Reason = pick.Contains(ci) ? "edge-on sliver: outline degenerates to a line"
+                            : HudSkipReason(c.nz, c.area, c.te.RGBA.A, c.matId != UUID.Zero || c.overrideMat != null) ?? "not picked";
+                        skip.Mat = c.matId != UUID.Zero ? c.matId.ToString() : null;
+                        man.Faces.Add(skip);
+                        continue;
+                    }
+                    Emit(HudFaceDto(li + 1, c.teIdx, c.te, c.hull, c.z, c.nz, approx: false), c.matId, c.overrideMat, c.te.TextureID);
                 }
             }
             else
@@ -218,22 +293,51 @@ public static partial class Program
                 // the manifest note say so, and HUD panels are overwhelmingly real prims (handled above).
                 var tef = (p.Textures?.FaceTextures.Length > 0 ? p.Textures.FaceTextures[0] : null) ?? p.Textures?.DefaultTexture;
                 man.Notes.Add($"link {li + 1} '{p.Properties?.Name ?? "?"}': {(p.PrimData.PCode == PCode.Prim ? "sculpt/degenerate" : "mesh")} prim — outline only");
-                if (tef == null) continue;
+                if (tef == null) { man.Notes.Add($"link {li + 1}: no texture entry — nothing to account"); continue; }
                 var corners = new[] { (-1f, -1f), (1f, -1f), (1f, 1f), (-1f, 1f) }
                     .Select(cn =>
                     {
                         var ap = pos + new Vector3(cn.Item1 * p.Scale.X / 2, cn.Item2 * p.Scale.Y / 2, 0) * rot;
                         return (ap.X, ap.Y, (cn.Item1 + 1) / 2, (cn.Item2 + 1) / 2);
                     }).ToList();
-                var dto = HudFaceDto(li + 1, 0, tef, corners, pos.Z, (Vector3.UnitZ * rot).Z, approx: true);
-                if (dto.Mode == "skip") continue;
-                man.Faces.Add(dto);
-                if (dto.Mode == "texture") pending.Add((dto, tef));
+                Emit(HudFaceDto(li + 1, 0, tef, corners, pos.Z, (Vector3.UnitZ * rot).Z, approx: true),
+                     HudMaterialId(tef.RenderMaterialID, p.RenderMaterials, 0), tef.MaterialOverride, tef.TextureID);
             }
         }
 
+        // material assets (SceneExport's ViewerAsset fetch + disk cache), parsed for their base-colour maps
+        var fetchedMats = new Dictionary<UUID, AssetMaterial>();
+        var matIds = pendingMat.Where(x => x.overrideMat == null && x.matId != UUID.Zero).Select(x => x.matId).Distinct().ToList();
+        if (matIds.Count > 0)
+        {
+            await ExportPbrAssets(folder, matIds);
+            foreach (var id in matIds)
+            {
+                var file = Path.Combine(folder, PbrFileName(id));
+                try { if (File.Exists(file)) fetchedMats[id] = new AssetMaterial(id, await File.ReadAllBytesAsync(file)); }
+                catch (Exception ex) { Log("hudrender", $"material {id}: parse failed: {ex.GetBaseException().Message}"); }
+            }
+        }
+        foreach (var (dto, matId, overrideMat) in pendingMat)
+        {
+            var mat = overrideMat;
+            if (mat == null && matId != UUID.Zero) fetchedMats.TryGetValue(matId, out mat);
+            UUID baseTex = mat?.TextureIds is { Length: > 0 } ? mat.TextureIds[AssetMaterial.TEXTURE_BASE_COLOR] : UUID.Zero;
+            var (mode, reason) = HudMaterialMode(matId, mat != null, baseTex);
+            dto.Mode = mode; dto.Reason = reason;
+            if (mat == null) continue;
+            var bf = mat.BaseColorFactor;
+            dto.Rgba = new[] { bf.R, bf.G, bf.B, bf.A };   // the viewer tints a material face by its factor, not the TE colour
+            if (mode != "texture") continue;
+            dto.Tex = baseTex.ToString();
+            var tt = mat.TextureTransforms is { Length: > 0 } ? mat.TextureTransforms[AssetMaterial.TEXTURE_BASE_COLOR] : GltfTextureTransform.Default;
+            if (!tt.IsDefault)
+                dto.Uv = HudTexTransform(dto.Uv.Select(p => (p[0], p[1])).ToList(), tt).Select(p => new[] { p.u, p.v }).ToArray();
+            pendingTex.Add((dto, baseTex));
+        }
+
         // downloads (the shared TextureVision cache: repeat renders of the same HUD are cheap)
-        var want = pending.Select(x => x.te.TextureID).Distinct().ToList();
+        var want = pendingTex.Select(x => x.texId).Distinct().ToList();
         var got = new Dictionary<UUID, SavedTexture>();
         using (var gate = new SemaphoreSlim(4))
             await Task.WhenAll(want.Select(async id =>
@@ -241,18 +345,19 @@ public static partial class Program
                 await gate.WaitAsync();
                 try { got[id] = await TV.SaveTextureAsync(id); } finally { gate.Release(); }
             }));
-        foreach (var (dto, te) in pending)
+        foreach (var (dto, texId) in pendingTex)
         {
-            var r = got[te.TextureID];
+            var r = got[texId];
             if (r.Ok) dto.Png = r.PngPath;
             else { dto.Mode = "placeholder"; dto.Reason = r.Error ?? "download failed"; }
         }
 
         var jsonPath = Path.Combine(folder, "hud.json");
         await File.WriteAllTextAsync(jsonPath, JsonSerializer.Serialize(man, new JsonSerializerOptions { WriteIndented = true }));
-        int textured = man.Faces.Count(f => f.Mode == "texture"), placeholders = man.Faces.Count(f => f.Mode == "placeholder");
-        Log("hudrender", $"'{name}': {man.Faces.Count} faces ({textured} textured, {placeholders} placeholders) -> {jsonPath}");
-        return await RunHudPy(folder, name, man.Faces.Count);
+        int textured = man.Faces.Count(f => f.Mode == "texture"), placeholders = man.Faces.Count(f => f.Mode == "placeholder"),
+            skipped = man.Faces.Count(f => f.Mode == "skip"), drawn = man.Faces.Count(f => f.Mode != "skip");
+        Log("hudrender", $"'{name}': {drawn} faces ({textured} textured, {placeholders} placeholders, {skipped} skipped) -> {jsonPath}");
+        return await RunHudPy(folder, name, drawn);
     }
 
     static HudFaceOut HudFaceDto(int link, int face, Primitive.TextureEntryFace te, List<(float x, float y, float u, float v)> hull, double z, double nz, bool approx)

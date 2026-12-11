@@ -181,7 +181,7 @@ def particle_sources(doc, me, radius):
     out = []
     for p in doc.get("prims", []):
         ps = p.get("particles"); wp = p.get("world_pos")
-        if ps and wp and sum((a - b) ** 2 for a, b in zip(wp, me)) <= radius ** 2: out.append({"pos": wp, "ps": ps})
+        if ps and wp and sum(((a or 0) - (b or 0)) ** 2 for a, b in zip(wp, me)) <= radius ** 2: out.append({"pos": wp, "ps": ps})   # export nulls are 0
     return out
 
 def oxipng_cmd(path, zopfli=False):
@@ -217,7 +217,7 @@ def lod_args(env):
 
 def mesher_args(d, mode, me, far, radius=96):
     """far: everything to the export radius (photo hd: the profile's draw distance, 96-256 m), full LOD inside 30 m"""
-    return [d, "12", "avatar"] if mode == "self" else [d, "12", "all", ",".join(str(v) for v in me)] + ([str(int(max(96, radius or 96))), "--far=30"] if far else ["30", "--roots=32"])
+    return [d, "12", "avatar"] if mode == "self" else [d, "12", "all", ",".join(str(v or 0) for v in me)] + ([str(int(max(96, radius or 96))), "--far=30"] if far else ["30", "--roots=32"])
 
 def mesh_under_roof(meta, binpath, height=80.0):
     """render_mesh.under_roof on the mesher output, before Blender: any non-avatar triangle straight above her head (agent
@@ -706,8 +706,8 @@ def main(a):
     if mode == "at":  # she turns her head toward the target (scene-mesher --look); an avatar's head ~0.7 m above its agent position
         av = next((v for v in doc.get("avatars", []) if target in str(v.get("name", "")).lower() and "pos" in v), None)
         obj = next((p for p in doc["prims"] if target in str(p.get("name", "")).lower() and "world_pos" in p), None)
-        pt = [av["pos"][0], av["pos"][1], av["pos"][2] + 0.7] if av else obj["world_pos"] if obj else None
-        if pt: args.append("--look=" + ",".join(str(v) for v in pt))
+        pt = [av["pos"][0], av["pos"][1], (av["pos"][2] or 0) + 0.7] if av else obj["world_pos"] if obj else None
+        if pt: args.append("--look=" + ",".join(str(v or 0) for v in pt))
     r, mesh_retried = run_mesher(lambda a_, e_: run_child(["nice", "-n", "10", DOTNET, MESHER] + a_, env=e_), args, mesher_env(os.environ))
     if r.returncode: sys.exit("scene-mesher failed: " + mesher_error(r.stderr or r.stdout))
     mesh_warn = [l for l in (r.stderr or "").splitlines() if l.startswith("warning:")]
@@ -765,7 +765,7 @@ def main(a):
         who = next((o["name"] for o in meta.get("others", []) if target in o["name"].lower()), None)
         obj = next((p for p in doc["prims"] if target in str(p.get("name", "")).lower() and "world_pos" in p), None)
         if who: view = "at:" + who
-        elif obj: view = "at:" + ",".join(str(v) for v in obj["world_pos"])
+        elif obj: view = "at:" + ",".join(str(v or 0) for v in obj["world_pos"])
         else:
             near = [o["name"] for o in meta.get("others", [])] + sorted({p["name"] for p in doc["prims"] if p.get("name")})[:20]
             sys.exit(f"nothing called '{target}' in view; avatars/objects: {', '.join(near) or 'none'}")

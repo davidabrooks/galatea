@@ -151,14 +151,19 @@ def _root(p, by_local):
         else: break
     return uid(p.get("localid"))
 
+def _coord(v):
+    """an exported coordinate: the OSD JSON writer writes an exact 0.0 as null, so null IS 0.0 (2026-12-11: a null world_pos x
+    on a 170 m offsim wave prim crashed every hovercheck render in the Xaara sims with a TypeError)"""
+    return float(v or 0.0)
+
 def _floor_under(prims, me, exclude):
     """every scene prim a straight ray down from above her could hit: its bounding sphere covers her xy and its centre is below
     her (centre z <= her z + 0.3, within 6 m). A superset of what the render's floor cast hits, so the gap is the same as in the
     full scene (detached prims: drawn on their own)"""
-    mx, my, mz = me; out = []
+    mx, my, mz = (_coord(v) for v in me); out = []
     for p in prims:
         if id(p) in exclude or p.get("pcode") not in (None, 9) or "world_pos" not in p or "scale" not in p: continue
-        wx, wy, wz = p["world_pos"]; r = 0.5 * math.sqrt(sum(float(v) ** 2 for v in p["scale"]))
+        wx, wy, wz = (_coord(v) for v in p["world_pos"]); r = 0.5 * math.sqrt(sum(_coord(v) ** 2 for v in p["scale"]))
         if math.hypot(wx - mx, wy - my) <= r and mz - 6.0 <= wz <= mz + 0.3: out.append(p)
     return out
 
@@ -198,7 +203,7 @@ def filter_scene(doc, opts):
 
 def nearby_mesher_args(d, me):
     """scene-mesher args for scope nearby: the standard near scene, but only linksets reaching within NEARBY_R of her"""
-    return [d, "12", "all", ",".join(str(v) for v in me), str(NEARBY_R), "--roots=32"]
+    return [d, "12", "all", ",".join(str(v or 0) for v in me), str(NEARBY_R), "--roots=32"]
 
 def hovercheck_preset(doc):
     """the automatic hover check's minimal preset: seated -> hover-seat, else hover-ground"""

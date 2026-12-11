@@ -42,7 +42,7 @@ def body_views(arg):
     return ";".join(dict.fromkeys(out))
 
 def mesher_args(d, mode, me, far):
-    return [d, "12", "avatar"] if mode == "self" else [d, "12", "all", ",".join(str(v) for v in me)] + (["96", "--far=30"] if far else ["30", "--roots=32"])
+    return [d, "12", "avatar"] if mode == "self" else [d, "12", "all", ",".join(str(v or 0) for v in me)] + (["96", "--far=30"] if far else ["30", "--roots=32"])
 
 def mesher_env(base):
     """The text client runs under a 512 MB .NET heap cap (DOTNET_GCHeapHardLimit) and look.py inherits it; a crowd mesh
@@ -189,8 +189,8 @@ def main(a):
     if mode == "at":  # she turns her head toward the target (scene-mesher --look); an avatar's head ~0.7 m above its agent position
         av = next((v for v in doc.get("avatars", []) if target in str(v.get("name", "")).lower() and "pos" in v), None)
         obj = next((p for p in doc["prims"] if target in str(p.get("name", "")).lower() and "world_pos" in p), None)
-        pt = [av["pos"][0], av["pos"][1], av["pos"][2] + 0.7] if av else obj["world_pos"] if obj else None
-        if pt: args.append("--look=" + ",".join(str(v) for v in pt))
+        pt = [av["pos"][0], av["pos"][1], (av["pos"][2] or 0) + 0.7] if av else obj["world_pos"] if obj else None
+        if pt: args.append("--look=" + ",".join(str(v or 0) for v in pt))
     r, mesh_retried = run_mesher(lambda a_, e_: subprocess.run(["nice", "-n", "10", DOTNET, MESHER] + a_, capture_output=True, text=True, env=e_), args, mesher_env(os.environ))
     if r.returncode: sys.exit("scene-mesher failed: " + mesher_error(r.stderr or r.stdout))
     mesh_warn = [l for l in (r.stderr or "").splitlines() if l.startswith("warning:")]
@@ -224,7 +224,7 @@ def main(a):
         who = next((o["name"] for o in meta.get("others", []) if target in o["name"].lower()), None)
         obj = next((p for p in doc["prims"] if target in str(p.get("name", "")).lower() and "world_pos" in p), None)
         if who: view = "at:" + who
-        elif obj: view = "at:" + ",".join(str(v) for v in obj["world_pos"])
+        elif obj: view = "at:" + ",".join(str(v or 0) for v in obj["world_pos"])
         else:
             near = [o["name"] for o in meta.get("others", [])] + sorted({p["name"] for p in doc["prims"] if p.get("name")})[:20]
             sys.exit(f"nothing called '{target}' in view; avatars/objects: {', '.join(near) or 'none'}")

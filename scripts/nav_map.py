@@ -101,7 +101,7 @@ def dilate(m, r):
 
 def build(a):
     exp, out = a[0], a[1]
-    doc = json.load(open(f"{exp}/scene.json")); me = doc["me"]["pos"]
+    doc = json.load(open(f"{exp}/scene.json")); me = [float(v or 0) for v in doc["me"]["pos"]]   # export nulls are 0
     cx, cy = (float(v) for v in opt(a, "--center", f"{me[0]},{me[1]}").split(","))
     size, cell, radius = float(opt(a, "--size", "40")), float(opt(a, "--cell", "0.1")), float(opt(a, "--radius", "0.4"))
     work = tempfile.mkdtemp(prefix="navmesh-"); shutil.copy(f"{exp}/scene.json", work)   # never overwrite look's mesh files
@@ -132,7 +132,7 @@ def build(a):
         if abs(mn[2] - floor) < 0.4 and 1.9 <= ext[2] <= 3.4 and thin < 0.5 and 0.7 <= wide <= 3.2:
             doors.append({"localid": k, "uuid": p["id"], "center": [round(float(v), 2) for v in (mn + mx) / 2],
                           "min": [round(float(v), 2) for v in mn], "max": [round(float(v), 2) for v in mx],
-                          "axis": "x" if ext[0] > ext[1] else "y", "pos": [round(float(v), 3) for v in p["world_pos"]],
+                          "axis": "x" if ext[0] > ext[1] else "y", "pos": [round(float(v or 0), 3) for v in p["world_pos"]],
                           "local_rot": [float(v or 0) for v in p["rotation"]]})   # closed pose = as exported (export nulls are 0)
     door_ids = {d["localid"] for d in doors}
     solid, door_polys, support = [], [], []
@@ -174,9 +174,9 @@ def build(a):
     # named places: her position, seats near the floor, door approach points (1 m each side of the panel)
     places = {"export_pos": [round(me[0], 2), round(me[1], 2)]}
     for k, p in prims.items():
-        if lid(p["parentid"]) == 0 and re.search(r"chair|seat|sofa|bench", p["name"], re.I) and abs(p["world_pos"][2] - floor) < 1.5 \
-                and abs(p["world_pos"][0] - cx) < size / 2 and abs(p["world_pos"][1] - cy) < size / 2:
-            places[f"{p['name']} {p['id'][:8]}"] = [round(p["world_pos"][0], 2), round(p["world_pos"][1], 2)]
+        if lid(p["parentid"]) == 0 and re.search(r"chair|seat|sofa|bench", p["name"], re.I) and abs((p["world_pos"][2] or 0) - floor) < 1.5 \
+                and abs((p["world_pos"][0] or 0) - cx) < size / 2 and abs((p["world_pos"][1] or 0) - cy) < size / 2:
+            places[f"{p['name']} {p['id'][:8]}"] = [round(p["world_pos"][0] or 0, 2), round(p["world_pos"][1] or 0, 2)]
     names = dict(v.split("=", 1) for v in a[a.index("--door-names") + 1].split(",")) if "--door-names" in a else {}
     for n, d in enumerate(sorted(doors, key=lambda d: (d["center"][1], d["center"][0]))):
         d["name"] = next((v for k, v in names.items() if d["uuid"].startswith(k)), f"door{n + 1}")

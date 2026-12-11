@@ -33,6 +33,45 @@ public class FollowComeHereTests
         Assert.False(Program.IsFollowRequest(text), text);
     }
 
+    // 2026-12-11 (Galatea 017): David IM'd "come, babe" — fastchat acked "Coming, babe!" but the
+    // instant come-here never fired, because ComeRx only knew "come" + keyword / "come!" / bare
+    // trailing "come". Natural vocative forms must count; "come here, babe", bare "come" and
+    // "come!" already matched and stay pinned here.
+    [Theory]
+    [InlineData("come, babe")]
+    [InlineData("come babe")]
+    [InlineData("come, love")]
+    [InlineData("come, darling")]
+    [InlineData("come on")]
+    [InlineData("come on, babe")]
+    [InlineData("come here, babe")]
+    [InlineData("come")]
+    [InlineData("come!")]
+    public void Natural_come_phrasings_are_come_requests_not_follow(string text)
+    {
+        Assert.True(Program.IsComeRequest(text), text);
+        Assert.False(Program.IsFollowRequest(text), text);
+    }
+
+    // The other side of 017: sentences that merely contain "come" must not move her.
+    // "here they come" is the sharp case — the old bare `come$` alternative matched ANY
+    // message ending in the word "come"; the vocative form is anchored to the whole message.
+    [Theory]
+    [InlineData("come to think of it")]
+    [InlineData("did you come by car?")]
+    [InlineData("here they come")]
+    [InlineData("welcome home")]
+    [InlineData("income")]
+    [InlineData("become")]
+    [InlineData("come from work")]
+    [InlineData("come and see what I bought")]
+    [InlineData("come on, really?")]
+    public void Unrelated_come_sentences_are_neither(string text)
+    {
+        Assert.False(Program.IsFollowRequest(text), text);
+        Assert.False(Program.IsComeRequest(text), text);
+    }
+
     [Theory]
     [InlineData("can you hear me babe?")]
     [InlineData("stop following me")]

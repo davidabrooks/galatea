@@ -64,7 +64,9 @@ public static partial class Program
         catch (Exception ex) { var m = "join David prep: " + ex.GetBaseException().Message; Log("outfit", m); return m; }
     }
     // "come here" and similar stay come-here. "follow me" / "come with me" / "walk with me" / bare "follow" are the real follow (not "following").
-    static readonly System.Text.RegularExpressions.Regex ComeRx = new(@"(?<![a-z])(come\s+(here|over|down|up|back|to\s+me|join|sit|see|outside|inside|to\s+the\s+\w+)|get\s+over\s+here|join\s+me|over\s+here\s+(babe|baby|honey|love|please)?|come\s*!|come$)(?![a-z])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    // 2026-12-11 (017): the last alternative is the whole-message vocative form — "come", "come!", "come, babe",
+    // "come on, babe" — anchored ^...$ so a sentence merely ending in "come" ("here they come") is not a request.
+    static readonly System.Text.RegularExpressions.Regex ComeRx = new(@"(?<![a-z])(come\s+(here|over|down|up|back|to\s+me|join|sit|see|outside|inside|to\s+the\s+\w+)|get\s+over\s+here|join\s+me|over\s+here\s+(babe|baby|honey|love|please)?|^come(\s+on)?\s*,?\s*(babe|baby|honey|love|please|darling)?\s*[!.]?$)(?![a-z])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     static readonly System.Text.RegularExpressions.Regex FollowRx = new(@"(?<![a-z])(follow(\s+me)?|come\s+with\s+me|walk\s+with\s+me)(?![a-z])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     // pure: an explicit request to come to the speaker (a "can you hear me?" check is not). "follow me" is not come-here.
     internal static bool IsComeRequest(string text) => !string.IsNullOrWhiteSpace(text) && ComeRx.IsMatch(text.Trim());

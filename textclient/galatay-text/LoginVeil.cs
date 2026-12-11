@@ -120,7 +120,7 @@ internal static class LoginVeil
     internal static async Task<bool> LogoutCore(Func<Task> collarStealth, int collarMaxMs, Func<Task<bool>> veilOn, Func<Task> stash, Func<Task> looseHeadPartsFirst = null,
                                                 Func<Task> hideHeadFaces = null, int hideHeadFacesMaxMs = EvoxHideMaxMs, Func<bool> connected = null, Action<string> veilMissed = null,
                                                 Func<string, Task> veilFailed = null, int veilRetryBudgetMs = VeilRecover.LogoutRetryBudgetMs, int veilRetryBaseMs = VeilRecover.LogoutRetryBaseMs,
-                                                Action<int, int> veilRetry = null)
+                                                Action<int, int> veilRetry = null, Func<VeilRecover.AttemptVerdict> verdictOf = null)
     {
         // 2026-11-02: a disconnect mid-logout (Oct 31 23:17:51 NetworkTimeout) used to skip the veil without a word; now each step checks the
         // connection and a skipped veil is reported (the caller logs it and writes run/veil-missed for the next login)
@@ -148,8 +148,12 @@ internal static class LoginVeil
         int tries = 1; var sw = System.Diagnostics.Stopwatch.StartNew();
         while (!ok)
         {
-            int d = VeilRecover.RetryDelayMs(tries, veilRetryBaseMs);
-            if (!VeilRecover.RetryDue(sw.ElapsedMilliseconds, d, veilRetryBudgetMs)) break;
+            // 2026-12-11 (task 5): the retry policy follows the failed attempt's verdict (VeilRecover). A refusal — the server
+            // answered "Cannot create requested inventory" within ~1 s — earns one more try after a longer wait inside a ~15 s
+            // budget; a timeout keeps the backoff. No verdict source (other callers, tests) = the timeout policy, as before.
+            var verdict = verdictOf?.Invoke() ?? VeilRecover.AttemptVerdict.TimedOut;
+            int d = VeilRecover.RetryDelayFor(verdict, tries, veilRetryBaseMs);
+            if (!VeilRecover.RetryAllowed(verdict, tries, sw.ElapsedMilliseconds, d, veilRetryBudgetMs)) break;
             try { veilRetry?.Invoke(tries + 1, d); } catch { }
             await Task.Delay(Jitter.Of(d));
             if (Gone("before a veil retry")) return false;
@@ -427,7 +431,8 @@ public static partial class Program
         logoutHoverFreeze = true;   // HoverFootwear.cs: no footwear hover saved from a logout render
         await LoginVeil.LogoutCore(LoginVeilCollarStealthForLogout, LoginVeil.CollarLogoutBudgetMs(CollarWaitMs(CollarLatencySnapshot())), LoginVeilOnVerified, LoginVeilStashForLogout, LoginVeilLooseHeadPartsFirst, LoginVeilEvoxHideForLogout,
             connected: () => LoggedIn && client?.Network?.Connected == true, veilMissed: LoginVeilMissedWrite, veilFailed: LoginVeilNotOnFallback,
-            veilRetry: (n, d) => Log("login-veil", $"veil not on for logout yet: try {n} in {d / 1000.0:F0} s (the inventory server is slow; the logout waits for the veil)"));
+            veilRetry: (n, d) => Log("login-veil", $"veil not on for logout yet: try {n} in {d / 1000.0:F0} s (the inventory server is slow; the logout waits for the veil)"),
+            verdictOf: () => lastVeilAttemptVerdict);
         // the logout hold must never outlive an aborted logout: the outfit send would skip those items for the rest of the session
         _ = Task.Run(async () => { await Task.Delay(Jitter.Of(120000)); if (LoggedIn && Volatile.Read(ref loginVeilGen) == gen0) { loginVeilHeld.Clear(); logoutHoverFreeze = false; } });
     }
@@ -469,9 +474,13 @@ public static partial class Program
         catch (Exception ex) { Log("login-veil", "early head-part stash failed: " + ex.GetBaseException().Message); }
     }
 
+    // the last logout veil attempt's verdict (LoginVeilOnVerified sets it): LogoutCore's retry policy reads it via verdictOf
+    static VeilRecover.AttemptVerdict lastVeilAttemptVerdict = VeilRecover.AttemptVerdict.Failed;
+
     static async Task<bool> LoginVeilOnVerified()
     {
         var id = LoginVeilItem(); if (id == UUID.Zero || !LoggedIn) return false;
+        lastVeilAttemptVerdict = VeilRecover.AttemptVerdict.Failed;
         try
         {
             using var cts = new CancellationTokenSource(SimPace.Ms(20000));
@@ -480,7 +489,10 @@ public static partial class Program
             // never reached the sim; the log still said "on". Now: the COF link is made and checked, the COF version must move, then the bake.
             var cof = await CofFolder(cts.Token); int before = cof?.Version ?? -1;
             if (!LoginVeilWorn(id)) client.Appearance.AddToOutfit(new List<InventoryItem> { it }, false);
-            var add = await CofLinksOnBatch(new List<InventoryItem> { it }, null, "login veil on for logout", cts.Token);
+            // 2026-12-11 (task 5): fail fast on the server's refusal alert, with the veil's shorter waits (6 s pre-read, 8 s create cap)
+            var outcome = await CofLinksOnBatchTimed(new List<InventoryItem> { it }, null, "login veil on for logout", cts.Token, readTimeoutMs: 6000, createTimeoutMs: 8000, failFastOnRefusal: true);
+            var add = outcome.Text;
+            lastVeilAttemptVerdict = outcome.Verdict;
             bool linked = false; int after = -1;
             if (cof != null)
             {
@@ -489,6 +501,8 @@ public static partial class Program
                 after = (client.Inventory.Store[cof.UUID] as InventoryFolder)?.Version ?? cof.Version;
             }
             var (ok, why) = LoginVeil.LogoutVerdict(linked, before, after);
+            if (ok) lastVeilAttemptVerdict = VeilRecover.AttemptVerdict.Success;   // a verified link beats the batch's own verdict
+            Log("login-veil", $"veil link attempt for logout: {VeilRecover.Describe(lastVeilAttemptVerdict, outcome.Seconds)}{(lastVeilAttemptVerdict == VeilRecover.AttemptVerdict.Success ? "" : $"; AIS3 {(outcome.AisAvailable ? "available" : "not available")}")}");
             if (ok) { await RebakeNow("login veil on for logout"); await SimPace.Settle(4000); }   // the bake has no ack we can see: stretched by server speed
             // the stash (LogoutCore) only once the veil is verified: never take clothes off over a visible body
             Log("login-veil", ok ? $"veil '{it.Name}' on for logout ({why}; {add}): the next login starts with the body hidden"

@@ -29,6 +29,44 @@ internal static class VeilRecover
     /// <summary>Pure (tested): is another retry allowed? Its wait must end inside the budget.</summary>
     internal static bool RetryDue(long elapsedMs, int nextDelayMs, int budgetMs) => budgetMs > 0 && elapsedMs + nextDelayMs <= budgetMs;
 
+    // 2026-12-11 (task 5, proposal 002): a refused COF link create is answered by the server with an AlertMessage ("Cannot create
+    // requested inventory.") within ~1 s, but CreateLinkAsync never hears it (AIS3: the POST hangs; UDP: the creation callback
+    // never fires), so each attempt sat out its 20 s cap — three times at the Dec 11 11:48 logout, and the same shape at 09:21
+    // and on Dec 8 08:40. Attempts are now classified, and the retry policy follows the verdict: a refusal is a server answer,
+    // not a slow server, so it is not retried like one.
+    internal enum AttemptVerdict { Success, Refused, TimedOut, Failed }
+    internal const string CreateRefusalText = "Cannot create requested inventory";
+    /// <summary>Pure (tested): is this server alert the inventory service refusing a create?</summary>
+    internal static bool IsCreateRefusal(string message) => message != null && message.Contains(CreateRefusalText, StringComparison.Ordinal);
+    /// <summary>Pure (tested): an attempt's verdict. A verified link beats a stray alert (a detach save-back refusal can land in
+    /// the same second as a good create); a refusal alert beats the deadline (the server answered — waiting was never going to help).</summary>
+    internal static AttemptVerdict Classify(bool allLinked, bool refusalSeen, bool deadlineHit)
+        => allLinked ? AttemptVerdict.Success : refusalSeen ? AttemptVerdict.Refused : deadlineHit ? AttemptVerdict.TimedOut : AttemptVerdict.Failed;
+
+    internal const int RefusedRetryBudgetMs = 15000, RefusedDelayFactor = 3;
+    /// <summary>Pure (tested): the wait before the next try after a failure with this verdict. A refusal gets one longer wait
+    /// (3x the base: the Nov 30 save-back collision was momentary); a timeout keeps the usual backoff.</summary>
+    internal static int RetryDelayFor(AttemptVerdict verdict, int failedTries, int baseMs = LogoutRetryBaseMs)
+        => RetryDelayMs(failedTries, verdict == AttemptVerdict.Refused ? baseMs * RefusedDelayFactor : baseMs);
+    /// <summary>Pure (tested): may a failed attempt be retried? A refusal earns exactly one more try, and only while the veil step
+    /// stays inside the refused budget (~15 s: a logout never hangs on a server that already said no); a timeout or a plain
+    /// failure keeps the bounded backoff budget.</summary>
+    internal static bool RetryAllowed(AttemptVerdict verdict, int failedTries, long elapsedMs, int nextDelayMs, int budgetMs = LogoutRetryBudgetMs)
+        => verdict switch
+        {
+            AttemptVerdict.Refused => failedTries < 2 && RetryDue(elapsedMs, nextDelayMs, RefusedRetryBudgetMs),
+            AttemptVerdict.TimedOut or AttemptVerdict.Failed => RetryDue(elapsedMs, nextDelayMs, budgetMs),
+            _ => false,
+        };
+    /// <summary>Pure (tested): the one-line verdict every veil attempt ends with in the log.</summary>
+    internal static string Describe(AttemptVerdict verdict, double seconds) => verdict switch
+    {
+        AttemptVerdict.Success => $"linked in {seconds:F1} s",
+        AttemptVerdict.Refused => $"refused by server in {seconds:F1} s",
+        AttemptVerdict.TimedOut => $"timed out after {seconds:F1} s",
+        _ => $"failed after {seconds:F1} s",
+    };
+
     internal const int LoginVeilOnTries = 3;
     /// <summary>Pure (tested): put the veil on at login? The last logout missed it (marker), or the Current Outfit was really read (it has object
     /// links: an empty first read means "not loaded yet") and holds no veil link. Once per login, and only while the veil is not worn.</summary>
@@ -126,13 +164,18 @@ public static partial class Program
                 else
                 {
                     if (!LoginVeilWorn(id)) client.Appearance.AddToOutfit(new List<InventoryItem> { it }, false);
-                    var add = await CofLinksOnBatch(new List<InventoryItem> { it }, null, "login veil on at login", ct);
-                    var cof = await CofFolder(ct); bool linked = false;
-                    if (cof != null) { var (kids, ok) = await ReadFolderTimed(cof.UUID, ct, 6000); linked = ok && kids.OfType<InventoryItem>().Any(l => l.IsLink() && l.AssetUUID == id); }
-                    if (linked || LoginVeilWorn(id))
+                    var outcome = await CofLinksOnBatchTimed(new List<InventoryItem> { it }, null, "login veil on at login", ct, readTimeoutMs: 6000, createTimeoutMs: 8000, failFastOnRefusal: true);
+                    var add = outcome.Text;
+                    Log("login-veil", $"veil link attempt at login: {VeilRecover.Describe(outcome.Verdict, outcome.Seconds)}{(outcome.Verdict == VeilRecover.AttemptVerdict.Success ? "" : $"; AIS3 {(outcome.AisAvailable ? "available" : "not available")}")}");
+                    // 2026-12-11 (task 5): the worn state (appearance-side, no folder read) is enough to bake on. The folder verify
+                    // read used to gate this and took up to 6 s of the Dec 11 login's 20.6 s veil landing; it still runs, as a
+                    // background confirmation (VeilLinkBackgroundCheck). If the veil is not worn yet, the try counts as failed
+                    // and the loop retries, as before.
+                    if (LoginVeilWorn(id))
                     {
                         await RebakeNow("login veil on at login");
                         Log("login-veil", $"veil put ON at login at +{(DateTime.Now - t0).TotalSeconds:F1} s (try {t}; {add}): the body stays covered until the body pieces and garments are on");
+                        VeilLinkBackgroundCheck(id, ct);
                         return true;
                     }
                     Log("login-veil", $"veil on at login, try {t}: not linked yet ({add})");
@@ -144,6 +187,24 @@ public static partial class Program
         }
         Log("login-veil", $"veil NOT on at login after {VeilRecover.LoginVeilOnTries} tries: the body pieces are re-sent by login-cover");
         return false;
+    }
+
+    /// <summary>After a login veil-on confirmed by the worn state: confirm the COF link from the folder, in the background. It used to
+    /// gate the bake (up to 6 s of the Dec 11 login's 20.6 s veil landing); now it only reports.</summary>
+    static void VeilLinkBackgroundCheck(UUID id, CancellationToken ct)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var cof = await CofFolder(ct); if (cof == null) return;
+                var (kids, ok) = await ReadFolderTimed(cof.UUID, ct, 6000);
+                bool linked = ok && kids.OfType<InventoryItem>().Any(l => l.IsLink() && l.AssetUUID == id);
+                Log("login-veil", linked ? "veil link at login confirmed in the Current Outfit (background check)"
+                                         : "veil link at login NOT seen in the Current Outfit (background check): the veil is worn; the link may land late");
+            }
+            catch { }
+        });
     }
 
     /// <summary>After the login veil step (any outcome): put the stashed items back that are still missing, with retries, and verify. Items whose

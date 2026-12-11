@@ -468,6 +468,7 @@ public static partial class Program
         client.Self.Grab(target.LocalID, Vector3.Zero, uv, st, face, none, none, none);
         await Task.Delay(Jitter.Of(150));
         client.Self.DeGrab(target.LocalID, uv, st, face, none, none, none);
+        // the "touched '" prefix is the delivery receipt (IdlePose.TouchWasSent reads it): every other return of this command is an error and no Grab was sent
         var msg = $"touched '{att.Properties?.Name}' link {linkNo} '{target.Properties?.Name}' (local {target.LocalID}) face {face}{(haveSt || face >= 0 ? $" st {st.X:F2},{st.Y:F2}" : "")}";
         Log("touch", msg);
         return msg + "; any menu shows up as a [dialog] log line";

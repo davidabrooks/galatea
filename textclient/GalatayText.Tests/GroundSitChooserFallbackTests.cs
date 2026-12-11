@@ -60,4 +60,41 @@ public class GroundSitChooserFallbackTests
         var fn = src[src.IndexOf("static async Task AoChooserFailed(")..]; fn = fn[..fn.IndexOf("static async Task<string> AoGroundSitSwitch()")];
         Assert.DoesNotContain("touch-attachment", fn);   // read-only: prim data and a notification, never a HUD click (second-life-ao-hud skill)
     }
+    // GAL-28 (2026-12-11): the 14:21 login failure was NOT the AO ignoring a touch: the touch never left the client (no [touch] line; the AO's
+    // child prims were still '?' 8 s after login). TouchAttachment only Grabs after it resolves the attachment + prim; every other outcome is an
+    // error string. These tests fail on the old code (no classifier, no retry decision, one conflated failure text).
+    [Fact] public void TouchWasSent_OnlyTheSuccessStringCounts()
+    {
+        Assert.True(Program.TouchWasSent("touched 'VISTA ANIMATIONS *HUD 6.3*MARTHA STS BENTO AO-V1.7' link 5 'HUD2016 V05' (local 180822139) face 4 st 0.40,0.75; any menu shows up as a [dialog] log line"));
+        Assert.False(Program.TouchWasSent("no single worn attachment matches; worn: '?'"));
+        Assert.False(Program.TouchWasSent("no prim '5' in 'VISTA ANIMATIONS *HUD 6.3*MARTHA STS BENTO AO-V1.7' (see 'worn links')"));
+        Assert.False(Program.TouchWasSent("'5' matches 2 prims: link 5 'A', link 6 'B'"));
+        Assert.False(Program.TouchWasSent("usage: touch-attachment <attachment> <link no.|prim name|local:<id>> [face] [st=u,v]"));
+        Assert.False(Program.TouchWasSent("touched")); Assert.False(Program.TouchWasSent("")); Assert.False(Program.TouchWasSent(null));
+    }
+    [Fact] public void UndeliveredTouch_RetriesInsideTheBudget_NeverAfterDelivery()
+    {
+        Assert.True(Program.AoTouchShouldRetry(false, 1, 0));
+        Assert.True(Program.AoTouchShouldRetry(false, Program.AoTouchMaxAttempts - 1, Program.AoTouchRetryWindowMs - 1));
+        Assert.False(Program.AoTouchShouldRetry(true, 1, 0));                                     // delivered: wait for the menu, never re-touch
+        Assert.False(Program.AoTouchShouldRetry(false, Program.AoTouchMaxAttempts, 0));           // attempts exhausted
+        Assert.False(Program.AoTouchShouldRetry(false, 1, Program.AoTouchRetryWindowMs));         // window over
+    }
+    [Fact] public void NotDeliveredText_KeepsTheFallbackPrefix_ButBlamesDeliveryNotTheAo()
+    {
+        var t = Program.AoChooserTouchNotDeliveredText("no single worn attachment matches; worn: '?'", "link 5 face 4");
+        Assert.StartsWith("AO ground-sit chooser did not open", t);
+        Assert.Contains("could not be delivered", t); Assert.Contains("no single worn attachment matches", t); Assert.Contains("link 5 face 4", t);
+        Assert.DoesNotContain("sent no menu", t); Assert.DoesNotContain("SELECT button", t);
+        Assert.True(Program.GroundSitChooserFailure(t)); Assert.False(Program.GroundSitPickConfirmed(t));   // the current-pose fallback still applies
+    }
+    [Fact] public void TheSwitch_CapturesTheTouchResult_AndRetriesOnlyUndeliveredTouches()
+    {
+        var src = Src("IdlePose.cs");
+        var fn = src[src.IndexOf("static async Task<string> AoGroundSitSwitch()")..]; fn = fn[..fn.IndexOf("static double idleRotate")];
+        Assert.Contains("TouchWasSent(touchResult)", fn);
+        Assert.Contains("AoTouchShouldRetry(", fn);
+        Assert.Contains("AoChooserTouchNotDeliveredText(touchResult", fn);
+        Assert.Contains("AoChooserFailed(fail)", fn);   // the delivered-but-no-menu path (and its alarm) is unchanged
+    }
 }

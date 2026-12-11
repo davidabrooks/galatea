@@ -155,6 +155,9 @@ public static partial class Program
     // GAL-24 (2026-12-07): the AO's SELECT button (link 5) stopped opening the ground-sit chooser after 2026-11-11 17:43 (the log has no VISTA [dialog] line after it, so the
     // touch reached the AO but the AO sent no menu: not a lost listener, not a changed link number). The idle ground sit then stood still for good ("chooser did not open",
     // every 3-4 min). The text keeps the old prefix (GroundSitPickConfirmed is false for it) and says which of the two failures it was.
+    // GAL-28 (2026-12-11): that reading covers a DELIVERED touch. The 14:21 login that day proved a second failure: the touch never left the client (no [touch] line;
+    // TouchAttachment could not resolve the AO while its properties were still streaming in, and AoGroundSitSwitch discarded the error). Delivery is retried and
+    // reported separately (AoChooserTouchNotDeliveredText), without the broken alarm: the AO was never touched.
     // pure (tested): dialogMessage = the text of a VISTA menu that answered, or null/empty = no menu at all
     internal static string AoChooserFailText(string dialogMessage, string touched)
     {
@@ -163,6 +166,19 @@ public static partial class Program
         if (m.Length == 0) return $"{head}: the AO sent no menu after the touch ({touched}); its SELECT button is probably tied to another HUD category/flyout state";
         return $"{head}: the AO answered with another menu ('{(m.Length > 60 ? m[..60] + "..." : m).Replace('\n', ' ')}') instead of Sitting on Ground ({touched})";
     }
+    // pure (tested): did this touch result actually send the touch? TouchAttachment Grabs (and logs "[touch]") only after it resolves the attachment and the
+    // prim; its success string starts "touched '" and every other outcome is an error ("no single worn attachment matches...", "no prim '5' in ...") where no
+    // touch left the client. (TheV reads the same receipt.)
+    internal static bool TouchWasSent(string execResult) => execResult != null && execResult.StartsWith("touched '", StringComparison.Ordinal);
+    internal const int AoTouchRetryWindowMs = 25000;   // GAL-28: an undelivered chooser touch is re-issued inside this window (login property streaming)
+    internal const int AoTouchMaxAttempts = 6;
+    // pure (tested): re-issue an UNDELIVERED chooser touch while the AO's data may still be settling; a delivered touch is never re-issued
+    internal static bool AoTouchShouldRetry(bool wasSent, int attemptsMade, double elapsedMs) =>
+        !wasSent && attemptsMade < AoTouchMaxAttempts && elapsedMs < AoTouchRetryWindowMs;
+    // pure (tested): the not-delivered failure text: same prefix as AoChooserFailText (GroundSitChooserFailure still routes it to the current-pose fallback)
+    // but truthful about the cause; it never raises the AO CHOOSER BROKEN alarm, because the AO was never touched.
+    internal static string AoChooserTouchNotDeliveredText(string execError, string touched) =>
+        $"AO ground-sit chooser did not open: the chooser touch could not be delivered ({touched}): {(execError ?? "").Trim()}";
     // pure (tested): a failed chooser raises the alarm once per streak (announce on the first failure only); a working one clears the streak
     internal static (bool broken, bool announce) AoChooserOutcome(bool wasBroken, bool chooserWorked) => chooserWorked ? (false, false) : (true, !wasBroken);
     // pure (tested): was this entry's failure the chooser (so the AO's own current pose is a sensible stand-in)? Any other "not entered" reason is left alone
@@ -182,7 +198,23 @@ public static partial class Program
         AoSitHook();
         var spot = (File.Exists(Env("GT_AO_SITSELECT_FILE", "/home/box/viewers/textclient/run/ao-groundsit-select.txt")) ? File.ReadAllText(Env("GT_AO_SITSELECT_FILE", "/home/box/viewers/textclient/run/ao-groundsit-select.txt")).Trim() : AoSitSelectDefault).Split(' ');
         var prev = lastDialog;
-        await Exec($"touch-attachment \"ao\" \"{spot[0]}\" {spot[1]} st={spot[2]}");
+        // GAL-28: at login the AO's properties are still streaming in, so the touch can fail to leave the client (TouchWasSent). Re-issue the SAME touch
+        // while the data settles; only a delivered touch is waited on for the menu, and only a delivered touch can fail as "no menu" (the GAL-24 alarm).
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        string touchResult = null;
+        for (int attempt = 1; ; attempt++)
+        {
+            touchResult = await Exec($"touch-attachment \"ao\" \"{spot[0]}\" {spot[1]} st={spot[2]}");
+            if (!AoTouchShouldRetry(TouchWasSent(touchResult), attempt, sw.Elapsed.TotalMilliseconds)) break;
+            Log("idlepose", $"AO chooser touch not delivered (attempt {attempt}): {touchResult}; re-issuing the same touch while the AO's data settles");
+            await Task.Delay(Jitter.Of(2500));
+        }
+        if (!TouchWasSent(touchResult))
+        {
+            var fail = AoChooserTouchNotDeliveredText(touchResult, $"link {spot[0]} face {spot[1]}");
+            Log("idlepose", $"AO chooser touch NOT delivered in {sw.Elapsed.TotalSeconds:F0} s (client timing, not an AO fault; no broken alarm): {touchResult}");
+            return fail;
+        }
         var d = await AoDialogAfter(prev, 6000);
         if (d == null || !(d.Message ?? "").Contains("Sitting on Ground", StringComparison.OrdinalIgnoreCase))
         {

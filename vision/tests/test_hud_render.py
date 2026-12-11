@@ -66,7 +66,7 @@ def test_compose_painters_order_solid_and_placeholder():
     ]
     man = {"faces": faces, "prim_count": 4, "debug": False, "attachment_point": "HUDCenter"}
     img, counts = hud.compose(man, lambda p: None)
-    assert counts == {"drawn": 2, "placeholders": 1, "skipped": 0}
+    assert counts == {"drawn": 2, "placeholders": 1, "skipped": 1}   # the manifest's skip entry is accounted, not just undrawn
     px = hud.make_px([f["poly"] for f in faces if f["mode"] != "skip"])
     arr = np.asarray(img.convert("RGB"), dtype=np.float32) / 255.0
 

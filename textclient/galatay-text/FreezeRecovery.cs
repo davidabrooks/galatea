@@ -10,7 +10,9 @@
 //    puts a running wander in a "freeze" pause until the session is healthy again;
 //  - before dropping the circuit for a watchdog freeze, the session is probed for FreezeProbeSec: a sim packet handled
 //    after the freeze was seen = alive, keep it;
-//  - a disconnect within 5 min of any freeze (or while the watchdog thread itself is late) uses the fast 5 s relogin;
+//  - a disconnect within 5 min of a watchdog freeze (or while the watchdog thread itself is late) uses the fast 5 s
+//    relogin; a VM-fork disconnect instead waits ~30 s (VmForkWatch.cs, 2026-12-11: the sim may still hold the frozen
+//    session, and a fast relogin can land on that ghost circuit);
 //  - after a successful in-process auto-relogin the kept wander flag resumes it (same WanderAutoResume as the daemon);
 //  - the home wander loop checks her spot before walking: underwater or far off the path graph -> local teleport to the
 //    graph place 'home' (SL home / arrival point on the upper level), never a walk from the water.
@@ -21,6 +23,7 @@ namespace GalatayText;
 public static partial class Program
 {
     internal const int FreezeProbeSec = 6, FreezeHoldMinSec = 3, FreezeHealthyRecvSec = 3, SafeSpotCheckSec = 20;
+    internal const int FreezeFastReloginDelaySec = 5;   // first relogin delay after a watchdog freeze (a VM fork waits ~30 s instead: VmForkWatch.cs)
     internal const float FreezeOffPathM = 8f;
     static long lastFreezeTicks = long.MinValue / 2;      // Environment.TickCount64 when a freeze (watchdog or VM fork) was last seen
     static long wdTickTicks = Environment.TickCount64;     // last watchdog loop tick (Watchdog.cs)

@@ -113,10 +113,10 @@ public class LoginSecretsTests
         Assert.Equal(4, Program.EmbeddedReloginSecretsDelay(2).TotalSeconds);
         Assert.Equal(30, Program.EmbeddedReloginSecretsDelay(5).TotalSeconds);
         // After a secrets failure, try 2 is 4 s, not the normal 60 s.
-        Assert.Equal(TimeSpan.FromSeconds(4), Program.EmbeddedReloginDelayAfterFailure(2, false, false, "FAILED: cannot read secrets file"));
-        Assert.Equal(Program.EmbeddedReloginDelayAfter(2, false, false), Program.EmbeddedReloginDelayAfterFailure(2, false, false, "FAILED: something else"));
-        Assert.Equal(Program.EmbeddedReloginDelayAfter(1, false, true), Program.EmbeddedReloginDelayAfterFailure(1, false, true, null));
+        Assert.Equal(TimeSpan.FromSeconds(4), Program.EmbeddedReloginDelayAfterFailure(2, false, false, false, "FAILED: cannot read secrets file"));
+        Assert.Equal(Program.EmbeddedReloginDelayAfter(2, false, false, false), Program.EmbeddedReloginDelayAfterFailure(2, false, false, false, "FAILED: something else"));
+        Assert.Equal(Program.EmbeddedReloginDelayAfter(1, false, true, false), Program.EmbeddedReloginDelayAfterFailure(1, false, true, false, null));
         // A kick still waits the long kick delay.
-        Assert.Equal(Program.EmbeddedReloginDelayAfter(1, true, false), Program.EmbeddedReloginDelayAfterFailure(1, true, false, "FAILED: cannot read secrets file"));
+        Assert.Equal(Program.EmbeddedReloginDelayAfter(1, true, false, false), Program.EmbeddedReloginDelayAfterFailure(1, true, false, false, "FAILED: cannot read secrets file"));
     }
 }

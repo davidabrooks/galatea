@@ -143,8 +143,8 @@ public static partial class Program
     internal static TimeSpan EmbeddedReloginSecretsDelay(int tryN) =>
         TimeSpan.FromSeconds(Math.Min(30, Math.Max(2, 2 * Math.Pow(2, Math.Max(0, tryN - 1)))));
 
-    internal static TimeSpan EmbeddedReloginDelayAfterFailure(int tryN, bool kicked, bool afterFork, string lastResult)
+    internal static TimeSpan EmbeddedReloginDelayAfterFailure(int tryN, bool kicked, bool afterFork, bool afterFreeze, string lastResult)
         => !kicked && IsSecretsReadFailure(lastResult)
             ? EmbeddedReloginSecretsDelay(tryN)
-            : EmbeddedReloginDelayAfter(tryN, kicked, afterFork);
+            : EmbeddedReloginDelayAfter(tryN, kicked, afterFork, afterFreeze);
 }

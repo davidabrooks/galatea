@@ -4,7 +4,9 @@
 //  - a dedicated thread polls the kernel's VM-fork count every 5 s (dmesg, readable as user box);
 //  - when it rises while logged in it checks the session: a fresh sim packet within 8 s = healthy, else the dead
 //    circuit is shut down at once (Disconnected -> NetworkTimeout -> embedded auto-relogin);
-//  - a NetworkTimeout within 5 min of a fork uses a 5 s first relogin delay instead of 30 s.
+//  - a NetworkTimeout within 5 min of a fork waits ~30 s before the first relogin (2026-12-11, Agent Comms 010:
+//    the 5 s relogin landed while the sim still held the frozen session — dead seed cap, 0 objects, ~2 min lost;
+//    a watchdog freeze on a live box keeps the 5 s fast path, see EmbeddedReloginDelayAfter).
 // The relogin is the same LoginAsync as always (full normal login: veil, persisted stand cooldown, LoginFaceHim), and all
 // existing cancellations (manual login/logout generation, deliberate-stop marker, loginGate) still apply.
 // 2026-11-20: a fork while logged out but with a login request in flight cancels that request (LoginRequest.cs), so the
@@ -18,7 +20,7 @@ namespace GalatayText;
 public static partial class Program
 {
     internal const string VmForkMarker = "virtual machine fork";
-    internal const int VmForkPollSec = 5, VmForkHealthWaitSec = 8, VmForkRecentSec = 300, VmForkReloginDelaySec = 5;
+    internal const int VmForkPollSec = 5, VmForkHealthWaitSec = 8, VmForkRecentSec = 300, VmForkReloginDelaySec = 30;
     static Thread vmForkThread;
     static long lastVmForkTicks = long.MinValue / 2;   // Environment.TickCount64 when a fork increase was last seen
     internal static volatile string LastVmForkEvent;     // "fork N->M" of the last increase
@@ -33,9 +35,14 @@ public static partial class Program
     /// <summary>Pure (tested): was a fork seen recently enough that a NetworkTimeout is blamed on it?</summary>
     internal static bool VmForkRecent(long forkTicks, long nowTicks) => nowTicks - forkTicks >= 0 && nowTicks - forkTicks <= VmForkRecentSec * 1000L;
 
-    /// <summary>Pure (tested): first embedded relogin delay. After a host VM snapshot: 5 s; otherwise the usual backoff.</summary>
-    internal static TimeSpan EmbeddedReloginDelayAfter(int tryN, bool kicked, bool afterVmFork)
-        => !kicked && afterVmFork && tryN == 1 ? TimeSpan.FromSeconds(VmForkReloginDelaySec) : EmbeddedReloginDelay(tryN, kicked);
+    /// <summary>Pure (tested): first embedded relogin delay, by disconnect cause. VM fork (host snapshot): ~30 s — the sim
+    /// still holds the frozen session and a fast relogin can land on that ghost circuit (2026-12-11 14:43: dead seed cap,
+    /// 0 objects, ~2 min lost to the recovery). Watchdog freeze on a live box: 5 s, regain control fast. Otherwise (and for
+    /// tries 2+ and kicks) the usual backoff.</summary>
+    internal static TimeSpan EmbeddedReloginDelayAfter(int tryN, bool kicked, bool afterVmFork, bool afterWatchdogFreeze)
+        => !kicked && tryN == 1 && afterVmFork ? TimeSpan.FromSeconds(VmForkReloginDelaySec)
+         : !kicked && tryN == 1 && afterWatchdogFreeze ? TimeSpan.FromSeconds(FreezeFastReloginDelaySec)
+         : EmbeddedReloginDelay(tryN, kicked);
 
     /// <summary>Pure (tested): after a fork, is the session dead? (no sim packet since the fork was seen, or not connected)</summary>
     internal static bool VmForkSessionDead(bool connected, long lastRecv, long forkSeenTicks) => !connected || lastRecv < forkSeenTicks;

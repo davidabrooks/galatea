@@ -443,11 +443,12 @@ public static partial class Program
         }
         long nowT = Environment.TickCount64;
         bool afterFork = VmForkRecent(Interlocked.Read(ref lastVmForkTicks), nowT);   // VmForkWatch.cs
-        // FreezeRecovery.cs (2026-11-22): any freeze gets the fast relogin, not only a VM-fork line (11:12:57 Nov 20 waited 30 s)
+        // FreezeRecovery.cs (2026-11-22): a watchdog freeze gets the fast relogin too, not only a VM-fork line (11:12:57 Nov 20 waited 30 s).
+        // 2026-12-11 (010, Option C): the two causes are no longer merged — a fork's first relogin waits ~30 s (the sim may still
+        // hold the frozen session), a watchdog freeze on a live box keeps the 5 s fast path (EmbeddedReloginDelayAfter).
         bool afterFreeze = !afterFork && FreezeRecent(Interlocked.Read(ref lastFreezeTicks), Interlocked.Read(ref wdTickTicks), Volatile.Read(ref watchdogStarted) == 1, nowT);
-        if (afterFork) Log("disconnect", $"disconnect follows a {LastVmForkEvent}: fast relogin");
+        if (afterFork) Log("disconnect", $"disconnect follows a {LastVmForkEvent}: first relogin in ~{VmForkReloginDelaySec} s (the sim may still hold the frozen session)");
         else if (afterFreeze) Log("disconnect", $"disconnect follows a box freeze ({LastFreezeEvent ?? "watchdog thread late"}): fast relogin");
-        afterFork |= afterFreeze;
         _ = Task.Run(async () =>
         {
             try
@@ -455,7 +456,7 @@ public static partial class Program
                 string lastResult = null;
                 for (int n = 1; n <= EmbeddedReloginMax; n++)
                 {
-                    var d = EmbeddedReloginDelayAfterFailure(n, kicked, afterFork, lastResult);
+                    var d = EmbeddedReloginDelayAfterFailure(n, kicked, afterFork, afterFreeze, lastResult);
                     Log("disconnect", $"auto-relogin {n}/{EmbeddedReloginMax} in {d.TotalSeconds:F0} s (MCP connector: no supervisor relaunch)");
                     await Task.Delay(Jitter.Of(d));
                     string Decide() => EmbeddedReloginDecision(DeliberateStopRequested(), LoggedIn, gen, Interlocked.Read(ref reloginGen), loginGate.CurrentCount == 0);

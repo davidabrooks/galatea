@@ -39,7 +39,7 @@ public class FreezeRecoveryTests
         Assert.True(Program.FreezeRecent(long.MinValue / 2, now - 63_000, true, now));    // disconnect beat the late watchdog thread
         Assert.False(Program.FreezeRecent(long.MinValue / 2, now - 63_000, false, now));  // no watchdog thread (tests, early start)
         Assert.False(Program.FreezeRecent(long.MinValue / 2, now - 2_000, true, now));    // ordinary network drop: usual backoff
-        Assert.Equal(TimeSpan.FromSeconds(5), Program.EmbeddedReloginDelayAfter(1, false, true));
+        Assert.Equal(TimeSpan.FromSeconds(5), Program.EmbeddedReloginDelayAfter(1, false, false, true));   // a watchdog freeze keeps the 5 s fast relogin
     }
 
     [Fact] public void Probe_KeepsASessionWhosePacketsFlowAgain()
@@ -103,8 +103,8 @@ public class FreezeRecoveryTests
         Assert.Contains("Interlocked.Exchange(ref wdTickTicks, nowMono)", wd);
         // a VM fork stops the walk too
         Assert.Contains("FreezeStopWalking(label);", vf);
-        // fast relogin for any freeze; wander resumes after the in-process relogin
-        Assert.Contains("afterFork |= afterFreeze;", rr);
+        // fork and watchdog freezes are told apart for the first relogin delay (010, Option C); wander resumes after the in-process relogin
+        Assert.Contains("EmbeddedReloginDelayAfterFailure(n, kicked, afterFork, afterFreeze, lastResult)", rr);
         Assert.Matches(new Regex(@"if \(r\.StartsWith\(""OK""\)\)\s*\{[^}]*WanderAutoResume\(""in-process auto-relogin""\)"), rr);
         // both wander loops end the freeze pause; the home loop checks her spot before the next leg
         Assert.Equal(2, Regex.Matches(wa, @"if \(pause == ""freeze""\)").Count);

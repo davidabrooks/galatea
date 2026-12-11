@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using GalatayText;
 using LibreMetaverse;
 using Xunit;
@@ -81,6 +83,61 @@ public class WalkPolishTests
         Assert.False(Program.StopEscalatesToCancel(Program.WalkStop.Cancel, 1)); // other stops keep the old ladder
         Assert.True(Program.StopEscalatesToCancel(Program.WalkStop.Cancel, 2));
         Assert.False(Program.StopEscalatesToCancel(Program.WalkStop.Chain, 1));  // chained pieces never stop at all
+    }
+
+    // 021 (2026-12-11 14:52, the same live test above): the stop itself briefly turned her around before
+    // she faced David again. WalkStopNow re-aims the sim autopilot at her SimPosition, but that position
+    // lags the sim's own by the object-update cadence (0.1-0.5 s, ClientPilot.cs), so at walk speed the
+    // re-aim lands on a point she has already passed — and an autopilot aimed at a passed point steers
+    // her back toward it (the task-1 turn-back family) until the STOP update cancels it a moment later
+    // (the "[alert] Autopilot canceled" in the log). The re-aim must land on or ahead of the sim-side
+    // avatar: her spot projected along her velocity by the worst-case lag.
+    [Fact]
+    public void Stop_reaim_for_a_standing_avatar_is_her_exact_spot()
+    {
+        var p = new Vector3(46f, 243.2f, 22.2f);
+        Assert.Equal(p, Program.StopReaimPoint(p, Vector3.Zero));
+        Assert.Equal(p, Program.StopReaimPoint(p, new Vector3(0.005f, 0f, 0f)));   // a drift, not travel
+    }
+
+    [Fact]
+    public void Stop_reaim_lands_ahead_of_the_021_stop_never_behind()
+    {
+        // the 14:52 stop: at <46.0,243.2,22.2> walking south (toward David) at ~2.7 m/s
+        var p = new Vector3(46f, 243.2f, 22.2f);
+        var aim = Program.StopReaimPoint(p, new Vector3(0f, -2.7f, 0f));
+        Assert.Equal(46f, aim.X, 3);
+        Assert.Equal(22.2f, aim.Z, 3);
+        Assert.True(aim.Y < p.Y, $"re-aim y={aim.Y:F2} must be ahead of (south of) her stop spot {p.Y:F1}, not behind it");
+        Assert.Equal(1.35f, p.Y - aim.Y, 2);   // 0.5 s of travel at 2.7 m/s: the worst-case update lag
+    }
+
+    [Fact]
+    public void Stop_reaim_projection_scales_with_speed_and_is_capped()
+    {
+        var p = new Vector3(10f, 10f, 20f);
+        var slow = Program.StopReaimPoint(p, new Vector3(2f, 0f, 0f));
+        Assert.Equal(1.0f, slow.X - p.X, 2);                       // 0.5 s at 2 m/s
+        var fast = Program.StopReaimPoint(p, new Vector3(6f, 0f, 0f));
+        Assert.Equal(Program.WalkCoastMaxM, fast.X - p.X, 2);      // capped at 2.5 m, not 3.0 m
+    }
+
+    [Fact]
+    public void Stop_reaim_ignores_vertical_velocity()
+    {
+        var p = new Vector3(10f, 10f, 20f);
+        var aim = Program.StopReaimPoint(p, new Vector3(0f, -2f, 3f));   // walking south while rising
+        Assert.Equal(1.0f, p.Y - aim.Y, 2);   // horizontal speed only (2 m/s -> 1.0 m)
+        Assert.Equal(20f, aim.Z, 3);          // the re-aim keeps her z, as WalkStopNow always did
+    }
+
+    [Fact]
+    public void WalkStopNow_reaims_through_the_projection()
+    {
+        var d = new DirectoryInfo(AppContext.BaseDirectory);
+        while (d != null && !Directory.Exists(Path.Combine(d.FullName, "textclient/galatay-text"))) d = d.Parent;
+        var src = File.ReadAllText(Path.Combine(d!.FullName, "textclient/galatay-text/NavWalk.cs"));
+        Assert.Contains("StopReaimPoint(client.Self.SimPosition, client.Self.Velocity)", src);
     }
 
     [Fact]

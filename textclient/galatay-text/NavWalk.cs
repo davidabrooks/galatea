@@ -165,7 +165,7 @@ public static partial class Program
             if (serverPilotOn)
             {
                 serverPilotOn = false;
-                var sim = client.Network.CurrentSim; var here = client.Self.SimPosition;
+                var sim = client.Network.CurrentSim; var here = StopReaimPoint(client.Self.SimPosition, client.Self.Velocity);
                 if (sim != null) { Utils.LongToUInts(sim.Handle, out var rx, out var ry); client.Self.AutoPilot(here.X + (double)rx, here.Y + (double)ry, here.Z); }
             }
             var m = client.Self.Movement;
@@ -199,6 +199,25 @@ public static partial class Program
     // about 0.7 s of travel at her current speed, capped at WalkCoastMaxM.
     internal static float FinalStopTriggerM(float tol, float speedMps) =>
         tol + Math.Clamp(WalkCoastPerMps * MathF.Max(0f, speedMps), 0f, WalkCoastMaxM);
+
+    internal const float StopReaimLagS = 0.5f;
+    // pure (tested, 021 2026-12-11): where WalkStopNow re-aims the legacy sim autopilot. The client's
+    // SimPosition lags the sim's own position by the object-update cadence (0.1-0.5 s, ClientPilot.cs),
+    // so at walk/run speed her spot as the client knows it is already BEHIND the avatar the sim is
+    // steering: re-aiming there turns her back toward it in the window before the STOP update cancels
+    // the autopilot (live 2026-12-11 14:52: a brief turn-around at the come-here stop — the "[alert]
+    // Autopilot canceled" is the STOP landing — then the drift-check pulse re-asserted her facing; she
+    // never actually walked back, her final position stayed ahead of the stop spot). Project her spot
+    // along her velocity by the worst-case lag so the re-aim lands on (or just ahead of) the sim-side
+    // avatar and the autopilot has nothing to steer her back for. Capped like the coast model; a
+    // standing avatar's re-aim is her exact spot, as before.
+    internal static Vector3 StopReaimPoint(Vector3 pos, Vector3 vel)
+    {
+        var v = new Vector2(vel.X, vel.Y); float sp = v.Length();
+        if (sp < 0.01f) return pos;
+        var d = v / sp * MathF.Min(StopReaimLagS * sp, WalkCoastMaxM);
+        return new Vector3(pos.X + d.X, pos.Y + d.Y, pos.Z);
+    }
 
     // pure (tested, §3 2026-12-11): when a stop's drift check escalates to the forward-key autopilot cancel.
     // The last resort for ordinary stops (the second failed check) — but on a final (Soft) arrival it fires

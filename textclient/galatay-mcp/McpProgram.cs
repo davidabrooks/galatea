@@ -323,6 +323,8 @@ public sealed class SlTools
     public static Task<string> GroupDecline([Description("invite number or group name")] string invite) => R("group decline " + Clean(invite));
     [McpServerTool(Name = "texture_save"), Description("READ-ONLY: download one texture by uuid and save it as a PNG under /workspace/secondlife/textures/ (e.g. to read a HUD's button labels).")]
     public static Task<string> TextureSave(string uuid) => R("texture save " + Clean(uuid));
+    [McpServerTool(Name = "hud_render", ReadOnly = true), Description("READ-ONLY: take a live picture of one of my worn HUDs and return the saved PNG path (open it with the image viewer to read button state, lit indicators and open/closed flyouts). selector = 'ao', 'maitreya', 'lelutka', an attachment name, or an item/object uuid. Faces whose texture will not download appear as labelled placeholders (link, face, texture uuid) — match them against touch_attachment's prim list. debug=true adds link/face labels, a UV grid and the attachment-point marker. Never touches the HUD or changes its state.")]
+    public static Task<string> HudRender([Description("worn HUD selector: ao | maitreya | lelutka | name | uuid")] string selector, [Description("debug overlay: link/face labels + UV grid")] bool debug = false) => R("hudrender " + Clean(selector) + (debug ? " debug" : ""));
     [McpServerTool(Name = "collar_stealth"), Description("Make my N° 9 collar invisible: its own menu About -> Stealth, pressed only if not already on. Changes nothing else. Skipped (collar untouched) on a parcel where my scripts cannot run; see collar_scripts.")]
     public static Task<string> CollarStealth() => R("collar stealth");
 

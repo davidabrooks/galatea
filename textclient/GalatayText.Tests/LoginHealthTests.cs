@@ -51,6 +51,17 @@ public class LoginHealthTests
         finally { Program.LoginFailedReason = null; }
         Assert.Null(Program.LoginBrokenStop("collar"));
     }
+    [Fact] public void DeadSessionSignature_EscalatesAtOnce_OtherFailuresDoNot()   // 2026-12-11 14:43 PT (010, Option C)
+    {
+        Assert.True(Program.LoginHealthDeadSession("Peronaut", 0, false));    // the 14:43 shape: region known, 0 objects, no FetchInventory2 cap (seed unanswered)
+        Assert.True(Program.LoginHealthDeadSession("", 0, false));            // the seed-404 shape: no region either
+        Assert.False(Program.LoginHealthDeadSession("Peronaut", 0, true));    // caps present: not a failed login at all
+        Assert.False(Program.LoginHealthDeadSession("Peronaut", 823, false)); // no cap but objects flowing: a partial session keeps today's graceful path
+        Assert.False(Program.LoginHealthDeadSession("", 500, true));          // failed on the region name only: caps + objects alive
+        var lh = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "textclient/galatay-text/LoginHealth.cs"));
+        Assert.Contains("LoginHealthDeadSession(", lh);
+        Assert.Contains("ShutdownAsync(NetworkManager.DisconnectType.NetworkTimeout", lh);   // the dead circuit is dropped, not politely logged out
+    }
     [Fact] public void FailedLogin_RecoversOnce_OnlyWithoutDeliberateStop()
     {
         Assert.True(Program.LoginRecoveryAllowed(false, false, 5, 5));

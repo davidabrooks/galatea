@@ -72,6 +72,7 @@ textclient/galatay-text/HostTuning.cs	.Wait(1000)	1	keep-deadline	RunQuiet: safe
 textclient/galatay-text/HoverHost.cs	Task.Delay(150)	1	keep-human	TouchPrim: hold time between grab and release of a touch (a click)
 textclient/galatay-text/IdlePose.cs	Task.Delay(100000)	1	keep-deadline	LoginFaceHim: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/IdlePose.cs	Task.Delay(100)	1	keep-poll	SitDown: tick of a loop that ends on the state it checks
+textclient/galatay-text/IdlePose.cs	Task.Delay(2500)	1	keep-poll	AoGroundSitSwitch chooser-touch retry: tick of a loop that ends on the state it checks (the touch being delivered)
 textclient/galatay-text/IdlePose.cs	.Wait(8000)	1	keep-deadline	IdlePoseExitBeforeMove: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/IdlePose.cs	Task.Delay(1000)	1	keep-poll	IdlePoseLoopRun: tick of a loop that ends on the state it checks
 textclient/galatay-text/IdlePose.cs	Task.Delay(20000)	1	keep-deadline	IdlePoseCmd: safety deadline on an awaited answer, lock or request; ends early when it comes

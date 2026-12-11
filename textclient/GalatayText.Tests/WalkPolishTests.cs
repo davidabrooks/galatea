@@ -52,4 +52,34 @@ public class WalkPolishTests
         Assert.True(sub.Y <= to.Y, $"piece at y={sub.Y:F1} overshoots the target {to.Y:F1}");
     }
 
+    [Fact]
+    public void Final_stop_trigger_is_the_plain_tolerance_when_she_is_still()
+    {
+        Assert.Equal(1.5f, Program.FinalStopTriggerM(1.5f, 0f), 3);
+        Assert.True(Program.FinalStopTriggerM(1.0f, 3f) >= 1.0f, "the trigger never shrinks the caller's tolerance");
+    }
+
+    [Fact]
+    public void Final_stop_trigger_adds_the_expected_coast_at_walk_and_run_speed()
+    {
+        // live evidence: ~1.2 m of coast after the stop at ~2.2 m/s walk (11:40), ~2.3 m at ~3.1 m/s (10:38)
+        Assert.InRange(Program.FinalStopTriggerM(1.5f, 2.2f), 2.9f, 3.2f);
+        Assert.InRange(Program.FinalStopTriggerM(1.5f, 3.2f), 3.6f, 3.9f);
+    }
+
+    [Fact]
+    public void Final_stop_trigger_coast_is_capped()
+    {
+        Assert.Equal(4.0f, Program.FinalStopTriggerM(1.5f, 6f), 3);   // 1.5 + the 2.5 m cap, not 1.5 + 4.2
+    }
+
+    [Fact]
+    public void A_final_leg_escalates_to_the_forward_key_cancel_at_the_first_still_moving_check()
+    {
+        Assert.True(Program.StopEscalatesToCancel(Program.WalkStop.Soft, 1));    // final (Soft) leg: first check
+        Assert.True(Program.StopEscalatesToCancel(Program.WalkStop.Soft, 2));
+        Assert.False(Program.StopEscalatesToCancel(Program.WalkStop.Cancel, 1)); // other stops keep the old ladder
+        Assert.True(Program.StopEscalatesToCancel(Program.WalkStop.Cancel, 2));
+        Assert.False(Program.StopEscalatesToCancel(Program.WalkStop.Chain, 1));  // chained pieces never stop at all
+    }
 }

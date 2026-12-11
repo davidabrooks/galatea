@@ -13,6 +13,8 @@ namespace GalatayText;
 // 2026-11-11 David: "come here" (nearby or IM) must work at any distance or sim. Same region: walk, or teleport if a
 // path is not practical. Other region: teleport to a friend-map location when we have map rights; otherwise IM him
 // asking for a teleport offer (never send a lure request). Only David Nightingale.
+// 2026-12-11 David (task 3): the walk/teleport decision is distance, not region — David within walk range across
+// an adjacent border is walked to, not teleported to. Position: freshest sighting, then the friend map.
 public static partial class Program
 {
     // pure
@@ -29,6 +31,18 @@ public static partial class Program
         var a = Avatars().FirstOrDefault(t => t.av.ID == DavidId);
         if (a.av != null) return a.pos;
         try { foreach (var kv in coarseBy.ToArray()) if (kv.Key == client.Network.CurrentSim?.Handle && kv.Value.TryGetValue(DavidId, out var p)) return p; } catch { }
+        return null;
+    }
+
+    // David's position in the current region's frame + the handle of the region he is in, first hit wins:
+    // the freshest stamped sighting (neighbour regions included, Neighbors.cs), then this region's own
+    // avatar / coarse lists (DavidPos). Null = not seen anywhere she can stream.
+    static (Vector3 pos, ulong handle)? DavidSpot()
+    {
+        var cur = client.Network.CurrentSim; if (cur == null) return null;
+        if (FindAvatarAnySim(DavidId) is { } f) return (f.pos, f.sim != null ? f.sim.Handle : cur.Handle);
+        var p = DavidPos();
+        if (p != null) return (p.Value, cur.Handle);
         return null;
     }
 
@@ -73,10 +87,28 @@ public static partial class Program
     internal enum ComeHereAction { None, Approach, TeleportToLocation, AskForTeleportOffer }
     internal readonly record struct ComeHerePlan(ComeHereAction action, string why);
 
+    internal readonly record struct MappedDavid(bool SameRegion, bool Adjacent, Vector3 FramePos);
+
+    /// <summary>
+    /// Pure: a friend-map result (his region handle + his position local to that region) expressed for
+    /// planning. Same region: his position as-is. Adjacent region: converted into the current region's
+    /// frame. Anything farther: Adjacent is false and FramePos is his raw local position, which is NOT
+    /// a current-frame position and must not be walked to.
+    /// </summary>
+    internal static MappedDavid MapSpotToFrame(ulong currentHandle, ulong mappedHandle, Vector3 mappedLoc)
+    {
+        if (mappedHandle == currentHandle) return new(true, false, mappedLoc);
+        if (SimGeo.Adjacent(currentHandle, mappedHandle)) return new(false, true, SimGeo.ToCur(currentHandle, mappedHandle, mappedLoc));
+        return new(false, false, mappedLoc);
+    }
+
     /// <summary>
     /// How to answer a come request. Only David Nightingale gets unlimited range and other-sim travel.
     /// Other speakers keep the old nearby caps. <paramref name="sameRegion"/> is true, false, or null when unknown.
-    /// Other-sim with no map location: ask him (IM) for a teleport offer — never send a lure request.
+    /// For David the walk/teleport decision is distance, not region (2026-12-11): same region approaches at
+    /// any distance (GoToDavid walks or teleports in-region); across a border a known position within
+    /// ComeWalkMaxM approaches (walks) too. Other-sim with no map location: ask him (IM) for a teleport
+    /// offer — never send a lure request.
     /// </summary>
     internal static ComeHerePlan PlanComeHere(bool isDavid, bool isComeRequest, bool im,
         bool? sameRegion, bool positionKnown, float dist, bool mapLocationKnown)
@@ -91,6 +123,10 @@ public static partial class Program
             return new(ComeHereAction.Approach, "nearby speaker");
         }
         if (sameRegion == true) return new(ComeHereAction.Approach, "David is in this region");
+        // 2026-12-11 task 3 (David): across a border the decision is distance, not region — close enough
+        // to reach on foot in a reasonable time means walk to him, wherever he is.
+        if (sameRegion == false && positionKnown && dist >= 0 && dist <= ComeWalkMaxM)
+            return new(ComeHereAction.Approach, "David is close across a border; walking to him");
         if (sameRegion != false && !im) return new(ComeHereAction.Approach, "David in local chat");
         if (mapLocationKnown) return new(ComeHereAction.TeleportToLocation, "David mapped in another region");
         return new(ComeHereAction.AskForTeleportOffer, "David not reachable; ask him for a teleport offer");
@@ -121,15 +157,41 @@ public static partial class Program
         {
             MoverClaim(MoverKind.ComeHere, "come-here (" + source + ")");   // Movers.cs: stops the other movers
             moverSelf.Value = MoverKind.ComeHere;                              // its own walk / follow afterwards are its steps
-            var pos = DavidPos();
-            bool same = pos != null;
-            float dist = pos != null ? Vector3.Distance(pos.Value, client.Self.SimPosition) : -1f;
+            var im = source.StartsWith("IM", StringComparison.OrdinalIgnoreCase);
             bool canMap = false;
             try { canMap = client.Friends.FriendList.TryGetValue(DavidId, out var f) && f.CanSeeThemOnMap; } catch { }
-            var im = source.StartsWith("IM", StringComparison.OrdinalIgnoreCase);
-            var plan = PlanComeHere(true, true, im, same ? true : im ? false : null, pos != null, dist, canMap);
+            var curHandle = client.Network.CurrentSim?.Handle ?? 0;
+
+            // Where is David, in this region's frame? Freshest sighting first (neighbours included),
+            // then this region's lists, then — task 3 — the friend map BEFORE planning, so a David who
+            // simply has not streamed yet, a few metres across a border, is planned as a walk, not a
+            // teleport. A map result for this region is explicitly same-region; an adjacent one is
+            // converted into this frame; a farther one leaves the position unknown and today's
+            // teleport flow below runs, reusing that same lookup.
+            var spot = DavidSpot();
+            Vector3? pos = spot?.pos;
+            ulong davidHandle = spot?.handle ?? 0;
+            bool? same = spot != null ? davidHandle == curHandle : null;
+            bool mapTried = false;
+            (ulong handle, Vector3 loc)? mappedFar = null;
+            if (pos == null && canMap)
+            {
+                mapTried = true;
+                var mapped = await MapDavidLocation();
+                if (mapped != null)
+                {
+                    var conv = MapSpotToFrame(curHandle, mapped.Value.handle, mapped.Value.loc);
+                    if (conv.SameRegion || conv.Adjacent)
+                    {
+                        pos = conv.FramePos; davidHandle = mapped.Value.handle; same = conv.SameRegion;
+                    }
+                    else { mappedFar = mapped; same = false; }
+                }
+            }
+            float dist = pos != null ? HDist(pos.Value, client.Self.SimPosition) : -1f;
+            var plan = PlanComeHere(true, true, im, same ?? (im ? false : null), pos != null, dist, canMap);
             Log("come", $"come-here from David ({source}): {plan.action} ({plan.why})" +
-                (pos != null ? $"; he is {dist:F0} m away in this region" : canMap ? "; map rights yes" : "; not in this region, no map"));
+                (pos != null ? $"; he is {dist:F0} m away{(same == true ? " in this region" : " across a border")}" : canMap ? "; map rights yes" : "; not in this region, no map"));
 
             if (plan.action == ComeHereAction.AskForTeleportOffer)
             {
@@ -142,14 +204,14 @@ public static partial class Program
 
             if (plan.action == ComeHereAction.Approach)
             {
-                await GoToDavidSameRegion(pos, source);
+                await GoToDavid(pos, davidHandle, source);
                 MaybeStartFollowAfterCome(source);
                 return;
             }
 
             if (plan.action == ComeHereAction.TeleportToLocation)
             {
-                var mapped = await MapDavidLocation();
+                var mapped = mappedFar ?? (mapTried ? null : await MapDavidLocation());
                 if (mapped == null)
                 {
                     Log("come", "friend map did not return David's location; asking him for a teleport offer");
@@ -157,9 +219,9 @@ public static partial class Program
                     return;
                 }
                 var (handle, loc) = mapped.Value;
-                if (handle == (client.Network.CurrentSim?.Handle ?? 0))
+                if (handle == curHandle)
                 {
-                    await GoToDavidSameRegion(loc, source + ", mapped in this region");
+                    await GoToDavid(loc, handle, source + ", mapped in this region");
                     MaybeStartFollowAfterCome(source);
                     return;
                 }
@@ -196,12 +258,16 @@ public static partial class Program
         finally { client.Friends.FriendFoundReply -= h; }
     }
 
-    static async Task GoToDavidSameRegion(Vector3? pos, string source)
+    // Go to David at a position in the current region's frame — he may be across an adjacent border
+    // (task 3): the walk machinery crosses borders, and only the teleport fallback cares which region
+    // he is in. davidHandle is the region he was seen / mapped in (0 = unknown, treated as this region).
+    static async Task GoToDavid(Vector3? pos, ulong davidHandle, string source)
     {
         var prep = await JoinDavidBeachPrep("come here");
         if (prep != null) Log("come", prep);
-        if (pos == null) pos = DavidPos();
+        if (pos == null) { pos = DavidPos(); if (pos != null) davidHandle = client.Network.CurrentSim?.Handle ?? 0; }
         if (pos == null) { Log("come", $"come-here ({source}): David is not visible in this region yet; waiting"); return; }
+        if (davidHandle == 0) davidHandle = client.Network.CurrentSim?.Handle ?? 0;
         var me = client.Self.SimPosition;
         float d = Vector3.Distance(pos.Value, me);
         if (client.Self.SittingOn != 0)
@@ -216,7 +282,11 @@ public static partial class Program
             Log("come", $"come-here ({source}): already {d:F1} m from David; facing him");
             return;
         }
-        if (InPeronaut)
+        // The home path graph only covers Peronaut itself: it runs only when David's target coordinates
+        // are within [0,256] on both axes in this frame. Across Peronaut's border the ordinary path
+        // below applies, with the teleport fallback behind it.
+        bool homeTarget = InPeronaut && pos.Value.X >= 0f && pos.Value.X <= 256f && pos.Value.Y >= 0f && pos.Value.Y <= 256f;
+        if (homeTarget)
         {
             var g = LoadGraph(HomeWanderRegion);
             me = client.Self.SimPosition;
@@ -231,7 +301,7 @@ public static partial class Program
                 Log("come", $"come-here walk {(ok ? "done" : "ended")}: {msg}");
                 if (ok) return;
             }
-            else Log("come", $"come-here ({source}): no home path ({err ?? "none"}); teleporting in-region");
+            else Log("come", $"come-here ({source}): no home path ({err ?? "none"}); teleporting");
         }
         else
         {
@@ -241,7 +311,7 @@ public static partial class Program
             if (ComeHerePreferWalk(false, hd, pathOk))
             {
                 var dest = new Vector3(pos.Value.X, pos.Value.Y, ComeSupportZ(pos.Value, me.Z));
-                Log("come", $"come-here ({source}): walking {hd:F0} m to David at {pos.Value.X:F0},{pos.Value.Y:F0},{dest.Z:F0} (same region, within {ComeWalkMaxM:F0} m)");
+                Log("come", $"come-here ({source}): walking {hd:F0} m to David at {pos.Value.X:F0},{pos.Value.Y:F0},{dest.Z:F0} (within {ComeWalkMaxM:F0} m)");
                 using var wcts = new CancellationTokenSource(Jitter.Of(TimeSpan.FromMinutes(3)));
                 bool walked = await WalkPath(new System.Collections.Generic.List<Vector3> { dest }, wcts.Token, 1.5f);
                 Log("come", walked
@@ -249,19 +319,61 @@ public static partial class Program
                     : $"come-here walk did not arrive (at {V(client.Self.SimPosition)}); teleporting");
                 if (walked) return;
             }
-            else Log("come", $"come-here ({source}): not walking ({hd:F0} m, path {(pathOk ? "ok" : "blocked")}); teleporting in-region");
+            else Log("come", $"come-here ({source}): not walking ({hd:F0} m, path {(pathOk ? "ok" : "blocked")}); teleporting");
+        }
+        await ComeHereTeleportFallback(pos.Value, davidHandle, source);
+    }
+
+    // The walk to David was not possible or did not arrive: find where he is NOW (one re-resolve — he
+    // may have moved, even across a border, while she walked) and teleport the rest of the way. If he
+    // is in her current region at that point — including when she crossed into his region and the walk
+    // failed afterwards — it is the in-region teleport by name, exactly as the same-region path always
+    // did, remainder walk included. Otherwise TeleportToDavid with his position in his own region's
+    // frame. If neither re-resolve source finds him, the walk's last known spot is used as-is.
+    static async Task ComeHereTeleportFallback(Vector3 stalePos, ulong staleHandle, string source)
+    {
+        var framePos = stalePos;   // his position in her current frame
+        var localPos = stalePos;   // his position in his own region's frame
+        ulong handle = staleHandle;
+        var spot = DavidSpot();
+        if (spot != null)
+        {
+            framePos = spot.Value.pos;
+            handle = spot.Value.handle;
+            localPos = framePos - SimGeo.Offset(client.Network.CurrentSim?.Handle ?? 0, handle);
+        }
+        else
+        {
+            bool canMap = false;
+            try { canMap = client.Friends.FriendList.TryGetValue(DavidId, out var f) && f.CanSeeThemOnMap; } catch { }
+            if (canMap)
+            {
+                var mapped = await MapDavidLocation();
+                if (mapped != null)
+                {
+                    handle = mapped.Value.handle;
+                    localPos = mapped.Value.loc;
+                    framePos = MapSpotToFrame(client.Network.CurrentSim?.Handle ?? 0, handle, localPos).FramePos;
+                }
+            }
+        }
+        var curHandle = client.Network.CurrentSim?.Handle ?? 0;   // re-read: she may have crossed during the walk
+        if (handle == 0) handle = curHandle;
+        if (handle != curHandle)
+        {
+            await TeleportToDavid(handle, localPos, source);
+            return;
         }
         var sim = client.Network.CurrentSim?.Name;
         if (string.IsNullOrEmpty(sim)) { Log("come", "come-here: no current region; cannot teleport"); return; }
         var block = RobeTpBlock(sim, RobeMaybeWorn(out _), false);
         if (block != null) { Log("come", "come-here same-region teleport " + block); return; }
-        Log("come", $"come-here ({source}): same-region teleport to David at {sim} {pos.Value.X:F0},{pos.Value.Y:F0},{pos.Value.Z:F0}");
-        var requested = pos.Value;
-        var okTp = await client.Self.TeleportAsync(sim, requested);
+        Log("come", $"come-here ({source}): same-region teleport to David at {sim} {framePos.X:F0},{framePos.Y:F0},{framePos.Z:F0}");
+        var okTp = await client.Self.TeleportAsync(sim, framePos);
         Log("come", okTp
             ? $"come-here: teleported to {client.Network.CurrentSim?.Name} {client.Self.SimPosition}"
             : "come-here: same-region teleport failed: " + client.Self.TeleportMessage);
-        if (okTp) await WalkRemainderIfLandingMissed(requested, "come-here");
+        if (okTp) await WalkRemainderIfLandingMissed(framePos, "come-here");
     }
 
     static float ComeSupportZ(Vector3 at, float avatarZ)
@@ -388,12 +500,37 @@ public static partial class Program
             AskDavidForTeleportOffer(source + ", robe block");
             return;
         }
+        // Friend-map locations arrive with Z = 0. UNTESTED HYPOTHESIS (Galatea to check in-world): a
+        // Z=0 teleport target is rejected or clamped by the sim, which would explain the Dec 10/11
+        // come-here teleports landing her at the border entry with her previous local coordinates
+        // kept, instead of at David's mapped spot. This safeguard covers only this mapped path —
+        // other teleport call sites pass whatever Z they are given (the teleport command passes the
+        // Z from its own arguments) — and if the hypothesis is wrong, the remainder walk below still
+        // gets her to him. Replace a missing height with the ground height at his position (GroundAny
+        // takes current-frame coordinates, which are cross-border aware); if no ground is known
+        // there, keep the mapped Z as-is.
+        if (loc.Z <= 0)
+        {
+            var frame = SimGeo.ToCur(client.Network.CurrentSim?.Handle ?? 0, handle, loc);
+            var g = GroundAny(frame.X, frame.Y);
+            if (g != null)
+            {
+                Log("come", $"come-here ({source}): mapped position has no height (Z {loc.Z:F0}); using ground height {g.Value:F1} at David's position");
+                loc = new Vector3(loc.X, loc.Y, g.Value);
+            }
+        }
         followId = UUID.Zero;
         Log("come", $"come-here ({source}): teleport to David's mapped position (handle {handle}, {loc.X:F0},{loc.Y:F0},{loc.Z:F0})");
         var ok = await client.Self.TeleportAsync(handle, loc);
         Log("come", ok
             ? $"come-here: teleported to {client.Network.CurrentSim?.Name} {client.Self.SimPosition}"
             : "come-here: teleport failed: " + client.Self.TeleportMessage + "; asking him for a teleport offer");
-        if (!ok) AskDavidForTeleportOffer(source + ", teleport failed");
+        if (!ok) { AskDavidForTeleportOffer(source + ", teleport failed"); return; }
+        // Walk the rest if the landing missed his spot, as the same-region path does — but only when
+        // she actually landed in his region: loc is destination-local, which is her frame now. If she
+        // landed in a different region, loc would be meaningless as a walk target, so skip it. (Never
+        // pass pre-teleport current-frame coordinates here.)
+        if ((client.Network.CurrentSim?.Handle ?? 0) == handle)
+            await WalkRemainderIfLandingMissed(loc, "come-here");
     }
 }

@@ -1,4 +1,5 @@
 using GalatayText;
+using LibreMetaverse;
 using Xunit;
 
 namespace GalatayText.Tests;
@@ -131,5 +132,39 @@ public class DavidComeHereTests
         var p = Program.PlanComeHere(isDavid: true, isComeRequest: false, im: false,
             sameRegion: true, positionKnown: true, dist: 80f, mapLocationKnown: false);
         Assert.Equal(Program.ComeHereAction.None, p.action);
+    }
+
+    // Task 3 (sign-off condition): a friend-map result converted for planning — the current region's
+    // handle is explicitly same-region; an adjacent handle converts into the current frame; a far
+    // handle is neither, and its FramePos stays raw local coords (not a walkable frame position).
+    static readonly ulong TestCurHandle = Utils.UIntsToLong(256000, 256000);
+
+    [Fact]
+    public void Map_result_in_current_region_is_same_region()
+    {
+        var loc = new Vector3(45f, 7f, 0f);
+        var m = Program.MapSpotToFrame(TestCurHandle, TestCurHandle, loc);
+        Assert.True(m.SameRegion);
+        Assert.False(m.Adjacent);
+        Assert.Equal(loc, m.FramePos);
+    }
+
+    [Fact]
+    public void Map_result_in_adjacent_region_converts_to_current_frame()
+    {
+        var north = Utils.UIntsToLong(256000, 256256);
+        var m = Program.MapSpotToFrame(TestCurHandle, north, new Vector3(45f, 7f, 22f));
+        Assert.False(m.SameRegion);
+        Assert.True(m.Adjacent);
+        Assert.Equal(new Vector3(45f, 263f, 22f), m.FramePos);
+    }
+
+    [Fact]
+    public void Map_result_in_far_region_is_not_same_or_adjacent()
+    {
+        var far = Utils.UIntsToLong(256000 + 2560, 256000);
+        var m = Program.MapSpotToFrame(TestCurHandle, far, new Vector3(45f, 7f, 22f));
+        Assert.False(m.SameRegion);
+        Assert.False(m.Adjacent);
     }
 }

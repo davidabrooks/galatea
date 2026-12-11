@@ -136,6 +136,66 @@ public class LoginVeilRecoverTests
         Assert.Contains("if (Current()) { try { File.Delete(LoginVeilStashFile)", Src("LoginVeilRecover.cs"));   // a newer logout's stash file is never deleted
     }
 
+    [Fact] public void RefusalAlert_IsRecognised_AndAttemptsAreClassified()
+    {
+        // the server's answer to a refused COF link create (Dec 11 11:48 / 09:21, Dec 8 08:40 logouts: ~1 s after each attempt)
+        Assert.True(VeilRecover.IsCreateRefusal("Cannot create requested inventory."));
+        Assert.True(VeilRecover.IsCreateRefusal("pre: Cannot create requested inventory. post"));
+        Assert.False(VeilRecover.IsCreateRefusal("Home position set."));
+        Assert.False(VeilRecover.IsCreateRefusal(null));
+        Assert.False(VeilRecover.IsCreateRefusal(""));
+        Assert.Equal(VeilRecover.AttemptVerdict.Success, VeilRecover.Classify(true, true, true));     // a verified link beats a stray alert
+        Assert.Equal(VeilRecover.AttemptVerdict.Refused, VeilRecover.Classify(false, true, true));    // the server answered: refused
+        Assert.Equal(VeilRecover.AttemptVerdict.Refused, VeilRecover.Classify(false, true, false));
+        Assert.Equal(VeilRecover.AttemptVerdict.TimedOut, VeilRecover.Classify(false, false, true));
+        Assert.Equal(VeilRecover.AttemptVerdict.Failed, VeilRecover.Classify(false, false, false));
+    }
+
+    [Fact] public void RetryPolicy_ARefusalGetsOneLongerWaitInsideAShortBudget_ATimeoutKeepsTheBackoff()
+    {
+        // refused: a longer wait than the timeout backoff's first step (the Nov 30 save-back collision was momentary)
+        Assert.Equal(6000, VeilRecover.RetryDelayFor(VeilRecover.AttemptVerdict.Refused, 1));
+        Assert.True(VeilRecover.RetryDelayFor(VeilRecover.AttemptVerdict.Refused, 1) > VeilRecover.RetryDelayFor(VeilRecover.AttemptVerdict.TimedOut, 1));
+        Assert.Equal(60, VeilRecover.RetryDelayFor(VeilRecover.AttemptVerdict.Refused, 1, 20));   // scales with the caller's base, like the backoff
+        // refused: exactly one more try, and only while the whole veil step stays inside the refused budget (~15 s)
+        Assert.True(VeilRecover.RetryAllowed(VeilRecover.AttemptVerdict.Refused, 1, 1000, 6000));
+        Assert.False(VeilRecover.RetryAllowed(VeilRecover.AttemptVerdict.Refused, 2, 1000, 6000));
+        Assert.False(VeilRecover.RetryAllowed(VeilRecover.AttemptVerdict.Refused, 1, 12000, 6000));
+        Assert.InRange(VeilRecover.RefusedRetryBudgetMs, 10000, 20000);
+        // timeout: today's behaviour (2 s / 4 s / 8 s inside the 40 s budget), and success is never retried
+        Assert.Equal(2000, VeilRecover.RetryDelayFor(VeilRecover.AttemptVerdict.TimedOut, 1));
+        Assert.Equal(4000, VeilRecover.RetryDelayFor(VeilRecover.AttemptVerdict.TimedOut, 2));
+        Assert.True(VeilRecover.RetryAllowed(VeilRecover.AttemptVerdict.TimedOut, 3, 30000, 8000));
+        Assert.False(VeilRecover.RetryAllowed(VeilRecover.AttemptVerdict.TimedOut, 3, 35000, 8000));
+        Assert.False(VeilRecover.RetryAllowed(VeilRecover.AttemptVerdict.Success, 1, 0, 2000));
+        // the log line names the verdict
+        Assert.Contains("refused by server", VeilRecover.Describe(VeilRecover.AttemptVerdict.Refused, 1.2));
+        Assert.Contains("timed out", VeilRecover.Describe(VeilRecover.AttemptVerdict.TimedOut, 8));
+        Assert.Contains("linked", VeilRecover.Describe(VeilRecover.AttemptVerdict.Success, 3.4));
+    }
+
+    [Fact] public async Task Logout_ARefusedVeil_GetsExactlyOneRetry_ThenTheFallback()
+    {
+        var steps = new List<string>(); string failed = null;
+        var ok = await LoginVeil.LogoutCore(null, 0, () => { steps.Add("veil"); return Task.FromResult(false); }, () => { steps.Add("stash"); return Task.CompletedTask; },
+            veilFailed: w => { failed = w; return Task.CompletedTask; }, veilRetryBaseMs: 20,
+            verdictOf: () => VeilRecover.AttemptVerdict.Refused);
+        Assert.False(ok); Assert.Equal(new[] { "veil", "veil" }, steps); Assert.NotNull(failed);   // initial try + one retry, nothing taken off
+    }
+
+    [Fact] public void VeilAttempts_FailFastOnTheRefusalAlert_AndTheVeilCallersUseTheShortWaits()
+    {
+        var f = Src("FastLayers.cs");
+        Assert.Contains("failFastOnRefusal", f);
+        Assert.Contains("VeilRecover.IsCreateRefusal(e.Message)", f);
+        Assert.Contains("client.Self.AlertMessage += onAlert", f);
+        Assert.Contains("client.Self.AlertMessage -= onAlert", f);
+        Assert.Contains("createTimeoutMs: 8000", Src("LoginVeil.cs"));
+        Assert.Contains("createTimeoutMs: 8000", Src("LoginVeilRecover.cs"));
+        Assert.Contains("verdictOf:", Src("LoginVeil.cs"));
+        Assert.Contains("VeilLinkBackgroundCheck", Src("LoginVeilRecover.cs"));   // the folder read confirms in the background, never gates the bake
+    }
+
     [Fact] public void EvoxHud_IsNotDetachedInTheSecondItRezzed()
     {
         Assert.Equal(VeilRecover.EvoxHudSettleMs, VeilRecover.EvoxDetachWaitMs(0, 0));

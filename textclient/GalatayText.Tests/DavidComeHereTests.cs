@@ -80,6 +80,50 @@ public class DavidComeHereTests
         Assert.Equal(Program.ComeHereAction.None, p.action);
     }
 
+    // 2026-12-11 task 3: David just across an adjacent border, close enough to walk to in a
+    // reasonable time, is an Approach (walk) — the decision is distance, not same/different region.
+    [Fact]
+    public void IM_other_region_close_across_border_from_David_walks()
+    {
+        var p = Program.PlanComeHere(isDavid: true, isComeRequest: true, im: true,
+            sameRegion: false, positionKnown: true, dist: 11f, mapLocationKnown: true);
+        Assert.Equal(Program.ComeHereAction.Approach, p.action);
+    }
+
+    [Fact]
+    public void IM_other_region_at_walk_range_edge_across_border_from_David_walks()
+    {
+        var p = Program.PlanComeHere(isDavid: true, isComeRequest: true, im: true,
+            sameRegion: false, positionKnown: true, dist: Program.ComeWalkMaxM, mapLocationKnown: true);
+        Assert.Equal(Program.ComeHereAction.Approach, p.action);
+    }
+
+    [Fact]
+    public void IM_other_region_far_across_border_from_David_teleports()
+    {
+        var p = Program.PlanComeHere(isDavid: true, isComeRequest: true, im: true,
+            sameRegion: false, positionKnown: true, dist: 150f, mapLocationKnown: true);
+        Assert.Equal(Program.ComeHereAction.TeleportToLocation, p.action);
+    }
+
+    [Fact]
+    public void IM_other_region_far_across_border_without_map_asks_for_a_teleport_offer()
+    {
+        var p = Program.PlanComeHere(isDavid: true, isComeRequest: true, im: true,
+            sameRegion: false, positionKnown: true, dist: 150f, mapLocationKnown: false);
+        Assert.Equal(Program.ComeHereAction.AskForTeleportOffer, p.action);
+    }
+
+    // Same region stays Approach at any distance (GoToDavid walks or teleports in-region),
+    // as an explicit test alongside the two existing far same-region tests.
+    [Fact]
+    public void Same_region_David_beyond_walk_range_still_approaches()
+    {
+        var p = Program.PlanComeHere(isDavid: true, isComeRequest: true, im: true,
+            sameRegion: true, positionKnown: true, dist: 150f, mapLocationKnown: false);
+        Assert.Equal(Program.ComeHereAction.Approach, p.action);
+    }
+
     [Fact]
     public void Hearing_checks_are_not_come_requests()
     {

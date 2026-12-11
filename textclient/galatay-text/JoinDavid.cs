@@ -378,13 +378,42 @@ public static partial class Program
         if (okTp) await WalkRemainderIfLandingMissed(framePos, "come-here");
     }
 
+    // pure (tested): the support height at a current-frame point over the union of prims from
+    // the current region and its neighbours, each group still in its own region's frame and
+    // shifted here by its ViewSims offset (zero for the current region). A group may be empty —
+    // a neighbour that is not streamed contributes nothing and the terrain decides, exactly as
+    // before the union.
+    internal static float ComeSupportZAt(Vector3 at, float? terrain, float avatarZ,
+        IReadOnlyList<(IReadOnlyList<RoamPrim> prims, Vector3 off)> groups)
+    {
+        var all = new List<RoamPrim>();
+        if (groups != null)
+            foreach (var (prims, off) in groups)
+            {
+                if (prims == null) continue;
+                if (off == Vector3.Zero) all.AddRange(prims);
+                else foreach (var p in prims) all.Add(RoamPrimShift(p, off));
+            }
+        return RoamSupportZ(at.X, at.Y, terrain, avatarZ, all);
+    }
+
+    // The support height under a come-here target spot (current-frame coordinates, possibly
+    // across a border): terrain from whichever region holds the point (GroundAny) plus the
+    // union of prims over one ViewSims snapshot — the PR #542 pattern. Before 2026-12-11 only
+    // the current sim's prims were loaded, so a target standing on a neighbour's deck read the
+    // neighbour's bare terrain instead (live 11:52: dest z=10, the riverbed, for David on the
+    // bridge deck at z=24) and WalkPath aimed below the deck the whole way.
     static float ComeSupportZ(Vector3 at, float avatarZ)
     {
         try
         {
-            var sim = client.Network.CurrentSim;
-            IEnumerable<RoamPrim> prims = sim != null ? RoamPrimsFromSim(sim, avatarZ) : System.Array.Empty<RoamPrim>();
-            return RoamSupportZ(at.X, at.Y, GroundAny(at.X, at.Y), avatarZ, prims);
+            var groups = new List<(IReadOnlyList<RoamPrim> prims, Vector3 off)>();
+            foreach (var (s, off) in ViewSims())
+            {
+                if (s == null) continue;
+                groups.Add((RoamPrimsFromSim(s, avatarZ), off));
+            }
+            return ComeSupportZAt(at, GroundAny(at.X, at.Y), avatarZ, groups);
         }
         catch { return at.Z; }
     }

@@ -71,27 +71,56 @@ public static partial class Program
         catch (Exception ex) { return "COF batch removal FAILED: " + ex.GetBaseException().Message; }
     }
 
+    /// <summary>One CofLinksOnBatch attempt's outcome: the usual result text plus the classified verdict (VeilRecover).</summary>
+    internal readonly record struct CofBatchOutcome(string Text, VeilRecover.AttemptVerdict Verdict, double Seconds, bool AisAvailable);
+
     // add the missing COF links for these items in parallel (layers numbered by LayerLinkDescs)
     static async Task<string> CofLinksOnBatch(IList<InventoryItem> items, IReadOnlyDictionary<UUID, string> descs, string why, CancellationToken ct)
+        => (await CofLinksOnBatchTimed(items, descs, why, ct)).Text;
+
+    // The batch, with knobs for the veil callers: a shorter pre-read (readTimeoutMs; the 20 s ReadFolderRO default is the trap in
+    // exactly the degraded-inventory moments the veil cares about), a shorter create cap (createTimeoutMs), and failFastOnRefusal:
+    // while the creates are in flight, an AlertMessage "Cannot create requested inventory." cancels them at once — the server
+    // answers a refused create only that way, and CreateLinkAsync itself waits for a completion that never comes (Dec 11 11:48
+    // logout: the alert landed ~1 s into each attempt, the 0/1 verdict at the 20 s cap). The watch is armed only around the
+    // creates, where they are actually issued, so an alert from the detach save-backs just before the veil step is not charged
+    // to this attempt (the 09:21 and Dec 8 logouts: the first alert shared the stash detach wave's second).
+    static async Task<CofBatchOutcome> CofLinksOnBatchTimed(IList<InventoryItem> items, IReadOnlyDictionary<UUID, string> descs, string why, CancellationToken ct,
+                                                            int readTimeoutMs = 20000, int createTimeoutMs = 20000, bool failFastOnRefusal = false)
     {
         using var capsPriority = LibreMetaverse.CapsRateLimiter.PriorityScope();   // caps priority lane (libremetaverse-caps-lanes.patch): never behind bulk traffic
-        if (items.Count == 0) return "no COF links to add";
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        bool ais = false; try { ais = client.AisClient.IsAvailable; } catch { }
+        CofBatchOutcome Done(string text, VeilRecover.AttemptVerdict v) => new(text, v, sw.Elapsed.TotalSeconds, ais);
+        if (items.Count == 0) return Done("no COF links to add", VeilRecover.AttemptVerdict.Success);
         try
         {
-            var cof = await CofFolder(ct); if (cof == null) return "Current Outfit folder not found";
-            var have = (await ReadFolderRO(cof.UUID, ct)).OfType<InventoryItem>().Where(l => l.ParentUUID == cof.UUID && l.IsLink()).Select(l => l.AssetUUID).ToHashSet();
+            var cof = await CofFolder(ct); if (cof == null) return Done("Current Outfit folder not found", VeilRecover.AttemptVerdict.Failed);
+            var have = (await ReadFolderRO(cof.UUID, ct, readTimeoutMs)).OfType<InventoryItem>().Where(l => l.ParentUUID == cof.UUID && l.IsLink()).Select(l => l.AssetUUID).ToHashSet();
             var todo = items.Where(i => !have.Contains(i.UUID)).ToList();
-            using var lt = CancellationTokenSource.CreateLinkedTokenSource(ct); lt.CancelAfter(Jitter.Of(20000));
-            var made = await Task.WhenAll(todo.Select(async it =>
+            using var lt = CancellationTokenSource.CreateLinkedTokenSource(ct); lt.CancelAfter(Jitter.Of(createTimeoutMs));
+            int refused = 0;
+            EventHandler<AlertMessageEventArgs> onAlert = null;
+            if (failFastOnRefusal && todo.Count > 0)
             {
-                try { return await client.Inventory.CreateLinkAsync(cof.UUID, it.UUID, it.Name, descs != null && descs.TryGetValue(it.UUID, out var d) ? d : "", it.InventoryType, UUID.Random(), lt.Token) != null; }
-                catch { return false; }
-            }));
+                onAlert = (s, e) => { if (VeilRecover.IsCreateRefusal(e.Message)) { Interlocked.Exchange(ref refused, 1); try { lt.Cancel(); } catch { } } };
+                client.Self.AlertMessage += onAlert;
+            }
+            bool[] made;
+            try
+            {
+                made = await Task.WhenAll(todo.Select(async it =>
+                {
+                    try { return await client.Inventory.CreateLinkAsync(cof.UUID, it.UUID, it.Name, descs != null && descs.TryGetValue(it.UUID, out var d) ? d : "", it.InventoryType, UUID.Random(), lt.Token) != null; }
+                    catch { return false; }
+                }));
+            }
+            finally { if (onAlert != null) client.Self.AlertMessage -= onAlert; }
             var r = $"{made.Count(m => m)}/{todo.Count} COF link(s) added in one batch{(items.Count > todo.Count ? $" ({items.Count - todo.Count} already linked)" : "")}";
             Log("wear", $"{r} ({why})");
-            return r;
+            return Done(r, VeilRecover.Classify(made.All(m => m), refused != 0, lt.IsCancellationRequested && !ct.IsCancellationRequested));
         }
-        catch (Exception ex) { return "COF batch add FAILED: " + ex.GetBaseException().Message; }
+        catch (Exception ex) { return Done("COF batch add FAILED: " + ex.GetBaseException().Message, VeilRecover.AttemptVerdict.Failed); }
     }
 
     // ask the sim for the bake now (not 5 s after the last change): this is what makes alpha layers appear / disappear

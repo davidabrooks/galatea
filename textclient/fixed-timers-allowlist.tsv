@@ -39,7 +39,6 @@ textclient/galatay-text/Crossing.cs	Task.Delay(FastCrossing?50:250)	1	keep-poll	
 textclient/galatay-text/Crossing.cs	Task.Delay(20,ct)	1	keep-poll	WaitHandedOver: tick of a loop that ends on the state it checks
 textclient/galatay-text/Doors.cs	Task.Delay(300,ct)	2	keep-poll	Touch: tick of a loop that ends on the state it checks | Walk: tick of a loop that ends on the state it checks
 textclient/galatay-text/DoorwayNoPause.cs	Task.Delay(150)	1	keep-poll	DeferPauseIfInDoorway: tick of a loop that ends on the state it checks
-textclient/galatay-text/FastLayers.cs	.CancelAfter(20000)	1	keep-deadline	CofLinksOnBatch: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/FastOutfit.cs	newCancellationTokenSource(30000)	1	keep-deadline	FastOutfitNamesSnapshot: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/FastOutfit.cs	newCancellationTokenSource(60000)	1	keep-deadline	FastOutfitStart: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/FeetAuto.cs	Task.Delay(3000)	1	keep-poll	FeetLoop: tick of a loop that ends on the state it checks

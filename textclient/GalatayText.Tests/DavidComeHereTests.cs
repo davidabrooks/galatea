@@ -1,4 +1,5 @@
 using GalatayText;
+using LibreMetaverse;
 using Xunit;
 
 namespace GalatayText.Tests;
@@ -80,6 +81,50 @@ public class DavidComeHereTests
         Assert.Equal(Program.ComeHereAction.None, p.action);
     }
 
+    // 2026-12-11 task 3: David just across an adjacent border, close enough to walk to in a
+    // reasonable time, is an Approach (walk) — the decision is distance, not same/different region.
+    [Fact]
+    public void IM_other_region_close_across_border_from_David_walks()
+    {
+        var p = Program.PlanComeHere(isDavid: true, isComeRequest: true, im: true,
+            sameRegion: false, positionKnown: true, dist: 11f, mapLocationKnown: true);
+        Assert.Equal(Program.ComeHereAction.Approach, p.action);
+    }
+
+    [Fact]
+    public void IM_other_region_at_walk_range_edge_across_border_from_David_walks()
+    {
+        var p = Program.PlanComeHere(isDavid: true, isComeRequest: true, im: true,
+            sameRegion: false, positionKnown: true, dist: Program.ComeWalkMaxM, mapLocationKnown: true);
+        Assert.Equal(Program.ComeHereAction.Approach, p.action);
+    }
+
+    [Fact]
+    public void IM_other_region_far_across_border_from_David_teleports()
+    {
+        var p = Program.PlanComeHere(isDavid: true, isComeRequest: true, im: true,
+            sameRegion: false, positionKnown: true, dist: 150f, mapLocationKnown: true);
+        Assert.Equal(Program.ComeHereAction.TeleportToLocation, p.action);
+    }
+
+    [Fact]
+    public void IM_other_region_far_across_border_without_map_asks_for_a_teleport_offer()
+    {
+        var p = Program.PlanComeHere(isDavid: true, isComeRequest: true, im: true,
+            sameRegion: false, positionKnown: true, dist: 150f, mapLocationKnown: false);
+        Assert.Equal(Program.ComeHereAction.AskForTeleportOffer, p.action);
+    }
+
+    // Same region stays Approach at any distance (GoToDavid walks or teleports in-region),
+    // as an explicit test alongside the two existing far same-region tests.
+    [Fact]
+    public void Same_region_David_beyond_walk_range_still_approaches()
+    {
+        var p = Program.PlanComeHere(isDavid: true, isComeRequest: true, im: true,
+            sameRegion: true, positionKnown: true, dist: 150f, mapLocationKnown: false);
+        Assert.Equal(Program.ComeHereAction.Approach, p.action);
+    }
+
     [Fact]
     public void Hearing_checks_are_not_come_requests()
     {
@@ -87,5 +132,39 @@ public class DavidComeHereTests
         var p = Program.PlanComeHere(isDavid: true, isComeRequest: false, im: false,
             sameRegion: true, positionKnown: true, dist: 80f, mapLocationKnown: false);
         Assert.Equal(Program.ComeHereAction.None, p.action);
+    }
+
+    // Task 3 (sign-off condition): a friend-map result converted for planning — the current region's
+    // handle is explicitly same-region; an adjacent handle converts into the current frame; a far
+    // handle is neither, and its FramePos stays raw local coords (not a walkable frame position).
+    static readonly ulong TestCurHandle = Utils.UIntsToLong(256000, 256000);
+
+    [Fact]
+    public void Map_result_in_current_region_is_same_region()
+    {
+        var loc = new Vector3(45f, 7f, 0f);
+        var m = Program.MapSpotToFrame(TestCurHandle, TestCurHandle, loc);
+        Assert.True(m.SameRegion);
+        Assert.False(m.Adjacent);
+        Assert.Equal(loc, m.FramePos);
+    }
+
+    [Fact]
+    public void Map_result_in_adjacent_region_converts_to_current_frame()
+    {
+        var north = Utils.UIntsToLong(256000, 256256);
+        var m = Program.MapSpotToFrame(TestCurHandle, north, new Vector3(45f, 7f, 22f));
+        Assert.False(m.SameRegion);
+        Assert.True(m.Adjacent);
+        Assert.Equal(new Vector3(45f, 263f, 22f), m.FramePos);
+    }
+
+    [Fact]
+    public void Map_result_in_far_region_is_not_same_or_adjacent()
+    {
+        var far = Utils.UIntsToLong(256000 + 2560, 256000);
+        var m = Program.MapSpotToFrame(TestCurHandle, far, new Vector3(45f, 7f, 22f));
+        Assert.False(m.SameRegion);
+        Assert.False(m.Adjacent);
     }
 }

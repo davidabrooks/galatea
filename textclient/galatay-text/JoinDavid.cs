@@ -307,7 +307,7 @@ public static partial class Program
         {
             me = client.Self.SimPosition;
             float hd = HDist(me, pos.Value);
-            bool pathOk = ComePathWalkable(me, pos.Value);
+            bool pathOk = ComePathWalkable(me, pos.Value, davidHandle, out var blockedWhy);
             if (ComeHerePreferWalk(false, hd, pathOk))
             {
                 var dest = new Vector3(pos.Value.X, pos.Value.Y, ComeSupportZ(pos.Value, me.Z));
@@ -319,7 +319,7 @@ public static partial class Program
                     : $"come-here walk did not arrive (at {V(client.Self.SimPosition)}); teleporting");
                 if (walked) return;
             }
-            else Log("come", $"come-here ({source}): not walking ({hd:F0} m, path {(pathOk ? "ok" : "blocked")}); teleporting");
+            else Log("come", $"come-here ({source}): not walking ({hd:F0} m, path {(pathOk ? "ok" : "blocked" + (blockedWhy.Length > 0 ? ": " + blockedWhy : ""))}); teleporting");
         }
         await ComeHereTeleportFallback(pos.Value, davidHandle, source);
     }
@@ -387,52 +387,139 @@ public static partial class Program
         catch { return at.Z; }
     }
 
-    static bool ComePathWalkable(Vector3 from, Vector3 to)
+    internal readonly record struct ComePathVerdict(RoamPathReject Reject, float AtDist, Vector3 AtPoint);
+
+    // pure (tested): which of the current region's edges have a region beyond them, for the
+    // void-edge check. Handles only — deliberately NO owner fence (Galatea 011 condition 1):
+    // David explicitly asked her to come, so any connected adjacent sim clears its edge whatever
+    // owner it reports (same, different, or UUID.Zero); RoamNeighborAllowed stays the
+    // autonomous-wander fence and is not consulted here. David's own region also clears its edge
+    // even when that sim is not in the connected list yet — he is the target.
+    internal static (bool w, bool e, bool s, bool n) ComeEdgeFlags(ulong curHandle, IEnumerable<ulong> neighborHandles, ulong targetHandle)
     {
+        bool w = false, e = false, s = false, n = false;
+        void Mark(ulong h)
+        {
+            if (h == 0 || h == curHandle || !SimGeo.Adjacent(curHandle, h)) return;
+            var dir = SimGeo.Dir(curHandle, h);
+            if (dir.Contains('W')) w = true;
+            if (dir.Contains('E')) e = true;
+            if (dir.Contains('S')) s = true;
+            if (dir.Contains('N')) n = true;
+        }
+        if (neighborHandles != null) foreach (var h in neighborHandles) Mark(h);
+        Mark(targetHandle);
+        return (w, e, s, n);
+    }
+
+    // pure (tested): the water height of the region that owns a current-frame point — the current
+    // region inside [0,sx) x [0,sy), else the neighbour whose square (its ViewSims offset) holds
+    // the point. Unknown owner: the current region's water (as before this fix).
+    // ponytail: neighbour squares are tested at the current region's size; a var-sized neighbour
+    // would mis-pick only its own water height past the 256 m line — revisit if one ever borders
+    // a come-here path.
+    internal static float ComeWaterAt(float x, float y, uint sx, uint sy, float curWater,
+        IReadOnlyList<(Vector3 off, float water)> neighbors)
+    {
+        if (x >= 0 && x < sx && y >= 0 && y < sy) return curWater;
+        if (neighbors != null)
+            foreach (var (off, w) in neighbors)
+            {
+                float lx = x - off.X, ly = y - off.Y;
+                if (lx >= 0 && lx < sx && ly >= 0 && ly < sy) return w;
+            }
+        return curWater;
+    }
+
+    // pure (tested): the walkability verdict for the straight line from->to in the current
+    // region's frame, over the union of both regions' prims (already shifted into this frame),
+    // per-point ground and per-region water. Sampling mirrors RoamPathCheckAlong (0.5 m steps)
+    // but keeps the tripping sample, so a reject can be logged with its distance and coordinates
+    // (Galatea 011 condition 2).
+    internal static ComePathVerdict ComePathVerdictAt(Vector3 from, Vector3 to, IReadOnlyList<RoamPrim> prims,
+        Func<float, float, float?> groundAt, Func<float, float, float> waterAt,
+        (bool w, bool e, bool s, bool n) edges, uint sx, uint sy)
+    {
+        float len = HDist(from, to);
+        if (len < 0.5f) return new(RoamPathReject.Ok, 0f, from);
+        float dx = to.X - from.X, dy = to.Y - from.Y;
+        float ZAt(float d)
+        {
+            float t = d / len, x = from.X + dx * t, y = from.Y + dy * t;
+            return RoamSupportZ(x, y, groundAt(x, y), from.Z, prims);
+        }
+        var ds = RoamSampleDistances(len, ZAt, coarse: RoamSampleFineM);
+        var samples = new List<RoamPathSample>(ds.Count);
+        foreach (var d in ds)
+        {
+            float t = d / len, x = from.X + dx * t, y = from.Y + dy * t;
+            float z = ZAt(d);
+            samples.Add(new RoamPathSample(d, z, z < waterAt(x, y),
+                RoamTooCloseToVoidEdge(x, y, sx, sy, RoamEdgeMarginM, edges.w, edges.e, edges.s, edges.n)));
+        }
+        var reject = RoamPathCheck(samples, out int bad);
+        if (reject == RoamPathReject.Ok || bad < 0) return new(RoamPathReject.Ok, 0f, from);
+        var s = samples[bad];
+        float tb = s.Dist / len;
+        return new(reject, s.Dist, new Vector3(from.X + dx * tb, from.Y + dy * tb, s.Z));
+    }
+
+    // Can she walk the straight line from->to (current-frame coordinates, possibly across a
+    // border)? Judged over ONE ViewSims snapshot: prims unioned from the current sim and every
+    // connected neighbour (shifted into this frame), water per owning region, edge flags from
+    // any connected adjacent sim + David's region (ComeEdgeFlags). Before 2026-12-11 only the
+    // current sim's prims and water were used, so the verdict depended on which side of the
+    // border she stood on (live Test 2). On a reject, `blocked` names the reason and the sample
+    // that tripped it.
+    static bool ComePathWalkable(Vector3 from, Vector3 to, ulong targetHandle, out string blocked)
+    {
+        blocked = "";
         try
         {
             var sim = client.Network.CurrentSim; if (sim == null) return false;
-            float len = HDist(from, to); if (len < 0.5f) return true;
-            var prims = RoamPrimsFromSim(sim, from.Z);
-            float water = sim.WaterHeight;
+            if (HDist(from, to) < 0.5f) return true;
             uint sx = sim.SizeX == 0 ? 256u : (uint)sim.SizeX;
             uint sy = sim.SizeY == 0 ? 256u : (uint)sim.SizeY;
-            bool hasW = false, hasE = false, hasS = false, hasN = false;
-            foreach (var (nsim, _) in ViewSims())
+            var prims = new List<RoamPrim>();
+            var waters = new List<(Vector3 off, float water)>();
+            var handles = new List<ulong>();
+            foreach (var (s, off) in ViewSims())
             {
-                if (nsim == null || nsim == sim || !nsim.Connected) continue;
-                if (!RoamNeighborAllowed(sim.SimOwner, nsim.SimOwner, true, SimGeo.Adjacent(sim.Handle, nsim.Handle), RoamIsMainland(sim.ProductName), RoamIsMainland(nsim.ProductName))) continue;
-                var dir = SimGeo.Dir(sim.Handle, nsim.Handle);
-                if (dir.Contains('W')) hasW = true;
-                if (dir.Contains('E')) hasE = true;
-                if (dir.Contains('S')) hasS = true;
-                if (dir.Contains('N')) hasN = true;
+                if (s == null) continue;
+                handles.Add(s.Handle);
+                if (off == Vector3.Zero) { prims.AddRange(RoamPrimsFromSim(s, from.Z)); continue; }
+                waters.Add((off, s.WaterHeight));
+                foreach (var p in RoamPrimsFromSim(s, from.Z)) prims.Add(RoamPrimShift(p, off));
             }
-            float dx = to.X - from.X, dy = to.Y - from.Y;
-            float zAt(float d)
-            {
-                float t = d / len;
-                return RoamSupportZ(from.X + dx * t, from.Y + dy * t, GroundAny(from.X + dx * t, from.Y + dy * t), from.Z, prims);
-            }
-            bool waterAt(float d) => zAt(d) < water;
-            bool edgeAt(float d)
-            {
-                float t = d / len;
-                return RoamTooCloseToVoidEdge(from.X + dx * t, from.Y + dy * t, sx, sy, 8f, hasW, hasE, hasS, hasN);
-            }
-            return RoamPathCheckAlong(len, zAt, waterAt, edgeAt) == RoamPathReject.Ok;
+            var edges = ComeEdgeFlags(sim.Handle, handles, targetHandle);
+            float curWater = sim.WaterHeight;
+            var v = ComePathVerdictAt(from, to, prims, GroundAny,
+                (x, y) => ComeWaterAt(x, y, sx, sy, curWater, waters), edges, sx, sy);
+            if (v.Reject == RoamPathReject.Ok) return true;
+            blocked = $"{v.Reject} at {v.AtDist:F1} m {V(v.AtPoint)}";
+            return false;
         }
         catch { return false; }
     }
 
     // After any same-region teleport: if the parcel landing point / telehub dropped her more than TeleportLandSlackM
     // from the requested spot, walk the rest of the way. Shared by come-here and the teleport command.
-    static async Task WalkRemainderIfLandingMissed(Vector3 requested, string why)
+    // spotHandle != 0 (cross-region teleports, TeleportToDavid): `requested` is local to that
+    // region and her SimPosition may still hold old-region coordinates for a tick, so the miss is
+    // measured in global metres against her CURRENT region handle — a stale frame cannot invent
+    // a 226.9 m miss (2026-12-11 live Test 2). spotHandle == 0 keeps the same-frame measure.
+    static async Task WalkRemainderIfLandingMissed(Vector3 requested, string why, ulong spotHandle = 0)
     {
         try
         {
             var me = client.Self.SimPosition;
-            float hd = HDist(me, requested);
+            float hd;
+            if (spotHandle != 0)
+            {
+                var g = RoamToGlobal(spotHandle, requested.X, requested.Y);
+                hd = RoamArrivalDistM(client.Network.CurrentSim?.Handle ?? 0, me, g.x, g.y);
+            }
+            else hd = HDist(me, requested);
             if (!TeleportMissedSpot(hd)) return;
             var dest = new Vector3(requested.X, requested.Y, ComeSupportZ(requested, me.Z));
             Log("come", $"{why}: landing point left me {hd:F1} m from the requested spot {V(requested)} (at {V(me)}); walking the rest");
@@ -500,15 +587,16 @@ public static partial class Program
             AskDavidForTeleportOffer(source + ", robe block");
             return;
         }
-        // Friend-map locations arrive with Z = 0. UNTESTED HYPOTHESIS (Galatea to check in-world): a
-        // Z=0 teleport target is rejected or clamped by the sim, which would explain the Dec 10/11
-        // come-here teleports landing her at the border entry with her previous local coordinates
-        // kept, instead of at David's mapped spot. This safeguard covers only this mapped path —
-        // other teleport call sites pass whatever Z they are given (the teleport command passes the
-        // Z from its own arguments) — and if the hypothesis is wrong, the remainder walk below still
-        // gets her to him. Replace a missing height with the ground height at his position (GroundAny
-        // takes current-frame coordinates, which are cross-border aware); if no ground is known
-        // there, keep the mapped Z as-is.
+        // Friend-map locations arrive with Z = 0. A Z=0 teleport target appears to be rejected or
+        // clamped by the sim, which would explain the Dec 10/11 come-here teleports landing her at
+        // the border entry with her previous local coordinates kept, instead of at David's mapped
+        // spot — and the 2026-12-11 live test supports it: with the real height below, the
+        // teleport landed 0.2 m from David instead of at the sim border. This safeguard covers
+        // only this mapped path — other teleport call sites pass whatever Z they are given (the
+        // teleport command passes the Z from its own arguments) — and if the height is ever
+        // wrong, the remainder walk below still gets her to him. Replace a missing height with
+        // the ground height at his position (GroundAny takes current-frame coordinates, which are
+        // cross-border aware); if no ground is known there, keep the mapped Z as-is.
         if (loc.Z <= 0)
         {
             var frame = SimGeo.ToCur(client.Network.CurrentSim?.Handle ?? 0, handle, loc);
@@ -531,6 +619,13 @@ public static partial class Program
         // landed in a different region, loc would be meaningless as a walk target, so skip it. (Never
         // pass pre-teleport current-frame coordinates here.)
         if ((client.Network.CurrentSim?.Handle ?? 0) == handle)
-            await WalkRemainderIfLandingMissed(loc, "come-here");
+        {
+            // Her position can still read as old-region coordinates for a tick after a cross-region
+            // teleport (live 2026-12-11: a phantom 226.9 m landing miss). Let it settle into the new
+            // region first — the TeleportProgress handler in Neighbors.cs waits the same 3 s after
+            // Finished — then let the remainder check measure the miss in global metres.
+            await SimPace.Settle(3000);
+            await WalkRemainderIfLandingMissed(loc, "come-here", handle);
+        }
     }
 }

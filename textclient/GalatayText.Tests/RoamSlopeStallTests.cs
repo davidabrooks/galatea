@@ -31,18 +31,20 @@ public class RoamSlopeStallTests
     [Fact]
     public void A_long_roam_walk_splits_into_even_legs_with_no_stutter_steps_at_the_end()
     {
-        // the live 15:37:53 walk: <3.7,22.9> to <33.5,-6.4> in Ahern's frame (42 m)
+        // the live 15:37:53 walk: <3.7,22.9> to <33.5,-6.4> in Ahern's frame (42 m).
+        // §3 (2026-12-11): the piece cap is 32 m now, so this walk is two even pieces. The properties the
+        // 2026-11-30 fix actually bought — even lengths, no 0.8 m stutter steps at the end — still hold.
         var lengths = SubLegLengths(new Vector3(3.7f, 22.9f, 40.2f), new Vector3(33.5f, -6.4f, 40.2f), shortfallM: 1.0f);
-        Assert.InRange(lengths.Count, 6, 7);
-        Assert.All(lengths, l => Assert.InRange(l, 4.0f, 8.0f));   // was 7.0, 11.9, 11.9, 8.1, 3.3, 0.8
+        Assert.Equal(2, lengths.Count);
+        Assert.All(lengths, l => Assert.InRange(l, 18.0f, 24.0f));   // was 7.0, 11.9, 11.9, 8.1, 3.3, 0.8 before the even split
     }
 
     [Fact]
-    public void Even_split_when_every_leg_lands_on_its_point()
+    public void A_30m_walk_is_a_single_piece_when_every_leg_lands_on_its_point()
     {
         var lengths = SubLegLengths(new Vector3(0, 0, 0), new Vector3(30, 0, 0), shortfallM: 0f);
-        Assert.Equal(4, lengths.Count);
-        Assert.All(lengths, l => Assert.InRange(l, 7.49f, 7.51f));
+        Assert.Single(lengths);
+        Assert.Equal(30f, lengths[0], 2);
     }
 
     [Fact]

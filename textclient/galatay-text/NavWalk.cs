@@ -1,6 +1,6 @@
 // NavWalk (added 2026-09-25): walking navigation for Galatay.
 // - walk_path x,y,z;x,y,z;...  walk waypoint legs (autopilot, walking, never teleport)
-// - goto_avatar <name>          walk to ~1.5 m from an avatar (straight legs of <= 8 m with stuck recovery)
+// - goto_avatar <name>          walk to ~1.5 m from an avatar (straight legs of <= 32 m with stuck recovery)
 // - sit_near <avatar>           goto_avatar if needed, then sit on the nearest UNOCCUPIED pillow/cushion/seat within 3 m of them
 // - walk_status | walk_stop     progress / cancel;  map [radius] [x y] | terrain <x> <y>   planning data
 // Position is checked every 0.5 s; < 0.25 m progress in 3 s = stuck -> (door/gate within 3 m: the door sequence, Doors.cs,
@@ -49,11 +49,17 @@ public static partial class Program
     internal static bool WalkNoProgress(float distAgo, float distNow, float lookbackS, float needS = WalkNoProgressS, float minGain = WalkNoProgressGainM) =>
         lookbackS >= needS && distAgo - distNow < MathF.Max(minGain, WalkCrawlMps * lookbackS);
 
-    // pure (tested, 2026-11-30): the next sub-leg point of a long leg split into <= 8 m pieces. What is left is re-split evenly
+    // pure (tested, 2026-11-30): the next sub-leg point of a long leg split into <= WalkSubLegMaxM pieces. What is left is re-split evenly
     // from where she actually stands before every piece (a sub-leg counts as arrived up to ~1 m short). The old `from + (to - from) * (k / n)` used the ORIGINAL k/n fraction of the REMAINING
     // distance, so a 42 m walk went 7.0, 11.9, 11.9, 8.1, 3.3, 0.8 m: over-long middle legs and stop-start stutter steps at
     // the end (live 15:38:10-12 on the Morris hill: three autopilot stops in 4 s).
-    internal const float WalkSubLegMaxM = 8f;
+    // §3 (2026-12-11, live 11:40 come-here): the cap was 8 m, which chopped a straight 31 m walk into five pieces
+    // with a re-aim — a visible route adjustment — at every boundary. At 32 m that walk is one piece and the
+    // longest come-here walk (64 m) is two; a piece at crawl speed (~0.6 m/s ≈ 53 s) still fits the 90 s leg
+    // timeout. Stuck/no-progress detection is per-leg and time-based (WalkLeg), independent of piece length;
+    // roam (PilotWalkTo, ClientPilot.cs) and follow do not use this split. The cap stays as the bound on
+    // autopilot drift between re-aims.
+    internal const float WalkSubLegMaxM = 32f;
     internal static int SubLegPiecesLeft(float remainingM) => Math.Max(1, (int)Math.Ceiling(remainingM / WalkSubLegMaxM));
 
     // pure (tested, 2026-12-10 task 1 border turn-back): a piece-end must not land in the thin strip just past a
@@ -67,6 +73,17 @@ public static partial class Program
     {
         var sub = from + (to - from) * (1f / Math.Max(1, piecesLeft));
         var side = SimGeo.ExitBorder(from, sub);
+        // ExitBorder misses a piece-end exactly ON the border line: its crossing parameter is t = 1 there,
+        // which its t < 1 test excludes — yet 0 m past the border is the deepest point of the strip below.
+        // Name the side from the line the point sits on when the walk continues past it (§3, 2026-12-11:
+        // the 32 m cap's even split of a 36 m northward walk lands its first piece exactly on y = 256).
+        if (side == null)
+        {
+            if (sub.Y == SimGeo.Grid && to.Y > sub.Y) side = "N";
+            else if (sub.Y == 0f && to.Y < sub.Y) side = "S";
+            else if (sub.X == SimGeo.Grid && to.X > sub.X) side = "E";
+            else if (sub.X == 0f && to.X < sub.X) side = "W";
+        }
         if (side == null) return sub;
         float past = side switch { "N" => sub.Y - SimGeo.Grid, "S" => -sub.Y, "E" => sub.X - SimGeo.Grid, _ => -sub.X };
         if (past < 0f || past >= BorderSubLegPastM) return sub;
@@ -174,21 +191,40 @@ public static partial class Program
         await Task.Delay(Jitter.Of(WalkStopHoldMs + 30));
     }
 
+    internal const float WalkCoastPerMps = 0.7f, WalkCoastMaxM = 2.5f;
+    // pure (tested, §3 2026-12-11): where a FINAL leg's stop must fire so the coast after it lands her at the
+    // caller's tolerance instead of through it. The walker's stop (autopilot re-aimed at her spot +
+    // AGENT_CONTROL_STOP) does not brake instantly: live she coasted ~1.2 m at ~2.2 m/s walk (2026-12-11
+    // 11:40 — the stop fired 1.4 m short of David and she bumped him) and ~2.3 m at ~3.1 m/s (10:38) —
+    // about 0.7 s of travel at her current speed, capped at WalkCoastMaxM.
+    internal static float FinalStopTriggerM(float tol, float speedMps) =>
+        tol + Math.Clamp(WalkCoastPerMps * MathF.Max(0f, speedMps), 0f, WalkCoastMaxM);
+
+    // pure (tested, §3 2026-12-11): when a stop's drift check escalates to the forward-key autopilot cancel.
+    // The last resort for ordinary stops (the second failed check) — but on a final (Soft) arrival it fires
+    // at the FIRST still-moving check: in both live bumps the coast was already over before the old ladder
+    // reached the cancel, and at 10:38 the cancel was the only thing that halted her at 3.2 m/s.
+    internal static bool StopEscalatesToCancel(WalkStop mode, int attempt) =>
+        attempt >= 2 || (mode == WalkStop.Soft && attempt >= 1);
+
     static async Task WalkArriveStop(WalkStop mode, string label, CancellationToken ct)
     {
         if (mode == WalkStop.Chain) return;
         WalkStopNow($"leg {label} end");
         if (mode == WalkStop.Cancel) return;
-        // checked: still drifting after the STOP -> once more, then (last resort, logged) the forward-key cancel + STOP
+        // checked: still drifting after the STOP -> once more, then (last resort, logged) the forward-key cancel + STOP.
+        // A final (Soft) arrival escalates at the first failed check (StopEscalatesToCancel): the coast
+        // that bumped David was over before the old two-check ladder reached the cancel.
         var here = client.Self.SimPosition;
         for (int attempt = 1; attempt <= 2; attempt++)
         {
             await Task.Delay(Jitter.Of(700), ct);
             var now = client.Self.SimPosition; var vel = client.Self.Velocity;
             if (WalkSettled(HDist(here, now), new Vector2(vel.X, vel.Y).Length())) return;
-            Log("walk", $"leg {label}: still moving after the stop ({HDist(here, now):F1} m, {new Vector2(vel.X, vel.Y).Length():F1} m/s), stop {attempt + 1}{(attempt == 2 ? " with the forward-key autopilot cancel" : "")}");
+            bool cancel = StopEscalatesToCancel(mode, attempt);
+            Log("walk", $"leg {label}: still moving after the stop ({HDist(here, now):F1} m, {new Vector2(vel.X, vel.Y).Length():F1} m/s), stop {attempt + 1}{(cancel ? " with the forward-key autopilot cancel" : "")}");
             here = now;
-            if (attempt == 2) { try { client.Self.AutoPilotCancel(); } catch { } }
+            if (cancel) { try { client.Self.AutoPilotCancel(); } catch { } }
             WalkStopNow($"leg {label} end, again");
         }
     }
@@ -269,6 +305,18 @@ public static partial class Program
         return null;
     }
 
+    internal const float WalkRecoveryDropMaxM = 3f;
+    // pure (tested, §3 addendum 2026-12-11): may a stuck recovery take a side-offset detour to a point whose
+    // ground (terrain) is known? Only when it is not a big drop below her. The check is terrain-only on
+    // purpose: under a prim deck (a bridge, a walkway) the terrain IS the riverbed far below, so on a
+    // structure every lateral detour reads as a drop and is refused — she backs off and re-aims at the
+    // target along the structure instead of sidestepping off it (live 2026-12-11 11:53, Galatea's 016:
+    // the +2 m offset aimed her off the Xaara bridge into the water). On open terrain the detour point's
+    // height is real, so ordinary slope detours (the Morris hill recoveries) pass as before. Unknown
+    // ground (off-region, unloaded) allows the detour, as today.
+    internal static bool RecoveryDetourOk(float? groundAtDetour, float herZ) =>
+        groundAtDetour is not float g || g >= herZ - WalkRecoveryDropMaxM;
+
     static async Task EnsureStandingForWalk(CancellationToken ct)
     {
         if (client.Self.SittingOn != 0)
@@ -346,7 +394,12 @@ public static partial class Program
             if (navTrack && (++trackTick % 3) == 0) Log("navpos", V(p));
             walkState = $"leg {label}: at {V(p)}, {HDist(p, target):F1} m to go";
             if (!AoStateNow().active) { await Task.Delay(Jitter.Of(1000), ct); if (!AoStateNow().active) { WalkStopNow("walk"); AoLog($"walk leg {label}: AO DROPPED mid-walk at {V(p)} ({AoStateNow().why}): stopped"); if (!await AoRestore("dropped mid-walk (walk_path)", ct)) { Log("walk", $"leg {label}: stopped, AO not active; staying put"); return false; } AutoPilotTo(goal); hist.Clear(); legStart = legStart.AddSeconds(30); continue; } }
-            if (WalkCloseEnough(HDist(p, target), MathF.Abs(p.Z - target.Z), tol))
+            // §3: a final leg's stop fires early by the expected coast at her current speed (FinalStopTriggerM),
+            // so the coast lands her AT the tolerance — the come-here standoff — not through it into David
+            float arriveTol = stop == WalkStop.Soft && !flew
+                ? FinalStopTriggerM(tol, new Vector2(client.Self.Velocity.X, client.Self.Velocity.Y).Length())
+                : tol;
+            if (WalkCloseEnough(HDist(p, target), MathF.Abs(p.Z - target.Z), arriveTol))
             {
                 await WalkArriveStop(flew ? WalkStop.Cancel : stop, label, ct);
                 if (flew) { client.Self.Movement.Fly = false; client.Self.Movement.SendUpdate(true); Log("walk", "fly off (landed)"); }
@@ -436,7 +489,20 @@ public static partial class Program
                 Log("walk", $"leg {label}: STUCK at {V(p)} (no progress 3 s) -> back off to {V(back)}, then side offset {off:+0;-0} m");
                 await WalkStopHard($"leg {label} back off"); AutoPilotTo(back);
                 await SimPace.Until(() => Vector3.Distance(client.Self.SimPosition, back) <= 0.6f, 3000, ct);   // ends when she is back
-                var gp = client.Self.SimPosition + side * off + dir * 2f; goal = new Vector3(gp.X, gp.Y, target.Z);
+                var gp = client.Self.SimPosition + side * off + dir * 2f;
+                // §3 addendum (016): the detour point was never checked against the ground — on the Xaara
+                // bridge (live 2026-12-11 11:53) it was over the river, she walked off the deck into the
+                // water, and every later recovery started from a worse spot. Refuse a detour over a big
+                // drop (RecoveryDetourOk): back off (done above) and re-aim at the target instead.
+                if (RecoveryDetourOk(Ground(gp.X, gp.Y), p.Z))
+                {
+                    goal = new Vector3(gp.X, gp.Y, target.Z);
+                }
+                else
+                {
+                    Log("walk", $"leg {label}: side offset {off:+0;-0} m refused — no ground near her height under {V(gp)} (structure edge?); re-aiming at the target");
+                    goal = target;
+                }
                 AutoPilotTo(goal);
                 continue;
             }
@@ -469,7 +535,7 @@ public static partial class Program
         ulong pf = client.Network.CurrentSim?.Handle ?? 0;
         for (int i = 0; i < pts.Count; i++)
         {
-            // split long legs into <= 8 m pieces so the autopilot can't wander far off a bad line
+            // split long legs into <= WalkSubLegMaxM pieces so the autopilot can't wander far off a bad line
             var from = client.Self.SimPosition; var to = pts[i];
             int n = SubLegPiecesLeft(HDist(from, to));
             for (int k = 1; ; k++)

@@ -306,7 +306,7 @@ public static partial class Program
     internal static bool GroundSitStandNeeded(IEnumerable<UUID> playing, bool sittingOnObject) => AoForceSitOn(playing, sittingOnObject);
     // 2026-10-23 (David): only HIS stand (stand tool, idle_pose stop) starts the 30 min cooldown; an internal stand
     // (logout, shutdown, deploy) never does. 2026-11-02 (12:39 idle_pose stop, 12:40 relog, idle sit at 12:47): the cooldown SURVIVES a relog: its end time
-    // is persisted in run/idle-nosit-until.txt and honoured after login, alongside the 2x idle wait (IdleLoginHoldActive); an expired one is dropped.
+    // is persisted in run/idle-nosit-until.txt and honoured after login, alongside the post-login hold (IdleLoginHoldState); an expired one is dropped.
     internal static bool IdleStandStartsCooldown(string why) => why is "stand command" or "manual stop";
     internal static DateTime IdleCooldownAfterLogin(DateTime saved, DateTime now) => saved > now ? saved : DateTime.MinValue;
     static readonly string IdleNoSitFile = Env("GT_IDLE_NOSIT_FILE", "/home/box/viewers/textclient/run/idle-nosit-until.txt");
@@ -314,19 +314,58 @@ public static partial class Program
     internal static DateTime IdleNoSitParse(string text) => DateTime.TryParse(text?.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var t) ? t.ToLocalTime() : DateTime.MinValue;
     static void IdleNoSitSave() { try { File.WriteAllText(IdleNoSitFile, IdleNoSitFormat(idleNoSitUntil)); } catch { } }
     static DateTime IdleNoSitLoad() { try { return File.Exists(IdleNoSitFile) ? IdleNoSitParse(File.ReadAllText(IdleNoSitFile)) : DateTime.MinValue; } catch { return DateTime.MinValue; } }
-    // 2026-10-31 18:07 (David): a slow login let her auto-sit 106 s after the veil came off. After login the idle sit waits at least
-    // TWICE the normal idle time, counted from the later of login and veil-off; veil still on = wait.
-    // 2026-11-11 11:01 (David watched): the hold used the drawn threshold only (90-300 s, so as little as 3 min). Today's draw was
-    // ~220 s (hold ~7 min from veil-off at 10:54:21); she ground-sat at 11:01:41, 8 min after login, in the middle of an outfit change
-    // (idle 460 s: outfit changes and bot messages do not reset the idle clock, so the wait was already exhausted when the hold ended).
-    // The hold is now at least 2x IdleWaitMax (10 min), or 2x a longer manual threshold.
-    internal const double IdleLoginFactor = 2;
-    internal static double IdleLoginHoldSec(double thresholdSec) => IdleLoginFactor * Math.Max(thresholdSec, IdleWaitMax);
-    internal static bool IdleLoginHoldActive(DateTime now, DateTime loginAt, DateTime veilOffAt, double thresholdSec)
+    // 2026-10-31 18:07 (David): a slow login let her auto-sit 106 s after the veil came off. After login the idle sit waits out a
+    // post-login hold, counted from the later of login and veil-off; veil still on = wait.
+    // 2026-11-11 11:01 (David watched): a hold drawn from the idle threshold (as little as 3 min) let her ground-sit mid outfit change
+    // at 11:01:41 (idle 460 s: outfit changes and bot messages do not reset the idle clock, so the wait was already exhausted when
+    // the hold ended); the hold became a flat 600 s floor.
+    // 2026-12-11 (David, 011): the flat floor read as a stall (idle 446/192 s, and no log line: every hold-back returned silently).
+    // Now the hold is a fresh draw per login, 240-600 s, NEVER over 600; it releases early once login setup is verifiably complete
+    // (IdleSetupCompleteAt), but the idle clock restarts at that moment, so the drawn idle threshold must still elapse in full quiet
+    // before the first pose; and a blocked tick logs its reason once per state change (IdleHoldBack), as does `idlepose status`.
+    internal const double IdleLoginHoldMinSec = 240, IdleLoginHoldMaxSec = 600;
+    // pure (tested): one login's hold draw, in the IdleThresholdSec style: fresh variance, hard cap
+    internal static double IdleLoginHoldDrawSec(double r01) => IdleLoginHoldMinSec + (IdleLoginHoldMaxSec - IdleLoginHoldMinSec) * Math.Clamp(r01, 0, 1);
+    static double idleLoginHoldDrawnSec = IdleLoginHoldDrawSec(Random.Shared.NextDouble());   // re-drawn at every login (IdlePoseLoginStart)
+    static DateTime? idleSetupDoneAt;   // latched when login setup first completes inside the hold window (the early release)
+    internal readonly record struct IdleHold(bool Holding, string Reason, DateTime Until);
+    // pure (tested): the post-login hold now: is it holding, and why (Reason also feeds `idlepose status`; null = nothing to report).
+    // setupDoneAt = login setup verifiably complete (IdleSetupCompleteAt); a completion after the draw ran out is not an early release.
+    internal static IdleHold IdleLoginHoldState(DateTime now, DateTime loginAt, DateTime veilOffAt, double holdSec, DateTime? setupDoneAt)
     {
-        if (veilOffAt == DateTime.MaxValue) return true;
+        if (veilOffAt == DateTime.MaxValue) return new(true, "post-login hold: the login veil is still on", DateTime.MaxValue);
         var from = veilOffAt > loginAt ? veilOffAt : loginAt;
-        return (now - from).TotalSeconds < IdleLoginHoldSec(thresholdSec);
+        var until = from.AddSeconds(holdSec);
+        if (setupDoneAt is DateTime sd)
+            return now < until ? new(false, $"post-login hold released early at {sd:HH:mm:ss} (login setup complete; the idle wait restarted there)", until)
+                               : new(false, null, until);
+        return now < until ? new(true, $"post-login hold until {until:HH:mm:ss}", until) : new(false, null, until);
+    }
+    // live: when login setup became verifiably complete, from the markers the login flow already keeps (null = not yet): the veil off
+    // (a real time) with its restore finished, the feet fit verified, and a visual hover check finished this login (during setup she
+    // stands, so the finished check is the stand check; LoginJoin.cs reads hoverCheckDoneAt the same way). The completion time is the
+    // LAST of the three: only then were all of them true at once.
+    static DateTime? IdleSetupCompleteAt()
+    {
+        try
+        {
+            var vo = loginVeilOffAt;
+            if (vo == DateTime.MaxValue || !(loginVeilRestoreTask?.IsCompleted ?? false)) return null;   // veil still on, or its restore still running
+            if (feetSvc.VerifiedFeet == null) return null;
+            var done = vo > idleLoginAt ? vo : idleLoginAt;   // no veil this login: that marker is met at login itself
+            if (feetSvc.VerifiedFeetAt > done) done = feetSvc.VerifiedFeetAt;
+            if (hoverSvc.hoverCheckDoneAt < idleLoginAt) return null;   // no check finished yet this login
+            if (hoverSvc.hoverCheckDoneAt > done) done = hoverSvc.hoverCheckDoneAt;
+            return done;
+        }
+        catch { return null; }
+    }
+    static string idleHoldLogKey;   // the last hold-back reason the tick logged (once per state change, never per tick)
+    static void IdleHoldBack(string reason)
+    {
+        if (reason == idleHoldLogKey) return;
+        idleHoldLogKey = reason;
+        Log("idlepose", $"idle pose holding: {reason}");
     }
     // stand (stand tool, idle_pose stop, logout): clear any pose, make sure the AO force sit is off; cooldown only for his stand
     static async Task<string> IdleExplicitStand(string why)
@@ -684,6 +723,8 @@ public static partial class Program
     static void IdlePoseLoginStart()
     {
         idleLoginAt = DateTime.Now; aoChooserBroken = false; IdleNoteActivity(); try { AoSitHook(); } catch { } idleNoSitUntil = IdleCooldownAfterLogin(IdleNoSitLoad(), DateTime.Now);   // his stand cooldown survives a relog (2026-11-02)
+        idleLoginHoldDrawnSec = IdleLoginHoldDrawSec(Random.Shared.NextDouble()); idleSetupDoneAt = null; idleHoldLogKey = null;   // 011: a fresh hold draw per login
+        Log("idlepose", $"post-login hold drawn: {idleLoginHoldDrawnSec:F0} s from login/veil-off (cap {IdleLoginHoldMaxSec:F0} s; releases early once login setup completes, the idle wait restarting there)");
         _ = Task.Run(async () =>
         {
             try
@@ -762,12 +803,20 @@ public static partial class Program
             return;
         }
         if (davidAway) IdleNoteActivity();
+        // 2026-12-11 (011): setup completing inside the hold window latches the early release, and the idle clock restarts there:
+        // the drawn threshold must then elapse in full quiet, so a pose still cannot land mid outfit change
+        if (idleSetupDoneAt == null && IdleSetupCompleteAt() is DateTime sd
+            && IdleLoginHoldState(DateTime.Now, idleLoginAt, loginVeilOffAt, idleLoginHoldDrawnSec, null).Holding)
+        {
+            idleSetupDoneAt = sd; IdleNoteActivity();
+            Log("idlepose", $"login setup complete at {sd:HH:mm:ss}: the post-login hold releases early; the idle wait ({idleThreshold:F0} s) restarts from here");
+        }
         var kind = IdleEnter(new IdleIn(idlePoseOn, leashedNow, leashDriving, following, sitObj, moving, forceSat,
             rlv.Has("sit") || rlv.Has("unsit") && sitObj, leashForgetBusy != 0 || shuttingDown, dancing,
             (DateTime.Now - idleActivityAt).TotalSeconds, idleThreshold, CollarVisibleNow(), LeashChainVisibleNow(), AoGroundSitNow() != null, androidNow, idleLeashHold));
-        if (kind != null && IdleCooldownActive(DateTime.Now, idleNoSitUntil)) return;   // explicit stand cooldown
-        if (kind != null && IdleLoginHoldActive(DateTime.Now, idleLoginAt, loginVeilOffAt, idleThreshold)) return;   // post-login: 2x the idle time
-        if (kind != null) Log("idlepose", "enter: " + await IdlePoseEnter(kind, $"idle {(DateTime.Now - idleActivityAt).TotalSeconds:F0} s"));
+        if (kind != null && IdleCooldownActive(DateTime.Now, idleNoSitUntil)) { IdleHoldBack($"stand cooldown until {idleNoSitUntil:HH:mm:ss}"); return; }   // explicit stand cooldown
+        if (kind != null && IdleLoginHoldState(DateTime.Now, idleLoginAt, loginVeilOffAt, idleLoginHoldDrawnSec, idleSetupDoneAt) is { Holding: true } hold) { IdleHoldBack(hold.Reason); return; }   // post-login hold (drawn per login, capped; may have released early)
+        if (kind != null) { idleHoldLogKey = null; Log("idlepose", "enter: " + await IdlePoseEnter(kind, $"idle {(DateTime.Now - idleActivityAt).TotalSeconds:F0} s")); }
     }
 
     // "standing" only when no unclassified AO animation plays (2026-10-26: it may be a sit)
@@ -812,7 +861,9 @@ public static partial class Program
                 if (hoverSvc.RenderEvidenceNow().call == null && sub == "status") try { await Task.WhenAny(hoverSvc.PoseProbe(), Task.Delay(Jitter.Of(20000))); } catch { }   // status wants a render, not only the animation list
                 var real = IdleRealPose();
                 string gu = hoverSvc.HoverGaveUp is string g && (DateTime.Now - hoverSvc.HoverGaveUpAt).TotalMinutes < 30 ? $"; {g}" : "";
-                return $"idle pose {(idlePoseOn ? "ON" : "OFF")}; REAL STATE: {real.Text}; {(p == null ? IdleStandingWord(real.State) : $"posed: {p.kind} '{p.pose}' since {p.since:HH:mm:ss}")}; idle {(DateTime.Now - idleActivityAt).TotalSeconds:F0}/{idleThreshold:F0} s; {(IdleCooldownActive(DateTime.Now, idleNoSitUntil) ? $"stand cooldown until {idleNoSitUntil:HH:mm}; " : "")}AO force sit {(AoForceSitOn(SelfAnims(), client.Self.SittingOn != 0) ? "ON" : AoUnclassifiedNow().Count > 0 ? "UNKNOWN (unclassified AO animation)" : "off")} (from the animations, not a stored flag){(aoLastPressReport != null ? $"; last press {aoLastPressAt:HH:mm:ss}: {aoLastPressReport}" : "")}; {IdleRealStateText()}{gu}; " +
+                var hs = IdleLoginHoldState(DateTime.Now, idleLoginAt, loginVeilOffAt, idleLoginHoldDrawnSec, idleSetupDoneAt);   // 011: a hold must read as a hold, never as a stall
+                string holdTxt = hs.Holding ? $"holding: {hs.Reason}{(hs.Until == DateTime.MaxValue ? "" : $", {(hs.Until - DateTime.Now).TotalSeconds:F0} s left")}; " : hs.Reason != null ? $"{hs.Reason}; " : "";
+                return $"idle pose {(idlePoseOn ? "ON" : "OFF")}; REAL STATE: {real.Text}; {(p == null ? IdleStandingWord(real.State) : $"posed: {p.kind} '{p.pose}' since {p.since:HH:mm:ss}")}; idle {(DateTime.Now - idleActivityAt).TotalSeconds:F0}/{idleThreshold:F0} s; {holdTxt}{(IdleCooldownActive(DateTime.Now, idleNoSitUntil) ? $"stand cooldown until {idleNoSitUntil:HH:mm}; " : "")}AO force sit {(AoForceSitOn(SelfAnims(), client.Self.SittingOn != 0) ? "ON" : AoUnclassifiedNow().Count > 0 ? "UNKNOWN (unclassified AO animation)" : "off")} (from the animations, not a stored flag){(aoLastPressReport != null ? $"; last press {aoLastPressAt:HH:mm:ss}: {aoLastPressReport}" : "")}; {IdleRealStateText()}{gu}; " +
                        $"collar {(CollarVisibleNow() ? "visible" : "hidden")}, leash chain {LeashChainText(LeashParticleTarget() != null, LeashChainVisibleNow())}; {feetSvc.LastFitText}; AO force sitg {(AoGroundSitNow() is { } s ? $"link {s.link} face {s.face} st {s.st}" : "NOT mapped")}; last pose {idleLastPose ?? "-"}";
             }
         }

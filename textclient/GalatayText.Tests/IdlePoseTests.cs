@@ -460,22 +460,45 @@ public class IdlePoseTests
         Assert.Equal(0.105, Hover.AutoHoverDecide("stand", false, -0.045, 0.06, 0.0, 1e9)!.Value, 3);   // sinking into the floor: the problem-fix path still works
     }
     static string Root() { var d = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory); while (d != null && !System.IO.Directory.Exists(System.IO.Path.Combine(d.FullName, "textclient/galatay-text"))) d = d.Parent; return d!.FullName; }
-    [Fact] public void IdleSit_AfterLogin_WaitsTwiceTheIdleTime()   // 2026-10-31 18:07 regression: auto-sat 106 s after a slow login's veil-off
+    [Fact] public void LoginHold_DrawIsVariableAndNeverOverTenMinutes()   // 2026-12-11 (David, 011): variability in the hold, hard cap 600 s
     {
-        var login = new System.DateTime(2026, 10, 31, 18, 5, 24); var veil = login.AddSeconds(17);
-        Assert.Equal(600, Program.IdleLoginHoldSec(94));    // a short draw is floored at 2x IdleWaitMax
-        Assert.Equal(600, Program.IdleLoginHoldSec(300));
-        Assert.Equal(800, Program.IdleLoginHoldSec(400));   // a longer manual threshold still doubles
-        Assert.True(Program.IdleLoginHoldActive(login.AddSeconds(600), login, System.DateTime.MaxValue, 94));   // veil still on
-        Assert.True(Program.IdleLoginHoldActive(veil.AddSeconds(106), login, veil, 94));                          // the 2026-10-31 live case: blocked
-        Assert.True(Program.IdleLoginHoldActive(veil.AddSeconds(440), login, veil, 220));                         // 2026-11-11 11:01: ~220 s draw, sat 440 s after veil-off
-        Assert.True(Program.IdleLoginHoldActive(veil.AddSeconds(599), login, veil, 94));
-        Assert.False(Program.IdleLoginHoldActive(veil.AddSeconds(600), login, veil, 94));
-        Assert.True(Program.IdleLoginHoldActive(login.AddSeconds(599), login, System.DateTime.MinValue, 300));     // no veil: from login
-        Assert.False(Program.IdleLoginHoldActive(login.AddSeconds(600), login, System.DateTime.MinValue, 300));
+        Assert.Equal(240, Program.IdleLoginHoldDrawSec(0));
+        Assert.Equal(600, Program.IdleLoginHoldDrawSec(1));
+        for (int i = 0; i <= 10; i++) Assert.InRange(Program.IdleLoginHoldDrawSec(i / 10.0), 240, 600);
+        var xs = Enumerable.Range(0, 400).Select(_ => Program.IdleLoginHoldDrawSec(System.Random.Shared.NextDouble())).ToList();
+        Assert.True(xs.All(x => x >= 240 && x <= 600));
+        Assert.True(xs.Max() - xs.Min() > 100);   // actually variable
+    }
+    [Fact] public void LoginHold_State_VeilOnDrawnWindowAndExpiry()   // the 011 incident shape: a correct hold must be REPORTED, not silent
+    {
+        var login = new System.DateTime(2026, 12, 11, 15, 14, 29); var veil = login.AddSeconds(25);   // her session: veil off 15:14:54
+        var on = Program.IdleLoginHoldState(login.AddSeconds(60), login, System.DateTime.MaxValue, 600, null);
+        Assert.True(on.Holding); Assert.Contains("veil is still on", on.Reason);
+        var held = Program.IdleLoginHoldState(veil.AddSeconds(437), login, veil, 600, null);          // her 15:22:11 status read
+        Assert.True(held.Holding); Assert.Equal(veil.AddSeconds(600), held.Until); Assert.Contains("15:24:54", held.Reason);
+        Assert.False(Program.IdleLoginHoldState(veil.AddSeconds(600), login, veil, 600, null).Holding);
+        Assert.Null(Program.IdleLoginHoldState(veil.AddSeconds(600), login, veil, 600, null).Reason);
+        Assert.True(Program.IdleLoginHoldState(login.AddSeconds(599), login, System.DateTime.MinValue, 600, null).Holding);   // no veil: from login
+        Assert.False(Program.IdleLoginHoldState(login.AddSeconds(600), login, System.DateTime.MinValue, 600, null).Holding);
+        var drawn = Program.IdleLoginHoldState(veil.AddSeconds(299), login, veil, 300, null);         // a shorter draw ends sooner
+        Assert.True(drawn.Holding); Assert.Equal(veil.AddSeconds(300), drawn.Until);
+        Assert.False(Program.IdleLoginHoldState(veil.AddSeconds(300), login, veil, 300, null).Holding);
+    }
+    [Fact] public void LoginHold_EarlyReleaseNeedsSetupComplete_BeforeTheDrawRunsOut()   // David's safer design (011/003)
+    {
+        var login = new System.DateTime(2026, 12, 11, 15, 14, 29); var veil = login.AddSeconds(25);
+        var setup = veil.AddSeconds(77);   // her session: setup complete 15:16:11, ~8 min before the 600 s hold would have ended
+        var rel = Program.IdleLoginHoldState(veil.AddSeconds(437), login, veil, 600, setup);
+        Assert.False(rel.Holding); Assert.Contains("released early", rel.Reason); Assert.Contains("15:16:11", rel.Reason);
+        // setup finishing only AFTER the drawn hold expired is not an early release (and reports nothing)
+        var late = Program.IdleLoginHoldState(veil.AddSeconds(700), login, veil, 600, veil.AddSeconds(650));
+        Assert.False(late.Holding); Assert.Null(late.Reason);
+        // veil still on beats a setup time (cannot happen, but the hold must never release under the veil)
+        Assert.True(Program.IdleLoginHoldState(login.AddSeconds(60), login, System.DateTime.MaxValue, 600, login.AddSeconds(30)).Holding);
         var src = System.IO.File.ReadAllText(System.IO.Path.Combine(Root(), "textclient/galatay-text/IdlePose.cs"));
-        Assert.Contains("IdleLoginHoldActive(DateTime.Now, idleLoginAt, loginVeilOffAt, idleThreshold)) return;", src);
-        Assert.Contains("IdleLoginHoldSec(thresholdSec)", src);
+        Assert.Contains("IdleLoginHoldState(DateTime.Now, idleLoginAt, loginVeilOffAt, idleLoginHoldDrawnSec, idleSetupDoneAt)", src);
+        Assert.Contains("idle pose holding: ", src);   // hold-backs are logged, once per state change
+        Assert.DoesNotContain("IdleLoginHoldSec(", src);   // the flat 2x floor is gone
     }
     [Fact] public void IdleSit_SkipsHoverCheck_OnlyForAutomaticIdleEntry()
     {

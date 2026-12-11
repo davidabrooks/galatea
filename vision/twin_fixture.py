@@ -11,7 +11,7 @@ for o in [o for o in d["prims"] if o.get("attached_to_me")]:
     c = json.loads(json.dumps(o)); del c["attached_to_me"]; c["attached_to"] = fake
     c["localid"] = B(U(o["localid"]) + 10_000_000); c["parentid"] = B(U(o["parentid"]) + 10_000_000 if U(o["parentid"]) in mine else FL)
     d["prims"].append(c)
-p = d["me"]["pos"]
+p = [v or 0 for v in d["me"]["pos"]]   # export nulls are 0
 d["avatars"].append({"pos": [p[0] + 1.0, p[1] - 1.6, p[2]], "rot": [0, 0, 0.7071, 0.7071], "agent_id": fake, "name": "Test Twin", "local_id": FL,
                      "visual_params": d["visual_params"], "bakes": d["bakes"], "anims": d["me"].get("anims", "")})
 json.dump(d, open(f"{dst}/scene.json", "w"))

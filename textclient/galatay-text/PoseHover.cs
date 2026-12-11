@@ -87,6 +87,7 @@ internal sealed partial class Hover
     // pure (tested): render_mesh found no floor under her in the export (scene still loading, 2026-10-31 14:34): no reading, retry
     internal static bool HoverFloorMissing(string stdout) => (stdout ?? "").Contains("hover check: no reading: the floor under her is not in the export", StringComparison.Ordinal);
     volatile bool hoverLastFloorMissing;
+    volatile string hoverLastRenderFail;   // why the last HoverCheckRender's process failed (exit != 0), else null; read by the check that made the render (under poseGate)
     volatile SeatAdjust.SupportReading hoverLastSupport;
     volatile string hoverLastSeatText;
     internal static double? HoverCheckGap(string stdout)
@@ -201,6 +202,13 @@ internal sealed partial class Hover
         return "stepped to clear floor after an implausible gap: re-checking";
     }
 
+    // pure (tested): why a hovercheck render failed: the exit code + the last stderr line (a traceback's own summary line,
+    // e.g. "TypeError: unsupported operand type(s) for -: 'NoneType' and 'float'"); no stderr -> the exit code alone
+    internal static string HoverRenderFailReason(int exitCode, string stderr)
+    {
+        var last = (stderr ?? "").Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0);
+        return last == null ? $"render failed (exit {exitCode})" : $"render failed (exit {exitCode}): {last}";
+    }
     // ONE render, ONE image. kind (stand|sit) only labels what the close-up frames
     async Task<(double? gap, string img)> HoverCheckRender(string exportDir, double size, double hover, string kind = null, bool seat = false, string[] parts = null, IReadOnlyDictionary<string, string> extraEnv = null)
     {
@@ -210,8 +218,14 @@ internal sealed partial class Hover
         foreach (var kv in ContactEnv(seat ? "seat" : kind)) psi.Environment[kv.Key] = kv.Value;
         if (extraEnv != null) foreach (var kv in extraEnv) psi.Environment[kv.Key] = kv.Value;
         using var pr = Process.Start(psi)!; var o = pr.StandardOutput.ReadToEndAsync(); var e = pr.StandardError.ReadToEndAsync();
+        hoverLastRenderFail = null;
         if (!await Task.Run(() => pr.WaitForExit(180000))) { try { pr.Kill(); } catch { } return (null, "timed out"); }
-        var text = await o; await e;
+        var text = await o; var err = await e;
+        // 2026-12-11 (task 4): a crashed renderer (exit != 0) used to read as "no gap line": every sample null, "not settled:
+        // 0 of 3 readings", and the request loop retried the identical deterministic crash on all 6 tries. It is loud now,
+        // and the checks stop on hoverLastRenderFail instead of spending their remaining samples / tries on it.
+        hoverLastRenderFail = pr.ExitCode != 0 ? HoverRenderFailReason(pr.ExitCode, err) : null;
+        if (hoverLastRenderFail != null) h.Log("posehover", "hovercheck " + hoverLastRenderFail);
         hoverLastFloorMissing = !seat && HoverFloorMissing(text);
         hoverLastSupport = seat ? SeatAdjust.Parse(text) : null; hoverLastSeatText = seat ? text : null;   // what bears her weight on the furniture (SeatAdjust.cs)
         hoverLastPartGaps = seat ? new() : HoverCheckPartGaps(text);   // read by the check that made this render (under poseGate)
@@ -505,6 +519,7 @@ internal sealed partial class Hover
                 if (h.Client.Self.SittingOn == 0) return (null, null, "no longer sitting", null);
                 hoverLastSupport = null; hoverLastSeatText = null;
                 var (_, img) = await HoverCheckRender(Path.GetDirectoryName(scene)!, 0, hover, "seat", seat: true, extraEnv: SeatAdjust.RetakeEnv(retake));
+                if (hoverLastRenderFail is string prf) return (null, img, prf, null);   // a crashed renderer will not heal by resampling
                 var text = (hoverLastSeatText ?? "") + "\n" + await RenderQualityText(img);
                 readings.Add(hoverLastSupport); qs.Add(SeatAdjust.ParseQuality(text)); imgs.Add(img);
                 if (hoverLastSupport == null) bad ??= "the render printed no support line";
@@ -553,6 +568,7 @@ internal sealed partial class Hover
                 if (!scene.EndsWith("scene.json")) { bad ??= $"sample {si + 1}: export failed"; h.Log("posehover", $"seat check: sample export {si + 1} failed: {ex}"); continue; }
                 if (h.Client.Self.SittingOn == 0) return "seat check: she is no longer sitting on an object";
                 var (gap, img) = await HoverCheckRender(Path.GetDirectoryName(scene)!, 0, hover, "seat", seat: true);
+                if (hoverLastRenderFail is string srf) { var msg = $"seat: NOT measured: {srf}; nothing changed"; h.Log("posehover", msg); hoverCheckResult = msg; return msg; }
                 gaps.Add(gap); imgs.Add(img);
             }
             var (med, sampleWhy) = HoverSampleMedian(gaps, HoverSamples);
@@ -648,6 +664,7 @@ internal sealed partial class Hover
                     dir = Path.GetDirectoryName(sn)!;
                 }
                 var (gs, imgs) = await HoverCheckRender(dir, size, hov, kind, parts: parts);
+                if (hoverLastRenderFail is string rf) { var m = $"{key}: {rf}; nothing changed"; h.Log("posehover", m); hoverCheckResult = m; return null; }   // a crashed renderer will not heal by resampling or retrying: give up with its reason
                 var pgs = hoverLastPartGaps; double? bs = gs is double gv ? (parts == null ? gv : SupportGap(parts, pgs) ?? gv) : null;
                 samples.Add(bs); all.Add((gs, imgs, pgs, dir));
             }
@@ -711,6 +728,7 @@ internal sealed partial class Hover
                 if (HoverFixNeedsConfirm(eg))   // a large fix (> 0.12 m): only after a second render at the same hover agrees
                 {
                     var (gc, imgc) = await HoverCheckRender(dir, size, hov, kind, parts: parts); confirmRender = true;
+                    if (hoverLastRenderFail is string rfc) { var msgc = $"{key}: {rfc}; nothing changed ({img1})"; h.Log("posehover", msgc); hoverCheckResult = msgc; return null; }
                     double? gcBasis = gc is double gcr ? (parts == null ? gcr : SupportGap(parts, hoverLastPartGaps) ?? gcr) : null;
                     if (gcBasis is not double gc2 || !HoverFixConfirmed(basis, gc2))
                     {
@@ -732,13 +750,14 @@ internal sealed partial class Hover
                 var exv = await h.SceneExport(new[] { "export", "4", "noenv" }); var sv2 = exv.Split('\n').Last();   // a FRESH export: the sim's placement at the new hover, not the old export re-drawn
                 if (sv2.EndsWith("scene.json")) dir = Path.GetDirectoryName(sv2)!; else h.Log("posehover", $"{key}: verification export failed ({exv}); re-rendering the old export");
                 var (g2, img2) = await HoverCheckRender(dir, size, eff2 ?? t, kind, parts: parts);   // render 2 (only after a fix): the verification at the hover really in force
+                var rf2 = hoverLastRenderFail;   // the fix is already posted; a crashed verification render is named in the result, not read as a plain miss
                 fixedHover = true; finalImg = img2;
                 double? basis2 = g2 is double g2r ? (parts == null || sg1 == null ? g2r : SupportGap(parts, hoverLastPartGaps) ?? g2r) : null;
                 bool good = applied && basis2 is double gg && SupportConfirmed(gg - aim, aim);
                 if (good && eff2 is double evp) NoteVerifiedPoseHover(key, kind, evp);
                 if (good && kind == "stand" && eff2 is double ev && StandFeetBlock(fw0, Program.FootwearKeyNow(), Program.feetSvc.VerifiedFeet) == null) Program.SaveVerifiedStandHover(ev, key);   // HoverFootwear.cs: the hover in force for this footwear
                 string verdict = good ? "contact confirmed" : !applied ? $"NOT verified: the hover in force is {(eff2 is double q ? q.ToString("0.000") : "unknown")} ({src2}), not {t:0.000}" : "NOT confirmed";
-                how = $"render gap {basis:+0.000} at {hov:0.000} -> {t:0.000}, re-render at {(eff2 ?? t):0.000} ({src2}) gap {(basis2 is double x ? x.ToString("+0.000;-0.000") : "?")} ({verdict}; {calTxt}{liftTxt}): {info}; {img2}";
+                how = $"render gap {basis:+0.000} at {hov:0.000} -> {t:0.000}, re-render at {(eff2 ?? t):0.000} ({src2}) gap {(basis2 is double x ? x.ToString("+0.000;-0.000") : "?")} ({verdict}; {calTxt}{liftTxt}){(rf2 != null ? $"; verification {rf2}" : "")}: {info}; {img2}";
             }
             int renders = HoverCheckRenderCount(fixedHover, confirmRender, samples.Count);
             h.Log("posehover", $"{key}: {how} in {sw.Elapsed.TotalSeconds:F0} s ({img1}); renders {renders}; close-up of {HoverContactLabel(kind)}: {finalImg}");

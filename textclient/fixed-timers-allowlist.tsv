@@ -65,6 +65,7 @@ textclient/galatay-text/HeightGuard.cs	newCancellationTokenSource(15000)	1	keep-
 textclient/galatay-text/HeightGuard.cs	Task.Delay(1000)	1	keep-poll	AfterLoginHeight: tick of a loop that ends on the state it checks
 textclient/galatay-text/HeightGuard.cs	Task.Delay(120000)	1	keep-deadline	HoverCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/HomeSeats.cs	newCancellationTokenSource(80000)	1	keep-deadline	UndressCmd: safety deadline on an awaited answer, lock or request; ends early when it comes
+textclient/galatay-text/HudRender.cs	Task.Delay(TimeSpan.FromSeconds(Math.Max(1,wait-sw.Elapsed.TotalSeconds)))	1	keep-deadline	RunHudPy: safety deadline on the compositor process result (same shape as LookCmd); ends early when it exits
 textclient/galatay-text/HomeSeats.cs	newCancellationTokenSource(30000)	1	keep-deadline	DressAfterSeatIfPending: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/HomeSeats.cs	newCancellationTokenSource(45000)	1	keep-deadline	DressAfterSeatIfPending: safety deadline on an awaited answer, lock or request; ends early when it comes
 textclient/galatay-text/HostTuning.cs	.Wait(1000)	1	keep-deadline	RunQuiet: safety deadline on an awaited answer, lock or request; ends early when it comes

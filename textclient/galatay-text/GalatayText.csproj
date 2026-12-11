@@ -23,5 +23,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../SlTextureVision/SlTextureVision.csproj" /> <!-- texture save / faces / vendor look (TextureCmds.cs) -->
+    <ProjectReference Include="../src-libremetaverse/LibreMetaverse.Rendering.MeshFoundry/LibreMetaverse.Rendering.MeshFoundry.csproj" /> <!-- hudrender face geometry (HudRender.cs); the scene mesher uses the same library -->
   </ItemGroup>
 </Project>

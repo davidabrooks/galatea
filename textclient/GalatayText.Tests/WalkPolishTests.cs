@@ -82,4 +82,23 @@ public class WalkPolishTests
         Assert.True(Program.StopEscalatesToCancel(Program.WalkStop.Cancel, 2));
         Assert.False(Program.StopEscalatesToCancel(Program.WalkStop.Chain, 1));  // chained pieces never stop at all
     }
+
+    [Fact]
+    public void A_recovery_detour_over_a_big_drop_is_refused()
+    {
+        // live 2026-12-11 11:53 (Galatea's 016): stalled on the Xaara bridge deck (z 22.2), the +2 m side
+        // offset's detour point was over the river — terrain ~10 m below her — and she walked off the deck
+        // into the water; four recoveries marched her east and the walk gave up 2.8 m from the goal
+        Assert.False(Program.RecoveryDetourOk(12.2f, 22.2f));
+        Assert.False(Program.RecoveryDetourOk(19.1f, 22.2f));   // 3.1 m below her: just past the limit
+    }
+
+    [Fact]
+    public void A_recovery_detour_on_real_ground_is_allowed()
+    {
+        Assert.True(Program.RecoveryDetourOk(22.2f, 22.2f));    // level ground
+        Assert.True(Program.RecoveryDetourOk(19.3f, 22.2f));    // 2.9 m below: a slope detour, allowed
+        Assert.True(Program.RecoveryDetourOk(25.0f, 22.2f));    // uphill detour: allowed
+        Assert.True(Program.RecoveryDetourOk(null, 22.2f));     // ground unknown (e.g. across a border): as today
+    }
 }

@@ -13,6 +13,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using LibreMetaverse;
 
 namespace GalatayText;
 
@@ -76,6 +77,14 @@ public static partial class Program
         return failed ? string.Join(", ", p) : null;
     }
 
+    /// <summary>Pure (tested): the dead-session signature — the health check failed AND the sim never really served the
+    /// session (the seed capability went unanswered: no FetchInventory2 cap and 0 objects). Such a circuit never recovers
+    /// in place, so the recovery drops it at once instead of asking it to log out politely. 2026-12-11 14:43 (010): the
+    /// graceful recovery logout waited on the dead circuit until its own NetworkTimeout (+24 s) before the 60 s recovery
+    /// clock even started.</summary>
+    internal static bool LoginHealthDeadSession(string region, int objectsKnown, bool hasFetchInventory2)
+        => LoginHealthProblem(region, objectsKnown, hasFetchInventory2, false) != null && !hasFetchInventory2 && objectsKnown <= 0;
+
     /// <summary>Pure (tested): after a failed login, try the one automatic full disconnect + fresh login?</summary>
     internal static bool LoginRecoveryAllowed(bool deliberateStop, bool alreadyUsed, long genAtLogin, long currentGen)
         => !deliberateStop && !alreadyUsed && genAtLogin == currentGen;
@@ -102,6 +111,8 @@ public static partial class Program
             // that is still broken waits the whole LoginHealthDelaySec, stretched by the measured server speed (a slow sim gets longer).
             string Problem() { var sim = client.Network.CurrentSim; return LoginHealthProblem(sim?.Name, sim?.ObjectsPrimitives.Count ?? 0,
                 sim?.Caps?.CapabilityURI("FetchInventory2") != null, sim?.Caps?.CapabilityURI("UploadBakedTexture") != null); }
+            bool DeadSession() { var sim = client.Network.CurrentSim; return LoginHealthDeadSession(sim?.Name, sim?.ObjectsPrimitives.Count ?? 0,
+                sim?.Caps?.CapabilityURI("FetchInventory2") != null); }
             var t0 = DateTime.Now;
             await SimPace.Until(() => !LoggedIn || Interlocked.Read(ref reloginGen) != genAtLogin || Problem() == null, LoginHealthDelaySec * 1000);
             if (!LoggedIn || Interlocked.Read(ref reloginGen) != genAtLogin) return;
@@ -114,7 +125,19 @@ public static partial class Program
             { Log("login", "no automatic recovery (deliberate-stop, already tried, or a manual login/logout happened): a fresh login is needed"); return; }
             Log("login", "recovery: one full disconnect, 60 s wait, one fresh login");
             shuttingDown = true;   // our own logout: the Disconnected handler must not schedule an auto-relogin
-            try { client.Network.Logout(); } catch (Exception ex) { Log("login", "recovery logout: " + ex.GetBaseException().Message); }
+            if (DeadSession())
+            {
+                // 2026-12-11 (010, Option C): the dead-session signature — a graceful Logout() waits for a reply the dead sim
+                // never sends, so the recovery clock only started at the circuit's own NetworkTimeout. Drop the circuit now
+                // (the same call the keepalive paths use on a dead circuit) and start the 60 s wait immediately.
+                Log("login", "dead-session signature: dropping the circuit now instead of waiting for its NetworkTimeout");
+                try { await client.Network.ShutdownAsync(NetworkManager.DisconnectType.NetworkTimeout, "login health: dead session (seed cap unanswered, 0 objects)"); }
+                catch (Exception ex) { Log("login", "recovery shutdown: " + ex.GetBaseException().Message); }
+            }
+            else
+            {
+                try { client.Network.Logout(); } catch (Exception ex) { Log("login", "recovery logout: " + ex.GetBaseException().Message); }
+            }
             await Task.Delay(Jitter.Of(60000));
             if (!LoginRecoveryAllowed(DeliberateStopRequested(), false, genAtLogin, Interlocked.Read(ref reloginGen)) || LoggedIn)
             { Log("login", "recovery: cancelled before the fresh login"); return; }

@@ -165,7 +165,7 @@ public static partial class Program
             if (serverPilotOn)
             {
                 serverPilotOn = false;
-                var sim = client.Network.CurrentSim; var here = StopReaimPoint(client.Self.SimPosition, client.Self.Velocity);
+                var sim = client.Network.CurrentSim; var here = StopReaimPoint(client.Self.SimPosition, client.Self.Velocity, SelfPosLagS(Volatile.Read(ref selfPosStampMs), Environment.TickCount64));
                 if (sim != null) { Utils.LongToUInts(sim.Handle, out var rx, out var ry); client.Self.AutoPilot(here.X + (double)rx, here.Y + (double)ry, here.Z); }
             }
             var m = client.Self.Movement;
@@ -201,21 +201,47 @@ public static partial class Program
         tol + Math.Clamp(WalkCoastPerMps * MathF.Max(0f, speedMps), 0f, WalkCoastMaxM);
 
     internal const float StopReaimLagS = 0.5f;
-    // pure (tested, 021 2026-12-11): where WalkStopNow re-aims the legacy sim autopilot. The client's
+    static long selfPosStampMs;   // TickCount64 when the current SimPosition sample arrived (0 = none seen yet); Volatile.Read/Write only
+
+    /// <summary>Stamp the arrival of her own position samples (the same TerseObjectUpdate/AvatarUpdate stream
+    /// Crossing.cs timelines): the age of the sample WalkStopNow reads is what its re-aim may project by.</summary>
+    static void HookWalkStop()
+    {
+        client.Objects.TerseObjectUpdate += (s, e) =>
+        {
+            try { if (e.Update.Avatar && e.Prim != null && e.Prim.ID == client.Self.AgentID && e.Simulator == client.Network.CurrentSim) Volatile.Write(ref selfPosStampMs, Environment.TickCount64); } catch { }
+        };
+        client.Objects.AvatarUpdate += (s, e) =>
+        {
+            try { if (e.Avatar != null && e.Avatar.ID == client.Self.AgentID && e.Simulator == client.Network.CurrentSim) Volatile.Write(ref selfPosStampMs, Environment.TickCount64); } catch { }
+        };
+    }
+
+    // pure (tested): the age of the current SimPosition sample, from its receipt stamp. No stamp (or a
+    // skewed clock) reads as 0 — while she walks, updates stream at the 0.1-0.5 s cadence, so a moving
+    // stop always has a fresh stamp; a stamp-less stop is a standing one, whose re-aim is her exact
+    // spot at any age (velocity ~0 in StopReaimPoint).
+    internal static float SelfPosLagS(long stampMs, long nowMs) => stampMs <= 0 || nowMs < stampMs ? 0f : (nowMs - stampMs) / 1000f;
+
+    // pure (tested, 021 + 024 2026-12-11): where WalkStopNow re-aims the legacy sim autopilot. The client's
     // SimPosition lags the sim's own position by the object-update cadence (0.1-0.5 s, ClientPilot.cs),
     // so at walk/run speed her spot as the client knows it is already BEHIND the avatar the sim is
     // steering: re-aiming there turns her back toward it in the window before the STOP update cancels
-    // the autopilot (live 2026-12-11 14:52: a brief turn-around at the come-here stop — the "[alert]
-    // Autopilot canceled" is the STOP landing — then the drift-check pulse re-asserted her facing; she
-    // never actually walked back, her final position stayed ahead of the stop spot). Project her spot
-    // along her velocity by the worst-case lag so the re-aim lands on (or just ahead of) the sim-side
-    // avatar and the autopilot has nothing to steer her back for. Capped like the coast model; a
-    // standing avatar's re-aim is her exact spot, as before.
-    internal static Vector3 StopReaimPoint(Vector3 pos, Vector3 vel)
+    // the autopilot (live 2026-12-11 14:52, 021: a brief turn-around at the come-here stop, and the hard
+    // brake scattered the stop out to 2.91 m). PR #553 projected by the WORST-CASE lag (0.5 s) every
+    // time; live 2026-12-11 15:44 (024) that handed the still-live autopilot a drive target up to ~1 m
+    // ahead of her true spot and she drove to 0.90 m from David and bumped him. So project by the
+    // sample's MEASURED age instead (SelfPosLagS): pos + vel * age is her best-estimate true spot —
+    // never meaningfully behind it, never a drive target ahead of it. The age clamps at the documented
+    // cadence ceiling, so a stalled update stream can never project further than #553 did; the coast
+    // cap still applies. The one unmeasurable residue is the sim->client transit inside the sample's
+    // age (tens of ms — centimetres at walk speed, vs the ~1.35 m errors of both earlier versions).
+    // A standing avatar's re-aim is her exact spot, as before.
+    internal static Vector3 StopReaimPoint(Vector3 pos, Vector3 vel, float lagS)
     {
         var v = new Vector2(vel.X, vel.Y); float sp = v.Length();
         if (sp < 0.01f) return pos;
-        var d = v / sp * MathF.Min(StopReaimLagS * sp, WalkCoastMaxM);
+        var d = v / sp * MathF.Min(Math.Clamp(lagS, 0f, StopReaimLagS) * sp, WalkCoastMaxM);
         return new Vector3(pos.X + d.X, pos.Y + d.Y, pos.Z);
     }
 

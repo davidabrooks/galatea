@@ -374,6 +374,7 @@ public static partial class Program
         HookQuiet(); // other avatars' ground-sit animations for the session detector (Quiet.cs)
         HookAnimClock(); // every avatar's playing animations + since when, for scene export / look (SceneExport.cs)
         HookNeighbors(); // neighbor regions (child agents), border crossings (Neighbors.cs)
+        HookWalkStop(); // her own position-sample receipt stamp for the walk stop re-aim (NavWalk.cs)
         string password;
         try { password = ReadPassword(); } catch (Exception ex) { Log("error", "cannot read secrets file: " + ex.GetType().Name); return "FAILED: cannot read secrets file"; }
         if (string.IsNullOrEmpty(password)) { Log("error", "password empty; refusing to log in"); return "FAILED: password empty"; }
